@@ -1,4 +1,6 @@
+import path from "path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { detectPackageEntrypoints } from "../../src/analyzer/entrypoints.js";
 import { analyzeGraph } from "../../src/analyzer/index.js";
 import { buildGraph } from "../../src/graph/index.js";
 import { parseCodebase } from "../../src/parser/index.js";
@@ -75,6 +77,75 @@ describe("package entrypoint detection", () => {
     expect(flagged.has("packages/broken/index.ts")).toBe(false);
     expect(graph.fileMetrics.get("src/main.ts")?.isPackageEntrypoint).toBe(true);
     expect(graph.fileMetrics.get("packages/array/src/index.ts")?.packageEntrypointReason).toBe("");
+  });
+});
+
+describe("package entrypoint root inference", () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = writeProject({
+      "package.json": JSON.stringify({ name: "root", main: "./index.ts" }),
+      "index.ts": "export const main = 1;\n",
+    });
+  });
+  afterAll(() => {
+    removeProject(root);
+  });
+
+  it("returns nothing when there are no parsed files", () => {
+    expect(detectPackageEntrypoints().size).toBe(0);
+    expect(detectPackageEntrypoints([]).size).toBe(0);
+  });
+
+  it("uses the directory of the first file when its path does not end with its relative path", () => {
+    const [file] = parseCodebase(root);
+    const relocated = { ...file, path: path.join(root, "renamed.ts") };
+    expect([...detectPackageEntrypoints([relocated]).entries()]).toEqual([["index.ts", "package.json:./index.ts"]]);
+  });
+
+  it("finds no manifests for a project that sits directly at the filesystem root", () => {
+    const [file] = parseCodebase(root);
+    const atFilesystemRoot = { ...file, path: path.resolve(path.sep, "index.ts") };
+    expect(detectPackageEntrypoints([atFilesystemRoot]).size).toBe(0);
+  });
+});
+
+describe("call sites from files outside the project", () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = writeProject({
+      "a.ts": "import { helper } from \"./b\";\nexport function run(): number { return helper(); }\n",
+      "b.ts": "export function helper(): number { return 1; }\n",
+    });
+  });
+  afterAll(() => {
+    removeProject(root);
+  });
+
+  it("keeps one edge for a repeated call site and still records a caller the project does not declare", () => {
+    const files = parseCodebase(root);
+    const caller = files.find((file) => file.relativePath === "a.ts");
+    if (!caller) throw new Error("a.ts was not parsed");
+    const [site] = caller.callSites;
+    caller.callSites.push({ ...site }, { ...site, callerFile: "ghost.ts", callerSymbol: "ghostCaller" });
+
+    const built = buildGraph(files);
+    expect(built.callEdges.map((edge) => [edge.source, edge.target])).toEqual([
+      ["a.ts::run", "b.ts::helper"],
+      ["ghost.ts::ghostCaller", "b.ts::helper"],
+    ]);
+    expect(built.symbolNodes.map((symbol) => symbol.id)).not.toContain("ghost.ts::ghostCaller");
+
+    const graph = analyzeGraph(built, files);
+    expect(graph.symbolMetrics.get("ghost.ts::ghostCaller")).toMatchObject({
+      name: "ghostCaller",
+      file: "ghost.ts",
+      fanIn: 0,
+      fanOut: 1,
+    });
+    expect(graph.symbolMetrics.get("b.ts::helper")).toMatchObject({ fanIn: 2, fanOut: 0 });
   });
 });
 

@@ -91,3 +91,27 @@ describe("syntax-only parsing of unusual declarations", () => {
     ]);
   });
 });
+
+describe("syntax-only parsing of malformed declarations", () => {
+  let root: string;
+
+  beforeAll(() => {
+    vi.stubEnv("CBI_FULL_PROGRAM_FILE_LIMIT", "1");
+    root = writeProject({
+      "broken.ts": "export class {}\nexport const ok = 1;\n",
+      "other.ts": "export const other = 1;\n",
+    });
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    removeProject(root);
+  });
+
+  it("keeps parsing the rest of a file whose exported class has no name", () => {
+    const exportsOfBroken = fileNamed(parseCodebase(root), "broken.ts").exports.map((exported) => [exported.name, exported.type]);
+    expect(exportsOfBroken).toEqual([
+      ["default", "class"],
+      ["ok", "variable"],
+    ]);
+  });
+});

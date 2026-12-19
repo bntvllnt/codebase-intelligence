@@ -99,6 +99,17 @@ describe("project configuration edge cases", () => {
     expect(parsedPaths(root)).toEqual(["keep.ts"]);
   });
 
+  it("resolves path aliases written with a .js extension to TypeScript and TSX sources", () => {
+    const root = project({
+      "tsconfig.json": JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["src/*"] } } }),
+      "app.ts": "import { b } from \"@/b.js\";\nimport { c } from \"@/c.js\";\nexport const app = [b, c];\n",
+      "src/b.ts": "export const b = 1;\n",
+      "src/c.tsx": "export const c = 2;\n",
+    });
+    const app = parseCodebase(root).find((file) => file.relativePath === "app.ts");
+    expect(app?.imports.map((imported) => imported.resolvedFrom)).toEqual(["src/b.ts", "src/c.tsx"]);
+  });
+
   it("resolves imports written with a .js extension to the TypeScript source", () => {
     const root = project({
       "a.ts": "import { b } from \"./b.js\";\nexport const a = b;\n",
