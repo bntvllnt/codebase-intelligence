@@ -1,23 +1,14 @@
-import { execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseCodebase } from "../../src/parser/index.js";
 import type { ParsedFile } from "../../src/types/index.js";
-import { removeProject, writeProject } from "../helpers/temp-project.js";
+import { git, removeProject, writeProject } from "../helpers/temp-project.js";
 
 function fileNamed(files: ParsedFile[], relativePath: string): ParsedFile {
   const found = files.find((file) => file.relativePath === relativePath);
   if (!found) throw new Error(`parsed output has no ${relativePath}`);
   return found;
-}
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync(
-    "git",
-    ["-c", "user.name=fixture", "-c", "user.email=fixture@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args],
-    { cwd, stdio: "ignore" },
-  );
 }
 
 describe("test file matching", () => {
