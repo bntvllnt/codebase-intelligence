@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFixtureMcp } from "./helpers/mcp.js";
-import { registerOperationTools } from "../src/mcp/operation-tools.js";
+import { registerTools } from "../src/mcp/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
@@ -218,7 +218,7 @@ describe("2.5.0 remaining roadmap chained E2E", () => {
     expect(ciWorkspaceJson.workspaces?.workspaces.some((workspace) => workspace.name === "@fixture/app" && workspace.changed)).toBe(true);
     expect(Array.isArray(ciWorkspaceJson.workspaces?.crossPackageCycles)).toBe(true);
 
-    const mcp = await createFixtureMcp(registerOperationTools, dir);
+    const mcp = await createFixtureMcp(registerTools, dir);
     expect(await mcp.callTool("get_ownership", { groupBy: "directory" })).toHaveProperty("groups");
     expect(await mcp.callTool("get_architecture_recommendations")).toHaveProperty("recommendations");
     expect(await mcp.callTool("get_lsp_snapshot")).toHaveProperty("diagnostics");
