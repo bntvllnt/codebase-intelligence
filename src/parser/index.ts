@@ -21,6 +21,7 @@ import {
   extractSymbolsSyntax,
   getExportType,
 } from "./symbols.js";
+import { getFullProgramFileLimit } from "../full-program-limit.js";
 
 interface PathAlias {
   pattern: string;
@@ -42,16 +43,6 @@ const BUILT_IN_IGNORE_PATTERNS = [
   ".worktrees",
   ".claude/worktrees",
 ];
-
-const DEFAULT_FULL_PROGRAM_FILE_LIMIT = 1500;
-
-export function getFullProgramFileLimit(): number {
-  const rawLimit = process.env.CBI_FULL_PROGRAM_FILE_LIMIT;
-  if (!rawLimit) return DEFAULT_FULL_PROGRAM_FILE_LIMIT;
-
-  const parsed = Number.parseInt(rawLimit, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_FULL_PROGRAM_FILE_LIMIT;
-}
 
 function loadTsconfigPaths(rootDir: string): PathAlias[] {
   const aliases: PathAlias[] = [];

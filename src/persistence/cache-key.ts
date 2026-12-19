@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
-import { getFullProgramFileLimit } from "../parser/index.js";
+import { getFullProgramFileLimit } from "../full-program-limit.js";
 
 export const CANONICAL_INDEX_DIR_NAME = ".codebase-intelligence";
 export const LEGACY_INDEX_DIR_NAME = ".code-visualizer";

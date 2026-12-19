@@ -26,7 +26,7 @@ import { type BuiltGraph, detectCircularDeps } from "../graph/index.js";
 import { cloudGroup } from "../cloud-group.js";
 import { traceProcesses } from "../process/index.js";
 import { detectCommunities } from "../community/index.js";
-import { getFullProgramFileLimit } from "../parser/index.js";
+import { getFullProgramFileLimit } from "../full-program-limit.js";
 
 export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): CodebaseGraph {
   const { graph, nodes, edges } = built;
