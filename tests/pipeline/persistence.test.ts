@@ -118,6 +118,33 @@ describe("cache key", () => {
     expect(getCacheKey(repo, OPTIONS)).toBe(clean);
   });
 
+  it("treats a rename inside a generated directory as no change", () => {
+    const repo = track(createRepo({ "a.ts": "export const a = 1;\n", "dist/out.js": "exports.out = 1;\n" }));
+    const clean = getCacheKey(repo, OPTIONS);
+    git(repo, "mv", "dist/out.js", "dist/renamed.js");
+    expect(getCacheKey(repo, OPTIONS)).toBe(clean);
+  });
+
+  it("fingerprints a tracked file that was deleted from the working tree", () => {
+    const repo = track(createRepo({ "a.ts": "export const a = 1;\n" }));
+    const clean = getCacheKey(repo, OPTIONS);
+    fs.rmSync(path.join(repo, "a.ts"));
+    const deleted = getCacheKey(repo, OPTIONS);
+    expect(deleted).not.toBe(clean);
+    expect(getCacheKey(repo, OPTIONS)).toBe(deleted);
+  });
+
+  it("fingerprints a tracked file that was replaced by a directory", () => {
+    const repo = track(createRepo({ "a.ts": "export const a = 1;\n" }));
+    const clean = getCacheKey(repo, OPTIONS);
+    fs.rmSync(path.join(repo, "a.ts"));
+    fs.mkdirSync(path.join(repo, "a.ts"));
+    fs.writeFileSync(path.join(repo, "a.ts/inner.ts"), "export const inner = 1;\n");
+    const replaced = getCacheKey(repo, OPTIONS);
+    expect(replaced).not.toBe(clean);
+    expect(getCacheKey(repo, OPTIONS)).toBe(replaced);
+  });
+
   it("falls back to an unknown-worktree marker when git cannot read its index", () => {
     const repo = track(createRepo({ "a.ts": "export const a = 1;\n" }));
     fs.writeFileSync(path.join(repo, ".git/index"), "not an index");
@@ -157,6 +184,33 @@ describe("index directory facts", () => {
     expect(fs.existsSync(canonicalDir)).toBe(false);
     expect(getCacheFacts(resolution).warnings).toEqual([
       `Legacy cache path exists but is not a directory and was left unchanged: ${legacyDir}`,
+    ]);
+  });
+
+  it("migrates a legacy-only cache directory to the canonical name and keeps its contents", () => {
+    const root = newRoot();
+    const { canonicalDir, legacyDir } = getIndexDirs(root);
+    fs.mkdirSync(legacyDir);
+    fs.writeFileSync(path.join(legacyDir, "graph.json"), "{}");
+
+    const resolution = prepareIndexDirectory(root);
+    expect(resolution).toEqual({ activeDir: canonicalDir, canonicalDir, legacyDir, migration: "migrated-legacy" });
+    expect(fs.existsSync(legacyDir)).toBe(false);
+    expect(fs.readFileSync(path.join(canonicalDir, "graph.json"), "utf-8")).toBe("{}");
+    expect(getCacheFacts(resolution)).toMatchObject({ migrated: true, warnings: [] });
+  });
+
+  it("keeps the canonical directory active and warns when a legacy one also exists", () => {
+    const root = newRoot();
+    const { canonicalDir, legacyDir } = getIndexDirs(root);
+    fs.mkdirSync(canonicalDir);
+    fs.mkdirSync(legacyDir);
+
+    const resolution = prepareIndexDirectory(root);
+    expect(resolution.migration).toBe("ignored-legacy");
+    expect(fs.existsSync(legacyDir)).toBe(true);
+    expect(getCacheFacts(resolution).warnings).toEqual([
+      `Legacy cache directory exists but ${canonicalDir} is active: ${legacyDir}`,
     ]);
   });
 

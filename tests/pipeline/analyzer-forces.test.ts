@@ -63,6 +63,25 @@ function modularProject(): Record<string, string> {
   };
 }
 
+function edgeCaseProject(): Record<string, string> {
+  const symbols = Array.from({ length: 20 }, (_, i) => `s${i}`);
+  return {
+    "cohesive/a.ts": "import { b } from \"./b\";\nimport { c } from \"./c\";\nexport const a = [b, c];\n",
+    "cohesive/b.ts": "export const b = 1;\n",
+    "cohesive/c.ts": "export const c = 1;\n",
+    "moderate/a.ts": "import { b } from \"./b\";\nimport { ext } from \"../ext/e\";\nexport const a = [b, ext];\n",
+    "moderate/b.ts": "export const b = 1;\n",
+    "ext/e.ts": "export const ext = 1;\n",
+    "big/m.ts": `${symbols.map((symbol) => `export const ${symbol} = 1;`).join("\n")}\n`,
+    "core/f.ts": `import { ${symbols.join(", ")} } from "../big/m";\nexport const f = [${symbols.join(", ")}];\n`,
+    "other/o.ts": "import { f } from \"../core/f\";\nexport const o = f;\n",
+    "a/x.ts": "export const x = 1;\n",
+    "b/y.ts": "export const y = 1;\n",
+    "feat/index.ts": "import { x } from \"../a/x\";\nimport { y } from \"../b/y\";\nexport const feat = [x, y];\n",
+    "index.ts": "import { x } from \"./a/x\";\nimport { y } from \"./b/y\";\nexport const root = [x, y];\n",
+  };
+}
+
 function expectDescending(values: number[]): void {
   expect(values).toEqual([...values].sort((a, b) => b - a));
 }
@@ -119,6 +138,36 @@ describe("force analysis over two bridge hubs", () => {
 
   it("summarizes the imbalance counts", () => {
     expect(graph.forceAnalysis.summary).toBe("12 tension file(s) need splitting. 7 locality risk(s).");
+  });
+});
+
+describe("force analysis edge cases", () => {
+  let root: string;
+  let graph: CodebaseGraph;
+
+  beforeAll(() => {
+    root = writeProject(edgeCaseProject());
+    graph = analyzeProject(root);
+  });
+  afterAll(() => {
+    removeProject(root);
+  });
+
+  it("grades a module by how much of its dependency traffic stays inside it", () => {
+    const verdicts = new Map(graph.forceAnalysis.moduleCohesion.map((module) => [module.path, module.verdict]));
+    expect(verdicts.get("cohesive/")).toBe("COHESIVE");
+    expect(verdicts.get("moderate/")).toBe("MODERATE");
+  });
+
+  it("does not report a file whose pulls are dominated by a single module as under tension", () => {
+    expect(graph.forceAnalysis.tensionFiles.map((file) => file.file)).not.toContain("core/f.ts");
+    expect(graph.fileMetrics.get("core/f.ts")).toMatchObject({ fanIn: 1, fanOut: 1, tension: 0 });
+  });
+
+  it("recommends splitting a nested index file but not the root entry point", () => {
+    const recommendations = new Map(graph.forceAnalysis.tensionFiles.map((file) => [file.file, file.recommendation]));
+    expect(recommendations.get("feat/index.ts")).toBe("Split into a-index.ts and b-index.ts");
+    expect(recommendations.get("index.ts")).toBe("Entry point — split not recommended (CLI/app entry point)");
   });
 });
 

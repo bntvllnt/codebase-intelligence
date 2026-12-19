@@ -13,7 +13,8 @@ afterEach(() => {
 function entrypointsOf(graph: CodebaseGraph): Array<[string, string]> {
   return [...graph.fileMetrics.entries()]
     .filter(([, metrics]) => metrics.isPackageEntrypoint)
-    .map(([file, metrics]) => [file, metrics.packageEntrypointReason]);
+    .map(([file, metrics]): [string, string] => [file, metrics.packageEntrypointReason])
+    .sort(([left], [right]) => left.localeCompare(right));
 }
 
 describe("package entrypoint detection", () => {
@@ -44,6 +45,10 @@ describe("package entrypoint detection", () => {
       "packages/web/package.json": JSON.stringify({ name: "web", module: "./build/index.js", types: "./index.d.ts" }),
       "packages/web/src/index.ts": "export const web = 1;\n",
       "packages/web/index.ts": "export const webTop = 1;\n",
+      "packages/dot/package.json": JSON.stringify({ name: "dot", main: "." }),
+      "packages/dot/index.ts": "export const dot = 1;\n",
+      "packages/broken/package.json": "{ not json",
+      "packages/broken/index.ts": "export const broken = 1;\n",
     });
     graph = analyzeProject(root);
   });
@@ -54,6 +59,7 @@ describe("package entrypoint detection", () => {
   it("maps each manifest field, list entry and build-output path to the source file it names", () => {
     expect(entrypointsOf(graph)).toEqual([
       ["bin/tool.ts", "package.json:./bin/tool.ts"],
+      ["packages/dot/index.ts", "packages/dot/package.json:."],
       ["packages/web/index.ts", "packages/web/package.json:./build/index.js"],
       ["src/list-a.ts", "package.json:./src/list-a.ts"],
       ["src/list-b.ts", "package.json:./src/list-b.ts"],
@@ -66,6 +72,7 @@ describe("package entrypoint detection", () => {
     expect(flagged.has("packages/array/src/index.ts")).toBe(false);
     expect(flagged.has("packages/scalar/index.ts")).toBe(false);
     expect(flagged.has("packages/web/src/index.ts")).toBe(false);
+    expect(flagged.has("packages/broken/index.ts")).toBe(false);
     expect(graph.fileMetrics.get("src/main.ts")?.isPackageEntrypoint).toBe(true);
     expect(graph.fileMetrics.get("packages/array/src/index.ts")?.packageEntrypointReason).toBe("");
   });
