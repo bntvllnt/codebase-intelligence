@@ -22,7 +22,8 @@ import type {
   AnalysisMode,
   CallGraphPrecision,
 } from "../types/index.js";
-import { type BuiltGraph, detectCircularDeps } from "../graph/index.js";
+import type { BuiltGraph } from "../graph/index.js";
+import { detectCircularDeps } from "../graph/cycles.js";
 import { cloudGroup } from "../cloud-group.js";
 import { traceProcesses } from "../process/index.js";
 import { detectCommunities } from "../community/index.js";
