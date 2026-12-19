@@ -40,6 +40,8 @@ export interface RunOptions {
 
 export interface CapturedEnvironment {
   readonly environment: CliEnvironment;
+  /** Removes the temp home if this run allocated one. */
+  readonly cleanup: () => void;
   readonly stdout: () => string;
   readonly stderr: () => string;
   readonly served: ServedGraphs;
@@ -51,6 +53,7 @@ export function captureEnvironment(options: RunOptions = {}): CapturedEnvironmen
   const err: string[] = [];
   const lsp: CodebaseGraph[] = [];
   const mcp: ProjectSession[] = [];
+  let tempHome: string | undefined;
   const stdout = (): string => out.join("");
   const environment: CliEnvironment = {
     io: {
@@ -77,16 +80,27 @@ export function captureEnvironment(options: RunOptions = {}): CapturedEnvironmen
           return Promise.resolve();
         }),
     },
-    homeDir: () => options.homeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-")),
+    homeDir: () => {
+      if (options.homeDir !== undefined) return options.homeDir;
+      tempHome ??= fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-"));
+      return tempHome;
+    },
   };
-  return { environment, stdout, stderr: () => err.join(""), served: { lsp, mcp } };
+  const cleanup = (): void => {
+    if (tempHome !== undefined) fs.rmSync(tempHome, { recursive: true, force: true });
+  };
+  return { environment, cleanup, stdout, stderr: () => err.join(""), served: { lsp, mcp } };
 }
 
 /** Run the real CLI in-process with captured stdout and stderr. */
 export async function runCommand(args: readonly string[], options: RunOptions = {}): Promise<CliRun> {
   const captured = captureEnvironment(options);
-  const exitCode = await runCli(args, captured.environment);
-  return { exitCode, stdout: captured.stdout(), stderr: captured.stderr(), served: captured.served };
+  try {
+    const exitCode = await runCli(args, captured.environment);
+    return { exitCode, stdout: captured.stdout(), stderr: captured.stderr(), served: captured.served };
+  } finally {
+    captured.cleanup();
+  }
 }
 
 export interface FixtureRepo {

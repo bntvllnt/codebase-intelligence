@@ -1,11 +1,22 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from "./harness.js";
 
 const repos: FixtureRepo[] = [];
 let fakeHome: string;
+
+/**
+ * Every test runs with os.homedir() pointing at a throwaway stand-in that already holds a
+ * sentinel skill file. If any code path falls back to the operating-system home (as it did
+ * before the CLI took its home directory from the injected environment), it lands here,
+ * never in the real home, and the sentinel check below fails the test.
+ */
+const SENTINEL = "sentinel: must never be overwritten by a test\n";
+let standInHome: string;
+let sentinelFile: string;
 
 function freshRepo(): FixtureRepo {
   const repo = createFixtureRepo();
@@ -21,8 +32,22 @@ afterAll(() => {
   fs.rmSync(fakeHome, { recursive: true, force: true });
 });
 
+beforeEach(() => {
+  standInHome = fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-os-home-"));
+  sentinelFile = path.join(standInHome, ".claude", "skills", "codebase-intelligence", "SKILL.md");
+  fs.mkdirSync(path.dirname(sentinelFile), { recursive: true });
+  fs.writeFileSync(sentinelFile, SENTINEL);
+  vi.spyOn(os, "homedir").mockReturnValue(standInHome);
+});
+
 afterEach(() => {
-  for (const repo of repos.splice(0)) repo.cleanup();
+  vi.restoreAllMocks();
+  try {
+    expect(fs.readFileSync(sentinelFile, "utf-8")).toBe(SENTINEL);
+  } finally {
+    fs.rmSync(standInHome, { recursive: true, force: true });
+    for (const repo of repos.splice(0)) repo.cleanup();
+  }
 });
 
 describe("init", () => {
@@ -178,14 +203,21 @@ describe("init: choosing targets interactively", () => {
     expect(run.stdout).toContain("Global skill:");
   });
 
-  it("never installs the skill into the real home directory when no home is given", async () => {
+  it("installs the skill into a per-run temp home, not the operating-system home, when no home is given", async () => {
     const repo = freshRepo();
-    const realSkill = path.join(os.homedir(), ".claude", "skills", "codebase-intelligence", "SKILL.md");
-    const before = fs.existsSync(realSkill) ? fs.statSync(realSkill).mtimeMs : undefined;
     const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill", "--json"]);
     expect(run.exitCode).toBe(0);
-    const skill = parseJsonObject(run.stdout)["skill"] as { path: string };
-    expect(skill.path.startsWith(os.tmpdir())).toBe(true);
-    expect(fs.existsSync(realSkill) ? fs.statSync(realSkill).mtimeMs : undefined).toBe(before);
+    const skillPath = z.object({ skill: z.object({ path: z.string() }) }).parse(parseJsonObject(run.stdout)).skill.path;
+    expect(skillPath.startsWith(os.tmpdir())).toBe(true);
+    expect(skillPath.startsWith(standInHome)).toBe(false);
+    expect(fs.existsSync(skillPath)).toBe(false);
+  });
+
+  it("does not allocate a temp home when the skill is not requested", async () => {
+    const repo = freshRepo();
+    const before = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cbi-cli-home-")).length;
+    const run = await runCommand(["init", repo.root, "--agents", "claude"]);
+    expect(run.exitCode).toBe(0);
+    expect(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cbi-cli-home-"))).toHaveLength(before);
   });
 });
