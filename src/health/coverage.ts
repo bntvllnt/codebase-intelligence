@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { errorMessage } from "../error-message.js";
 
 export type CoverageSource = "istanbul" | "static-tests";
 
@@ -53,7 +54,7 @@ function readCoverageCandidate(rootDir: string, candidate: string): CoverageLook
 
     return { source: "istanbul", files };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     return { source: "static-tests", files: new Map(), warning: `${candidate} could not be read: ${message}` };
   }
 }

@@ -12,6 +12,7 @@ import {
 } from "../persistence/index-dir.js";
 import { exportGraph, importGraph } from "../persistence/index.js";
 import type { CacheFacts, CodebaseGraph, ParsedFile, ProjectSession } from "../types/index.js";
+import { errorMessage } from "../error-message.js";
 
 export type GraphLoadProgress =
   | { step: "migration"; message: string; resolution: IndexDirectoryResolution }
@@ -111,7 +112,7 @@ function parseFiles(targetPath: string): ParsedFile[] {
   try {
     return parseCodebase(targetPath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     throw new GraphLoadError(message);
   }
 }

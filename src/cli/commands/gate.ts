@@ -8,7 +8,8 @@ import { recordFindingHistory } from "../../history/index.js";
 import { exitCodeFor, runCheck } from "../../rules/check.js";
 import { formatResult, formatSummaryLine } from "../../rules/format.js";
 import type { OutputFormat } from "../../types/index.js";
-import { AnalyzerFailure, ConfigFailure, UsageError, errorMessage } from "../failures.js";
+import { errorMessage } from "../../error-message.js";
+import { AnalyzerFailure, ConfigFailure, UsageError } from "../failures.js";
 import {
   FAIL_ON_VALUES,
   FORCE_OPTION,

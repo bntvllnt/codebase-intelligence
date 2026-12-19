@@ -9,6 +9,7 @@ import { registerMapTools } from "./map-tools.js";
 import { registerOperationTools } from "./operation-tools.js";
 import { registerPrompts } from "./prompts.js";
 import { registerResources } from "./resources.js";
+import { errorMessage } from "../error-message.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../../package.json") as { version: string };
@@ -24,7 +25,7 @@ function registerCheckTool(server: McpServer, session: ProjectSession): void {
         const result = runCheck(session.graph, session.root);
         return { content: [{ type: "text" as const, text: formatJson(result) }] };
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errorMessage(err);
         return {
           content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }],
           isError: true,

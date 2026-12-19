@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { CodebaseGraph } from "../types/index.js";
 import type { Operation, OperationContext, OperationRunResult } from "./types.js";
+import { errorMessage } from "../error-message.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,7 +47,7 @@ export function runOperation<TInput extends object, TResult>(
     if (error) return { ok: false, error, data };
     return { ok: true, data };
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = errorMessage(err);
     return { ok: false, error };
   }
 }

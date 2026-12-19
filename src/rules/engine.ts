@@ -20,6 +20,7 @@ import {
   type FileSuppressions,
   type SuppressionDirectiveState,
 } from "./suppressions.js";
+import { errorMessage } from "../error-message.js";
 
 /** Read-only context handed to every rule. */
 export interface RuleContext {
@@ -116,7 +117,7 @@ function runRule(rule: Rule, ctx: RuleContext, options: Record<string, unknown> 
   try {
     return rule.run(ctx, options);
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errorMessage(err);
     process.stderr.write(`Warning: rule '${rule.id}' threw during analysis (${reason}); its findings are omitted.\n`);
     return [];
   }
