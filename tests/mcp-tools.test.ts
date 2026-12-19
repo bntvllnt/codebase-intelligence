@@ -3,7 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { extraMcpTools, registerTools } from "../src/mcp/index.js";
+import { extraMcpTools } from "../src/mcp/map-tools.js";
+import { registerTools } from "../src/mcp/index.js";
 import { operationList } from "../src/operations/index.js";
 import type { CodebaseGraph } from "../src/types/index.js";
 

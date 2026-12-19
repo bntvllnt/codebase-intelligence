@@ -1,18 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { computeOverview } from "../src/core/overview.js";
 import { getHints, getHintsForOperation } from "../src/mcp/hints.js";
-import { extraMcpTools } from "../src/mcp/index.js";
+import { extraMcpTools } from "../src/mcp/map-tools.js";
 import {
   getOperation,
   getOperationByCliCommand,
   getOperationByMcpTool,
   operationList,
-  operationNames,
   operations,
   parseOperationInput,
   runOperation,
-  type OperationName,
 } from "../src/operations/index.js";
+import { operationNames, type OperationName } from "../src/operations/types.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 
