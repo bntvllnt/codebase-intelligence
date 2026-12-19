@@ -6,6 +6,16 @@ interface EntryPoint {
   symbolId: string;
 }
 
+interface OutEdge {
+  target: string;
+  calleeSymbol: string;
+}
+
+interface QueuedSymbol {
+  symbolId: string;
+  step: number;
+}
+
 /** Detect entry points: symbols with no inbound call edges in the call graph. */
 export function detectEntryPoints(graph: CodebaseGraph): EntryPoint[] {
   const calledSymbolIds = new Set(graph.callEdges.map((e) => e.target));
@@ -21,56 +31,63 @@ export function detectEntryPoints(graph: CodebaseGraph): EntryPoint[] {
   return entryPoints;
 }
 
-/** Trace execution processes from entry points through the call graph via BFS. */
-export function traceProcesses(graph: CodebaseGraph): ProcessFlow[] {
-  const entryPoints = detectEntryPoints(graph);
-  const processes: ProcessFlow[] = [];
-
-  const outEdges = new Map<string, Array<{ target: string; calleeSymbol: string }>>();
+function indexOutEdges(graph: CodebaseGraph): Map<string, OutEdge[]> {
+  const outEdges = new Map<string, OutEdge[]>();
   for (const edge of graph.callEdges) {
     const existing = outEdges.get(edge.source) ?? [];
     existing.push({ target: edge.target, calleeSymbol: edge.calleeSymbol });
     outEdges.set(edge.source, existing);
   }
+  return outEdges;
+}
 
-  for (const ep of entryPoints) {
-    const steps: ProcessStep[] = [];
-    const visited = new Set<string>();
-    const queue: Array<{ symbolId: string; step: number }> = [{ symbolId: ep.symbolId, step: 0 }];
-    visited.add(ep.symbolId);
+function resolveStep(graph: CodebaseGraph, symbolId: string, step: number): ProcessStep {
+  const sym = graph.symbolNodes.find((s) => s.id === symbolId);
+  const file = sym ? sym.file : symbolId.split("::")[0];
+  const symbol = sym ? sym.name : (symbolId.split("::")[1] ?? symbolId);
+  return { step, file, symbol };
+}
 
-    while (queue.length > 0) {
-      const current = queue.shift();
-      if (!current) break;
+function traceFrom(graph: CodebaseGraph, entry: EntryPoint, outEdges: Map<string, OutEdge[]>): ProcessStep[] {
+  const steps: ProcessStep[] = [];
+  const visited = new Set<string>([entry.symbolId]);
+  const queue: QueuedSymbol[] = [{ symbolId: entry.symbolId, step: 0 }];
 
-      const sym = graph.symbolNodes.find((s) => s.id === current.symbolId);
-      const file = sym ? sym.file : current.symbolId.split("::")[0];
-      const symbolName = sym ? sym.name : (current.symbolId.split("::")[1] ?? current.symbolId);
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
+    steps.push(resolveStep(graph, current.symbolId, current.step));
 
-      steps.push({ step: current.step, file, symbol: symbolName });
-
-      const edges = outEdges.get(current.symbolId) ?? [];
-      for (const edge of edges) {
-        if (visited.has(edge.target)) continue;
-        visited.add(edge.target);
-        queue.push({ symbolId: edge.target, step: current.step + 1 });
-      }
+    for (const edge of outEdges.get(current.symbolId) ?? []) {
+      if (visited.has(edge.target)) continue;
+      visited.add(edge.target);
+      queue.push({ symbolId: edge.target, step: current.step + 1 });
     }
-
-    const maxStep = steps.reduce((max, s) => Math.max(max, s.step), 0);
-    const modulesTouched = [...new Set(steps.map((s) => {
-      const parts = s.file.split("/");
-      return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
-    }))];
-
-    processes.push({
-      name: ep.symbol,
-      entryPoint: { file: ep.file, symbol: ep.symbol },
-      steps,
-      depth: maxStep,
-      modulesTouched,
-    });
   }
 
-  return processes.sort((a, b) => b.depth - a.depth);
+  return steps;
+}
+
+function touchedModules(steps: ProcessStep[]): string[] {
+  return [...new Set(steps.map((s) => {
+    const parts = s.file.split("/");
+    return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  }))];
+}
+
+function toProcessFlow(entry: EntryPoint, steps: ProcessStep[]): ProcessFlow {
+  return {
+    name: entry.symbol,
+    entryPoint: { file: entry.file, symbol: entry.symbol },
+    steps,
+    depth: steps.reduce((max, s) => Math.max(max, s.step), 0),
+    modulesTouched: touchedModules(steps),
+  };
+}
+
+/** Trace execution processes from entry points through the call graph via BFS, deepest first. */
+export function traceProcesses(graph: CodebaseGraph): ProcessFlow[] {
+  const outEdges = indexOutEdges(graph);
+  return detectEntryPoints(graph)
+    .map((entry) => toProcessFlow(entry, traceFrom(graph, entry, outEdges)))
+    .sort((a, b) => b.depth - a.depth);
 }
