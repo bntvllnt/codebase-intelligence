@@ -1,0 +1,92 @@
+#!/bin/sh
+#
+# pre-push — run the fast subset of CI before anything leaves the machine:
+# typecheck, lint, and the in-process unit tests next to the source.
+# The full suite (pnpm test) and the coverage/health gates stay in CI.
+#
+# Skip once with: git push --no-verify
+# Install/remove with: pnpm hooks:install / pnpm hooks:uninstall
+#
+# The checks run against the working tree, not the pushed commit, so commit
+# or stash local edits first. A hook that was active before install (the
+# default .git/hooks/pre-push or a previous core.hooksPath) runs first and
+# can still block the push.
+
+set -eu
+
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
+
+refs=$(mktemp)
+logs=$(mktemp -d)
+trap 'rm -rf "$refs" "$logs"' EXIT
+cat > "$refs"
+
+zero=0000000000000000000000000000000000000000
+pushes_commits=no
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  if [ "$local_sha" != "$zero" ]; then
+    pushes_commits=yes
+  fi
+done < "$refs"
+
+previous_hook() {
+  previous_dir=$(git config --local --get cbi.prevHooksPath || true)
+  if [ -z "$previous_dir" ]; then
+    previous_dir=$(git rev-parse --git-common-dir)/hooks
+  fi
+  own_dir=$(cd "$(dirname "$0")" && pwd -P)
+  if [ -d "$previous_dir" ] && [ "$(cd "$previous_dir" && pwd -P)" = "$own_dir" ]; then
+    return 0
+  fi
+  if [ -x "$previous_dir/pre-push" ]; then
+    printf '%s\n' "$previous_dir/pre-push"
+  fi
+}
+
+existing=$(previous_hook)
+if [ -n "$existing" ]; then
+  echo "pre-push: running the previously installed hook" >&2
+  "$existing" "$@" < "$refs"
+fi
+
+if [ "$pushes_commits" = no ]; then
+  exit 0
+fi
+
+if [ ! -d node_modules ]; then
+  echo "pre-push: node_modules is missing; run 'pnpm install' (or push with --no-verify)" >&2
+  exit 1
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: note: uncommitted changes are included in these checks" >&2
+fi
+
+echo "pre-push: running typecheck, lint and unit tests in parallel" >&2
+pnpm --silent typecheck > "$logs/typecheck" 2>&1 &
+typecheck_pid=$!
+pnpm --silent lint > "$logs/lint" 2>&1 &
+lint_pid=$!
+pnpm --silent test:unit > "$logs/unit" 2>&1 &
+unit_pid=$!
+trap 'kill "$typecheck_pid" "$lint_pid" "$unit_pid" 2>/dev/null; exit 1' INT TERM
+
+failed=no
+report() {
+  if wait "$2"; then
+    echo "pre-push: $1 ok" >&2
+  else
+    cat "$3" >&2
+    echo "pre-push: $1 FAILED" >&2
+    failed=yes
+  fi
+}
+report "typecheck" "$typecheck_pid" "$logs/typecheck"
+report "lint" "$lint_pid" "$logs/lint"
+report "unit tests" "$unit_pid" "$logs/unit"
+
+if [ "$failed" = yes ]; then
+  echo "pre-push: push blocked; fix the failures above or push with --no-verify" >&2
+  exit 1
+fi

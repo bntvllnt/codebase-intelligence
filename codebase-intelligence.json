@@ -35,7 +35,7 @@
     ]
   },
   "thresholds": {
-    "health": { "minScore": 80 }
+    "health": { "minScore": 90 }
   },
   "output": {
     "format": "text",
