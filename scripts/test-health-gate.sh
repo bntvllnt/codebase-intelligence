@@ -85,9 +85,9 @@ write_coverage "$REPO"
 run "coverage without metadata fails with exit 2" 2 gate --min-score 0
 expect "missing metadata names the file" "coverage-meta.json is missing"
 
-write_meta "$(meta_for "$(printf '%040d' 0)")"
+write_meta "$(meta_for "$(printf 'f%.0s' {1..40})")"
 run "coverage generated for another commit is stale" 2 gate --min-score 0
-expect "stale coverage names both commits" "coverage was generated for 000000000000 but the gate scores ${HEAD_SHA:0:12}"
+expect "stale coverage names both commits" "coverage was generated for ffffffffffff but the gate scores ${HEAD_SHA:0:12}"
 
 write_meta "{ not json"
 run "unparseable metadata is rejected" 2 gate --min-score 0
