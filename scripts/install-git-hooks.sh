@@ -12,7 +12,9 @@
 # Usage: install-git-hooks.sh [--uninstall]
 #
 # core.hooksPath lives in the shared repository config, so it applies to every
-# worktree of this clone. Bypass the hook once with: git push --no-verify
+# worktree of this clone. It is relative: a checkout without .githooks/ (an
+# older branch) runs no hooks at all, including the previous pre-push.
+# Bypass the hook once with: git push --no-verify
 #
 # Exit codes: 0 success, 2 misuse.
 

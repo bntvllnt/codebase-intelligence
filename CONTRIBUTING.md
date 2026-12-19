@@ -41,7 +41,10 @@ full suite, coverage and the health gate stay in CI.
 - **It checks your working tree**, not the pushed commit. Commit or stash
   local edits first. Deleting a remote branch skips the checks.
 - `core.hooksPath` is stored in the shared repository config, so it applies to
-  every worktree of the clone.
+  every worktree of the clone. It is relative, so a checkout without
+  `.githooks/` (an older branch, or another worktree on one) runs no hooks at
+  all, not even the previous `pre-push`. Run `pnpm hooks:uninstall` first if
+  you need your earlier hooks while working on such a branch.
 
 Gate commands and what they cost. Local numbers come from a busy shared host
 (load average 17 to 23 on 12 cores), so expect them to be faster on an idle
