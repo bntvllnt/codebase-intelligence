@@ -76,7 +76,7 @@ const scopeDrift: Detector = (profile, evidence) => {
     kind: "scope-drift",
     score: 55 + Math.min(25, Math.round(tension * 50) + profile.importEdges.length * 3),
     title: `${profile.file} behaves outside its folder scope`,
-    recommendation: `Move ${profile.file} closer to ${behaviorTokens[0] ?? "its dominant behavior"} or extract the cross-scope behavior.`,
+    recommendation: `Move ${profile.file} closer to ${behaviorTokens[0]} or extract the cross-scope behavior.`,
     evidenceId,
   });
 };
@@ -142,7 +142,7 @@ const shapeDrift: Detector = (profile, evidence) => {
     kind: "shape-drift",
     score: 58 + Math.min(22, outsideTypes.length * 4),
     title: `${profile.file} moves shapes its path does not declare`,
-    recommendation: `Move shape handling near ${outsideTypes[0] ?? "the owning domain"} or rename the boundary.`,
+    recommendation: `Move shape handling near ${outsideTypes[0]} or rename the boundary.`,
     evidenceId,
   });
 };

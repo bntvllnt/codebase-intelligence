@@ -9,7 +9,6 @@ import type {
   FileProfile,
   FindingDraft,
 } from "./types.js";
-import { DEFAULT_MIN_SCORE } from "./types.js";
 import { hashId, normalizePath, scoreSeverity } from "./tokens.js";
 
 function profileActions(profile: FileProfile, kind: ContentDriftKind): ContentDriftAction[] {
@@ -92,14 +91,14 @@ export function buildFindings(profile: FileProfile, evidence: EvidenceRegistry):
 }
 
 /** Apply the focus text, scope prefix and minimum score filters. */
-export function matchesFilters(finding: ContentDriftFinding, options: ContentDriftOptions): boolean {
+export function matchesFilters(finding: ContentDriftFinding, options: ContentDriftOptions, minScore: number): boolean {
   const focus = options.focus?.toLowerCase();
   if (focus && !matchesFocus(finding, focus)) return false;
 
   const scope = normalizeScopeFilter(options.scope);
   if (scope && !finding.file.startsWith(scope) && finding.scope !== scope) return false;
 
-  return finding.score >= (options.minScore ?? DEFAULT_MIN_SCORE);
+  return finding.score >= minScore;
 }
 
 export function resultSummary(total: number, minScore: number): string {
