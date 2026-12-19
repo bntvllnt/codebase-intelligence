@@ -19,8 +19,7 @@ function stableViolationId(source: string, target: string, fromZone: string, toZ
 
 function ruleIdFor(rule: BoundaryRule): string {
   if (rule.forbid && rule.forbid.length > 0) return `${rule.from}:forbid:${rule.forbid.join(",")}`;
-  if (rule.allow) return `${rule.from}:allow:${rule.allow.join(",")}`;
-  return `${rule.from}:allow:*`;
+  return `${rule.from}:allow:${rule.allow?.join(",") ?? "*"}`;
 }
 
 function violationMessage(kind: ViolationKind, fromZone: string, toZone: string): string {
@@ -61,7 +60,7 @@ function toViolation(edge: GraphEdge, rule: BoundaryRule, fromZone: string, toZo
   };
 }
 
-/** Every import edge that crosses from a zone into one its rule forbids or does not allow, sorted by source, target and rule. */
+/** Every import edge that crosses from a zone into one its rule forbids or does not allow, sorted by source then target. */
 export function findViolations(
   edges: readonly GraphEdge[],
   zoneByFile: ReadonlyMap<string, string | null>,
@@ -79,6 +78,6 @@ export function findViolations(
   }
 
   return violations.sort((left, right) =>
-    left.source.localeCompare(right.source) || left.target.localeCompare(right.target) || left.ruleId.localeCompare(right.ruleId),
+    left.source.localeCompare(right.source) || left.target.localeCompare(right.target),
   );
 }
