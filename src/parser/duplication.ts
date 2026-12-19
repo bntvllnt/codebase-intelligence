@@ -84,7 +84,6 @@ export function extractDuplicationFacts(
 
   const rawTokens: RawCloneToken[] = [];
   collectTokens(scope, sourceFile, rawTokens);
-  if (rawTokens.length === 0) return undefined;
 
   const tokens: Record<DuplicationMode, string[]> = { strict: [], mild: [], weak: [] };
   const hashes: Record<DuplicationMode, string> = { strict: "", mild: "", weak: "" };

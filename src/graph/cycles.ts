@@ -66,25 +66,12 @@ function collectCycles(graph: Graph): string[][] {
   return cycles;
 }
 
-function normalizeCycle(cycle: string[]): string {
-  const withoutLast = cycle.slice(0, -1);
-  const minIdx = withoutLast.indexOf(withoutLast.reduce((min, val) => (val < min ? val : min)));
-  const rotated = [...withoutLast.slice(minIdx), ...withoutLast.slice(0, minIdx)];
-  return rotated.join(" -> ");
-}
-
 /**
  * Finds circular import chains between file nodes with an iterative DFS (no recursion, so deep graphs cannot overflow the stack).
- * Stops after 100 raw cycles and drops rotations of the same cycle.
+ * Every node is expanded once, so each cycle is closed by exactly one back edge and is reported once. Stops after 100 cycles.
  * @param graph - File dependency graph from `buildGraph`.
  * @returns Each cycle as a path whose last entry repeats the first.
  */
 export function detectCircularDeps(graph: Graph): string[][] {
-  const seen = new Set<string>();
-  return collectCycles(graph).filter((cycle) => {
-    const normalized = normalizeCycle(cycle);
-    if (seen.has(normalized)) return false;
-    seen.add(normalized);
-    return true;
-  });
+  return collectCycles(graph);
 }

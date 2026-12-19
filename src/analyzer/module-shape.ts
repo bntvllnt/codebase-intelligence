@@ -41,11 +41,9 @@ function dependentModuleCountForModule(modulePath: string, graph: Graph): number
   const dependents = new Set<string>();
 
   graph.forEachNode((nodeId: string, attrs: Record<string, unknown>) => {
-    if (attrs.type !== "file") return;
     if ((attrs.module as string) !== modulePath) return;
 
     for (const neighbor of graph.inNeighbors(nodeId)) {
-      if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
       const neighborModule = graph.getNodeAttribute(neighbor, "module") as string;
       if (neighborModule !== modulePath) dependents.add(neighborModule);
     }

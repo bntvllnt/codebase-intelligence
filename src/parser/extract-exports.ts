@@ -44,25 +44,20 @@ export function extractExports(sourceFile: ts.SourceFile, checker: ts.TypeChecke
   if (!moduleSymbol) return [];
 
   const exports: ParsedExport[] = [];
-  const seen = new Set<string>();
   for (const exportSymbol of checker.getExportsOfModule(moduleSymbol)) {
-    const exportName = exportSymbol.getName();
-    if (seen.has(exportName)) continue;
-    seen.add(exportName);
-
     const parsed = parseExportSymbol(exportSymbol, sourceFile, checker);
     if (parsed) exports.push(parsed);
   }
   return exports;
 }
 
+function declaredName(node: ts.FunctionDeclaration | ts.ClassDeclaration, isDefault: boolean): string {
+  return isDefault ? "default" : (node.name?.text ?? "default");
+}
+
 function declaredExportCandidate(node: ts.Node, isDefault: boolean): ExportCandidate | undefined {
-  if (ts.isFunctionDeclaration(node)) {
-    return { name: isDefault ? "default" : (node.name?.text ?? "default"), type: "function", node, isDefault };
-  }
-  if (ts.isClassDeclaration(node)) {
-    return { name: isDefault ? "default" : (node.name?.text ?? "default"), type: "class", node, isDefault };
-  }
+  if (ts.isFunctionDeclaration(node)) return { name: declaredName(node, isDefault), type: "function", node, isDefault };
+  if (ts.isClassDeclaration(node)) return { name: declaredName(node, isDefault), type: "class", node, isDefault };
   if (ts.isInterfaceDeclaration(node)) return { name: node.name.text, type: "interface", node, isDefault: false };
   if (ts.isTypeAliasDeclaration(node)) return { name: node.name.text, type: "type", node, isDefault: false };
   if (ts.isEnumDeclaration(node)) return { name: node.name.text, type: "enum", node, isDefault: false };

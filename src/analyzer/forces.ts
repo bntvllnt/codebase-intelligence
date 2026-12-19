@@ -10,6 +10,7 @@ import type {
   ParsedFile,
   TensionFile,
 } from "../types/index.js";
+import { scoreOf } from "./centrality.js";
 import { computeFileRisks, computeModuleShapes } from "./module-shape.js";
 import { groupFilesByModule, isTestFilePath } from "./modules.js";
 
@@ -54,13 +55,12 @@ function classifyModules(
 
 function addOutboundPulls(graph: Graph, file: GraphNode, pulls: Map<string, ModulePull>): void {
   for (const neighbor of graph.outNeighbors(file.id)) {
-    if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
     const neighborModule = graph.getNodeAttribute(neighbor, "module") as string;
     if (neighborModule === file.module) continue;
 
     const edgeAttrs = graph.getEdgeAttributes(file.id, neighbor);
     const existing = pulls.get(neighborModule) ?? { strength: 0, symbols: [] };
-    existing.strength += (edgeAttrs.weight as number) || 1;
+    existing.strength += edgeAttrs.weight as number;
     const edgeSymbols = edgeAttrs.symbols as string[] | undefined;
     if (edgeSymbols) existing.symbols.push(...edgeSymbols);
     pulls.set(neighborModule, existing);
@@ -69,7 +69,6 @@ function addOutboundPulls(graph: Graph, file: GraphNode, pulls: Map<string, Modu
 
 function addInboundPulls(graph: Graph, file: GraphNode, pulls: Map<string, ModulePull>): void {
   for (const neighbor of graph.inNeighbors(file.id)) {
-    if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
     const neighborModule = graph.getNodeAttribute(neighbor, "module") as string;
     if (neighborModule === file.module) continue;
 
@@ -91,8 +90,8 @@ function pullEvenness(pulls: ModulePulls): number {
   const totalStrength = pulls.reduce((sum, p) => sum + p.strength, 0);
   const probs = pulls.map((p) => p.strength / totalStrength);
   const maxEntropy = Math.log(pulls.length);
-  const entropy = -probs.reduce((sum, p) => sum + (p > 0 ? p * Math.log(p) : 0), 0);
-  return maxEntropy > 0 ? Math.round((entropy / maxEntropy) * 100) / 100 : 0;
+  const entropy = -probs.reduce((sum, p) => sum + p * Math.log(p), 0);
+  return Math.round((entropy / maxEntropy) * 100) / 100;
 }
 
 function byStrengthDescending(a: ModulePulls[number], b: ModulePulls[number]): number {
@@ -143,7 +142,6 @@ function findTensionFiles(graph: Graph, fileNodes: GraphNode[]): TensionFile[] {
 function connectedModules(graph: Graph, file: GraphNode): Set<string> {
   const modules = new Set<string>();
   for (const neighbor of graph.neighbors(file.id)) {
-    if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
     const mod = graph.getNodeAttribute(neighbor, "module") as string;
     if (mod !== file.module) modules.add(mod);
   }
@@ -153,7 +151,7 @@ function connectedModules(graph: Graph, file: GraphNode): Set<string> {
 function findBridgeFiles(graph: Graph, fileNodes: GraphNode[], betweennessScores: Map<string, number>): BridgeFile[] {
   const bridgeFiles: BridgeFile[] = [];
   for (const file of fileNodes) {
-    const btwn = betweennessScores.get(file.id) ?? 0;
+    const btwn = scoreOf(betweennessScores, file.id);
     if (btwn < 0.05) continue;
 
     const modules = connectedModules(graph, file);
@@ -173,7 +171,6 @@ function findExtractionCandidates(moduleMetrics: Map<string, ModuleMetrics>): Ex
   const candidates: ExtractionCandidate[] = [];
   for (const module of moduleMetrics.values()) {
     if (module.escapeVelocity < 0.5) continue;
-    if (module.files < 1) continue;
 
     candidates.push({
       target: module.path,
@@ -181,7 +178,7 @@ function findExtractionCandidates(moduleMetrics: Map<string, ModuleMetrics>): Ex
       internalDeps: module.internalDeps,
       externalDeps: module.externalDeps,
       dependedByModules: module.dependedBy.length,
-      recommendation: `Extract to standalone package — ${module.externalDeps === 0 ? "0 deps on host codebase" : `${module.externalDeps} deps to resolve`}`,
+      recommendation: "Extract to standalone package — 0 deps on host codebase",
     });
   }
   return candidates;

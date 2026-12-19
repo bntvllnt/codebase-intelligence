@@ -48,7 +48,6 @@ export function groupFilesByModule(fileNodes: GraphNode[]): Map<string, GraphNod
 
 function tallyOutgoing(graph: Graph, fileId: string, fileIds: ReadonlySet<string>, tally: ModuleTally): void {
   for (const neighbor of graph.outNeighbors(fileId)) {
-    if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
     if (fileIds.has(neighbor)) {
       tally.internalDeps++;
       continue;
@@ -60,7 +59,6 @@ function tallyOutgoing(graph: Graph, fileId: string, fileIds: ReadonlySet<string
 
 function tallyIncoming(graph: Graph, fileId: string, fileIds: ReadonlySet<string>, tally: ModuleTally): void {
   for (const neighbor of graph.inNeighbors(fileId)) {
-    if (graph.getNodeAttribute(neighbor, "type") !== "file") continue;
     if (!fileIds.has(neighbor)) {
       tally.dependedBy.add(graph.getNodeAttribute(neighbor, "module") as string);
     }
@@ -80,7 +78,7 @@ function tallyModule(graph: Graph, files: GraphNode[]): ModuleTally {
 
   for (const file of files) {
     tally.totalLoc += file.loc;
-    tally.totalExports += (graph.getNodeAttribute(file.id, "exportCount") as number | undefined) ?? 0;
+    tally.totalExports += graph.getNodeAttribute(file.id, "exportCount") as number;
     tallyOutgoing(graph, file.id, fileIds, tally);
     tallyIncoming(graph, file.id, fileIds, tally);
   }
@@ -134,9 +132,11 @@ function aggregateGroups(fileNodes: GraphNode[], fileMetrics: Map<string, FileMe
     const metrics = fileMetrics.get(node.id);
     existing.files++;
     existing.loc += node.loc;
-    existing.pr += metrics?.pageRank ?? 0;
-    existing.fanIn += metrics?.fanIn ?? 0;
-    existing.fanOut += metrics?.fanOut ?? 0;
+    if (metrics) {
+      existing.pr += metrics.pageRank;
+      existing.fanIn += metrics.fanIn;
+      existing.fanOut += metrics.fanOut;
+    }
     totals.set(group, existing);
   }
   return totals;

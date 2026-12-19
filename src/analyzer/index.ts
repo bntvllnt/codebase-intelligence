@@ -28,11 +28,9 @@ function indexByPath(parsedFiles: ParsedFile[] | undefined): Map<string, ParsedF
 }
 
 function applyTension(fileMetrics: Map<string, FileMetrics>, tensionFiles: TensionFile[]): void {
-  for (const tensionFile of tensionFiles) {
-    const existing = fileMetrics.get(tensionFile.file);
-    if (existing) {
-      existing.tension = tensionFile.tension;
-    }
+  const tensionByFile = new Map(tensionFiles.map((tensionFile) => [tensionFile.file, tensionFile.tension]));
+  for (const [file, metrics] of fileMetrics) {
+    metrics.tension = tensionByFile.get(file) ?? metrics.tension;
   }
 }
 

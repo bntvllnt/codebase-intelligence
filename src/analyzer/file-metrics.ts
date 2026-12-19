@@ -1,6 +1,7 @@
 import type Graph from "graphology";
 import type { BuiltGraph } from "../graph/index.js";
 import type { FileMetrics, GraphNode, ParsedFile } from "../types/index.js";
+import { scoreOf } from "./centrality.js";
 
 interface FileMetricContext {
   built: BuiltGraph;
@@ -24,9 +25,7 @@ function collectConsumedSymbols(built: BuiltGraph): Map<string, Set<string>> {
   }
 
   for (const callEdge of built.callEdges) {
-    const separatorIndex = callEdge.target.indexOf("::");
-    if (separatorIndex === -1) continue;
-    const targetFile = callEdge.target.substring(0, separatorIndex);
+    const [targetFile] = callEdge.target.split("::");
     const rawSymbol = callEdge.calleeSymbol;
     const consumedName = rawSymbol.includes(".") ? rawSymbol.split(".")[0] : rawSymbol;
     markConsumed(consumed, targetFile, [consumedName]);
@@ -39,7 +38,6 @@ function countTransitiveDependents(graph: Graph, start: string): number {
   const queue = [start];
   for (let head = 0; head < queue.length; head++) {
     for (const dependent of graph.inNeighbors(queue[head])) {
-      if (graph.getNodeAttribute(dependent, "type") !== "file") continue;
       if (visited.has(dependent)) continue;
       visited.add(dependent);
       queue.push(dependent);
@@ -71,12 +69,12 @@ function buildFileMetrics(node: GraphNode, context: FileMetricContext): FileMetr
   const { graph } = context.built;
   const fanIn = graph.inDegree(node.id);
   const fanOut = graph.outDegree(node.id);
-  const betweenness = context.betweenness.get(node.id) ?? 0;
+  const betweenness = scoreOf(context.betweenness, node.id);
   const parsed = context.parsedByPath.get(node.id);
   const packageEntrypointReason = context.packageEntrypoints.get(node.id) ?? "";
 
   return {
-    pageRank: context.pageRanks.get(node.id) ?? 0,
+    pageRank: scoreOf(context.pageRanks, node.id),
     betweenness,
     fanIn,
     fanOut,

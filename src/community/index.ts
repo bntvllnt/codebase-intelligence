@@ -14,9 +14,7 @@ function addFileNodes(undirected: Graph, graph: CodebaseGraph): void {
     .sort((a, b) => a.id.localeCompare(b.id));
 
   for (const node of fileNodes) {
-    if (!undirected.hasNode(node.id)) {
-      undirected.addNode(node.id, { module: node.module });
-    }
+    undirected.addNode(node.id, { module: node.module });
   }
 }
 
@@ -24,9 +22,6 @@ function collectDependencyEdges(undirected: Graph, graph: CodebaseGraph): Depend
   const dependencyEdges = new Map<string, DependencyEdge>();
 
   for (const edge of graph.edges) {
-    if (!undirected.hasNode(edge.source) || !undirected.hasNode(edge.target)) continue;
-    if (edge.source === edge.target) continue;
-
     const source = edge.source.localeCompare(edge.target) <= 0 ? edge.source : edge.target;
     const target = source === edge.source ? edge.target : edge.source;
     const key = `${source}\t${target}`;
@@ -63,10 +58,10 @@ function groupByCommunity(communities: Record<string, number>): Map<number, stri
 }
 
 function countModules(files: string[], graph: CodebaseGraph): Map<string, number> {
+  const fileSet = new Set(files);
   const moduleCounts = new Map<string, number>();
-  for (const file of files) {
-    const node = graph.nodes.find((n) => n.id === file);
-    if (!node) continue;
+  for (const node of graph.nodes) {
+    if (!fileSet.has(node.id)) continue;
     moduleCounts.set(node.module, (moduleCounts.get(node.module) ?? 0) + 1);
   }
   return moduleCounts;
@@ -99,7 +94,7 @@ function computeClusterCohesion(files: string[], graph: CodebaseGraph): number {
     }
   }
 
-  return totalEdges === 0 ? 0 : internalEdges / totalEdges;
+  return internalEdges / Math.max(totalEdges, 1);
 }
 
 function toClusters(clusterMap: Map<number, string[]>, graph: CodebaseGraph): Array<Omit<Cluster, "id">> {
@@ -119,7 +114,7 @@ function compareClusters(a: Omit<Cluster, "id">, b: Omit<Cluster, "id">): number
   return (
     b.files.length - a.files.length ||
     a.name.localeCompare(b.name) ||
-    (a.files[0] ?? "").localeCompare(b.files[0] ?? "")
+    a.files[0].localeCompare(b.files[0])
   );
 }
 

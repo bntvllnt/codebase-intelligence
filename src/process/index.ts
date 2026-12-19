@@ -13,8 +13,12 @@ interface OutEdge {
 
 interface QueuedSymbol {
   symbolId: string;
+  file: string;
+  symbol: string;
   step: number;
 }
+
+const SYMBOL_ID_SEPARATOR = "::";
 
 /** Detect entry points: symbols with no inbound call edges in the call graph. */
 export function detectEntryPoints(graph: CodebaseGraph): EntryPoint[] {
@@ -41,26 +45,24 @@ function indexOutEdges(graph: CodebaseGraph): Map<string, OutEdge[]> {
   return outEdges;
 }
 
-function resolveStep(graph: CodebaseGraph, symbolId: string, step: number): ProcessStep {
-  const sym = graph.symbolNodes.find((s) => s.id === symbolId);
-  const file = sym ? sym.file : symbolId.split("::")[0];
-  const symbol = sym ? sym.name : (symbolId.split("::")[1] ?? symbolId);
-  return { step, file, symbol };
+function queueCallee(edge: OutEdge, step: number): QueuedSymbol {
+  const fileLength = edge.target.length - edge.calleeSymbol.length - SYMBOL_ID_SEPARATOR.length;
+  return { symbolId: edge.target, file: edge.target.slice(0, fileLength), symbol: edge.calleeSymbol, step };
 }
 
-function traceFrom(graph: CodebaseGraph, entry: EntryPoint, outEdges: Map<string, OutEdge[]>): ProcessStep[] {
+function traceFrom(entry: EntryPoint, outEdges: Map<string, OutEdge[]>): ProcessStep[] {
   const steps: ProcessStep[] = [];
   const visited = new Set<string>([entry.symbolId]);
-  const queue: QueuedSymbol[] = [{ symbolId: entry.symbolId, step: 0 }];
+  const queue: QueuedSymbol[] = [{ symbolId: entry.symbolId, file: entry.file, symbol: entry.symbol, step: 0 }];
 
   for (let head = 0; head < queue.length; head++) {
     const current = queue[head];
-    steps.push(resolveStep(graph, current.symbolId, current.step));
+    steps.push({ step: current.step, file: current.file, symbol: current.symbol });
 
     for (const edge of outEdges.get(current.symbolId) ?? []) {
       if (visited.has(edge.target)) continue;
       visited.add(edge.target);
-      queue.push({ symbolId: edge.target, step: current.step + 1 });
+      queue.push(queueCallee(edge, current.step + 1));
     }
   }
 
@@ -88,6 +90,6 @@ function toProcessFlow(entry: EntryPoint, steps: ProcessStep[]): ProcessFlow {
 export function traceProcesses(graph: CodebaseGraph): ProcessFlow[] {
   const outEdges = indexOutEdges(graph);
   return detectEntryPoints(graph)
-    .map((entry) => toProcessFlow(entry, traceFrom(graph, entry, outEdges)))
+    .map((entry) => toProcessFlow(entry, traceFrom(entry, outEdges)))
     .sort((a, b) => b.depth - a.depth);
 }

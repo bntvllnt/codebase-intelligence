@@ -56,11 +56,8 @@ function addNewEdge(book: EdgeBook, source: string, target: string, symbols: str
   book.bySourceTarget.set(edgeKey(source, target), edge);
 }
 
-function mergeIntoEdge(book: EdgeBook, source: string, target: string, symbols: string[], isTypeOnly: boolean): void {
-  const existing = book.bySourceTarget.get(edgeKey(source, target));
-  if (!existing) {
-    throw new Error(`Invariant violation: edge ${source} → ${target} exists in graph but missing from edges[]`);
-  }
+function mergeIntoEdge(book: EdgeBook, existing: GraphEdge, symbols: string[], isTypeOnly: boolean): void {
+  const { source, target } = existing;
   const merged = [...new Set([...existing.symbols, ...symbols])];
   existing.symbols = merged;
   existing.weight = merged.length || 1;
@@ -76,8 +73,9 @@ function addImportEdges(book: EdgeBook, files: ParsedFile[], known: ReadonlySet<
       const target = imp.resolvedFrom;
       if (!target || !known.has(target) || file.relativePath === target) continue;
 
-      if (book.graph.hasEdge(file.relativePath, target)) {
-        mergeIntoEdge(book, file.relativePath, target, imp.symbols, imp.isTypeOnly);
+      const existing = book.bySourceTarget.get(edgeKey(file.relativePath, target));
+      if (existing) {
+        mergeIntoEdge(book, existing, imp.symbols, imp.isTypeOnly);
       } else {
         addNewEdge(book, file.relativePath, target, imp.symbols, imp.isTypeOnly);
       }
@@ -89,7 +87,7 @@ function addTestEdges(book: EdgeBook, files: ParsedFile[], known: ReadonlySet<st
   for (const file of files) {
     const testPath = file.testFile;
     if (!testPath || !known.has(testPath)) continue;
-    if (book.graph.hasNode(testPath) && !book.graph.hasEdge(testPath, file.relativePath)) {
+    if (!book.bySourceTarget.has(edgeKey(testPath, file.relativePath))) {
       addNewEdge(book, testPath, file.relativePath, ["tests"], false);
     }
   }

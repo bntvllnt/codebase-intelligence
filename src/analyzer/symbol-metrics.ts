@@ -2,18 +2,13 @@ import type Graph from "graphology";
 import pagerank from "graphology-metrics/centrality/pagerank.js";
 import type { BuiltGraph } from "../graph/index.js";
 import type { SymbolMetrics } from "../types/index.js";
-import { computeBetweenness } from "./centrality.js";
+import { computeBetweenness, scoreOf } from "./centrality.js";
 
 function computeSymbolPageRank(callGraph: Graph): Map<string, number> {
   const result = new Map<string, number>();
   if (callGraph.order === 0) return result;
-  try {
-    const scores = pagerank(callGraph, { alpha: 0.85, getEdgeWeight: null });
-    for (const [node, score] of Object.entries(scores)) {
-      result.set(node, score);
-    }
-  } catch {
-    callGraph.forEachNode((node: string) => { result.set(node, 0); });
+  for (const [node, score] of Object.entries(pagerank(callGraph, { alpha: 0.85, getEdgeWeight: null }))) {
+    result.set(node, score);
   }
   return result;
 }
@@ -30,10 +25,10 @@ function symbolEntry(
     symbolId: id,
     name,
     file,
-    fanIn: callGraph.hasNode(id) ? callGraph.inDegree(id) : 0,
-    fanOut: callGraph.hasNode(id) ? callGraph.outDegree(id) : 0,
-    pageRank: pageRank.get(id) ?? 0,
-    betweenness: betweenness.get(id) ?? 0,
+    fanIn: callGraph.inDegree(id),
+    fanOut: callGraph.outDegree(id),
+    pageRank: scoreOf(pageRank, id),
+    betweenness: scoreOf(betweenness, id),
   };
 }
 
