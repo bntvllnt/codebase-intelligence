@@ -61,8 +61,6 @@
     "graphology": "^0.25.4",
     "graphology-communities-louvain": "^2.0.2",
     "graphology-metrics": "^2.4.2",
-    "graphology-shortest-path": "^2.1.0",
-    "picocolors": "^1.1.1",
     "typescript": "^5.7.0",
     "zod": "^3.23.0"
   },
