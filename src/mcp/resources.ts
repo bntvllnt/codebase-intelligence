@@ -37,7 +37,7 @@ export function registerResources(server: McpServer, session: ProjectSession): v
     "codebase://setup",
     { description: "Onboarding guide for AI agents connecting to this codebase" },
     async () => {
-            const setup = {
+      const setup = {
         project: "codebase-intelligence",
         totalFiles: graph.stats.totalFiles,
         totalFunctions: graph.stats.totalFunctions,
