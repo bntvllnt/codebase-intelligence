@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { analyzeGraph } from "../analyzer/index.js";
 import { buildGraph } from "../graph/index.js";
@@ -33,7 +33,7 @@ beforeAll(() => {
     },
     { git: false },
   );
-  graph = buildRepoGraph(repo.dir);
+  graph = analyzeProject(repo.dir);
   snapshot = computeLspSnapshot(graph);
   removeTempRepos();
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { computeWorkspaces } from "./index.js";
 
@@ -15,7 +15,7 @@ describe("computeWorkspaces cross-package cycles", () => {
       "packages/app/package.json": JSON.stringify({ name: "@mono/app" }),
       "packages/app/src/main.ts": 'import { root } from "../../../index.js";\nexport const main = 1;\nexport const again = root;\n',
     });
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     const result = computeWorkspaces(graph, repo.dir, { base: "HEAD" });
 

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "./index.js";
 
@@ -26,7 +26,7 @@ describe("computeWatchSnapshot", () => {
   it("reports the real graph size with the default debounce", () => {
     const repo = createTempRepo(files, { git: false });
 
-    const snapshot = computeWatchSnapshot(buildRepoGraph(repo.dir));
+    const snapshot = computeWatchSnapshot(analyzeProject(repo.dir));
 
     expect(snapshot).toEqual({
       status: "ready",
@@ -41,7 +41,7 @@ describe("computeWatchSnapshot", () => {
   it("honours a custom debounce and renders the summary as text", () => {
     const repo = createTempRepo(files, { git: false });
 
-    const snapshot = computeWatchSnapshot(buildRepoGraph(repo.dir), { once: true, debounceMs: 40 });
+    const snapshot = computeWatchSnapshot(analyzeProject(repo.dir), { once: true, debounceMs: 40 });
 
     expect(snapshot.debounceMs).toBe(40);
     expect(formatWatchSnapshotText(snapshot)).toBe("Watch ready for 2 files with 40ms debounce.");

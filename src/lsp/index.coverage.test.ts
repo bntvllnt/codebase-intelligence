@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { asOlderCache, fileMetricsOf } from "../../tests/support/cache-shapes.js";
 import type { CodebaseGraph } from "../types/index.js";
@@ -22,7 +22,7 @@ let graph: CodebaseGraph;
 
 beforeAll(() => {
   const repo = createTempRepo({ "src/complex.ts": branchy(), "src/shapes.ts": `${SHAPES}\n` }, { git: false });
-  graph = buildRepoGraph(repo.dir);
+  graph = analyzeProject(repo.dir);
   removeTempRepos();
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import { computeWorkspaces, formatWorkspacesText } from "./index.js";
 
@@ -30,7 +30,7 @@ describe("computeWorkspaces", () => {
   it("lists every workspace by package.json, skipping node_modules and dist, with name fallbacks", () => {
     const repo = monorepo();
 
-    const result = computeWorkspaces(buildRepoGraph(repo.dir), repo.dir, { base: "HEAD" });
+    const result = computeWorkspaces(analyzeProject(repo.dir), repo.dir, { base: "HEAD" });
 
     expect(result.workspaces.map((item) => [item.name, item.path])).toEqual([
       ["mono", "."],
@@ -46,7 +46,7 @@ describe("computeWorkspaces", () => {
   it("counts the files that belong to each workspace", () => {
     const repo = monorepo();
 
-    const result = computeWorkspaces(buildRepoGraph(repo.dir), repo.dir, { base: "HEAD" });
+    const result = computeWorkspaces(analyzeProject(repo.dir), repo.dir, { base: "HEAD" });
 
     const filesByName = Object.fromEntries(result.workspaces.map((item) => [item.name, item.files]));
     expect(filesByName["@mono/app"]).toBe(1);
@@ -59,7 +59,7 @@ describe("computeWorkspaces", () => {
   it("detects the circular dependency between packages", () => {
     const repo = monorepo();
 
-    const result = computeWorkspaces(buildRepoGraph(repo.dir), repo.dir, { base: "HEAD" });
+    const result = computeWorkspaces(analyzeProject(repo.dir), repo.dir, { base: "HEAD" });
 
     expect(result.crossPackageCycles).toHaveLength(1);
     expect([...new Set(result.crossPackageCycles[0])].sort()).toEqual(["packages/app/src/main.ts", "packages/lib/src/lib.ts"]);
@@ -73,7 +73,7 @@ describe("computeWorkspaces", () => {
     const repo = monorepo();
     repo.write("packages/app/src/main.ts", 'import { lib } from "../../lib/src/lib.js";\nexport const main = lib + 1;\n');
     repo.commit("touch app");
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     const all = computeWorkspaces(graph, repo.dir, { base: "HEAD~1" });
     expect(all.workspaces.filter((item) => item.changed).map((item) => item.name)).toEqual(["@mono/app"]);
@@ -90,25 +90,25 @@ describe("computeWorkspaces", () => {
     repo.write("index.ts", "export const root = 2;\n");
     repo.commit("touch root");
 
-    const result = computeWorkspaces(buildRepoGraph(repo.dir), repo.dir, { base: "HEAD~1", changedOnly: true });
+    const result = computeWorkspaces(analyzeProject(repo.dir), repo.dir, { base: "HEAD~1", changedOnly: true });
 
     expect(result.workspaces.map((item) => item.name)).toEqual(["mono"]);
   });
 
   it("reports nothing as changed when the base ref cannot be resolved or git is absent", () => {
     const repo = monorepo();
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     expect(computeWorkspaces(graph, repo.dir, { base: "no-such-ref" }).workspaces.every((item) => !item.changed)).toBe(true);
     expect(computeWorkspaces(graph, repo.dir).base).toBe("origin/main");
 
     const plain = createTempRepo(MONOREPO, { git: false });
-    expect(computeWorkspaces(buildRepoGraph(plain.dir), plain.dir, { base: "HEAD" }).workspaces.every((item) => !item.changed)).toBe(true);
+    expect(computeWorkspaces(analyzeProject(plain.dir), plain.dir, { base: "HEAD" }).workspaces.every((item) => !item.changed)).toBe(true);
   });
 
   it("renders a one-line summary per workspace", () => {
     const repo = monorepo();
-    const text = formatWorkspacesText(computeWorkspaces(buildRepoGraph(repo.dir), repo.dir, { base: "HEAD" }));
+    const text = formatWorkspacesText(computeWorkspaces(analyzeProject(repo.dir), repo.dir, { base: "HEAD" }));
 
     expect(text.split("\n").slice(0, 4)).toEqual([
       "Workspaces",

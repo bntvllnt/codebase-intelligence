@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { asOlderCache, fileMetricsOf, withoutFileNode } from "../../tests/support/cache-shapes.js";
 import { computeHealth, type HealthFileResult } from "./index.js";
@@ -9,7 +9,7 @@ function branchy(): string {
   return `export function pick(n: number): number {\n${branches.join("\n")}\n  return -1;\n}\n`;
 }
 
-function project(): { dir: string; graph: ReturnType<typeof buildRepoGraph> } {
+function project(): { dir: string; graph: ReturnType<typeof analyzeProject> } {
   const repo = createTempRepo(
     {
       "src/core.ts": branchy(),
@@ -17,7 +17,7 @@ function project(): { dir: string; graph: ReturnType<typeof buildRepoGraph> } {
     },
     { git: false },
   );
-  return { dir: repo.dir, graph: buildRepoGraph(repo.dir) };
+  return { dir: repo.dir, graph: analyzeProject(repo.dir) };
 }
 
 function fileResult(files: HealthFileResult[], name: string): HealthFileResult {
