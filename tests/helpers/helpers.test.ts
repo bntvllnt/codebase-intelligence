@@ -5,7 +5,7 @@ import { builtCliPath } from "./built-cli.js";
 import { createFixtureMcp } from "./mcp.js";
 import { getFixturePipeline, resetPipelineCache } from "./pipeline.js";
 import { getFixtureSrcPath } from "./fixture-paths.js";
-import { buildRepoGraph } from "./analyze-project.js";
+import { buildRepoGraph } from "./repo-graph.js";
 import { createTempRepo, removeTempRepos } from "./temp-repo.js";
 
 afterEach(() => {

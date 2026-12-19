@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import { computeWorkspaces, formatWorkspacesText } from "./index.js";
 

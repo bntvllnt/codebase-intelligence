@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "./index.js";
 

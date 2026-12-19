@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { functionTypeFactsFromChecker } from "./function-type-facts.js";
 

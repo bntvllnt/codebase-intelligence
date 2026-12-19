@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import { ALL_RULES } from "../rules/registry.js";
 import type { CodebaseGraph } from "../types/index.js";

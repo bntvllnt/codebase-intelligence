@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { asOlderCache, fileMetricsOf, withoutFileNode } from "../../tests/support/cache-shapes.js";
 import { computeHealth, type HealthFileResult } from "./index.js";
