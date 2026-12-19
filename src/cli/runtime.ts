@@ -29,6 +29,8 @@ export interface CliEnvironment {
   /** Asks the user which init targets to set up; resolves to `null` when they cancel. */
   readonly prompt: (agents: readonly AgentId[], skill: boolean) => Promise<PromptSelection | null>;
   readonly servers: CliServers;
+  /** The user's home directory, where `init --skill` installs the global skill. */
+  readonly homeDir: () => string;
 }
 
 /** Per-run state. Created once per `runCli` call; never shared between runs. */

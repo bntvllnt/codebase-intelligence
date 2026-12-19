@@ -6,7 +6,6 @@ import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from
 
 const repos: FixtureRepo[] = [];
 let fakeHome: string;
-let originalHome: string | undefined;
 
 function freshRepo(): FixtureRepo {
   const repo = createFixtureRepo();
@@ -15,14 +14,10 @@ function freshRepo(): FixtureRepo {
 }
 
 beforeAll(() => {
-  originalHome = process.env["HOME"];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-"));
-  process.env["HOME"] = fakeHome;
 });
 
 afterAll(() => {
-  if (originalHome === undefined) delete process.env["HOME"];
-  else process.env["HOME"] = originalHome;
   fs.rmSync(fakeHome, { recursive: true, force: true });
 });
 
@@ -97,7 +92,7 @@ describe("init", () => {
 
   it("--skill installs the global skill into the user's Claude skills directory", async () => {
     const repo = freshRepo();
-    const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill"]);
+    const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill"], { homeDir: fakeHome });
     expect(run.exitCode).toBe(0);
     const skillFile = path.join(fakeHome, ".claude", "skills", "codebase-intelligence", "SKILL.md");
     expect(run.stdout).toContain(`Global skill:\n  `);
@@ -107,7 +102,7 @@ describe("init", () => {
 
   it("--skill with --json reports the skill outcome", async () => {
     const repo = freshRepo();
-    const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill", "--json"]);
+    const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill", "--json"], { homeDir: fakeHome });
     expect(parseJsonObject(run.stdout)).toMatchObject({
       skill: { path: path.join(fakeHome, ".claude", "skills", "codebase-intelligence", "SKILL.md") },
     });
@@ -177,9 +172,20 @@ describe("init: choosing targets interactively", () => {
 
   it("with no agents but --skill, reports only the skill", async () => {
     const repo = freshRepo();
-    const run = await runCommand(["init", repo.root, "--agents", "", "--skill"]);
+    const run = await runCommand(["init", repo.root, "--agents", "", "--skill"], { homeDir: fakeHome });
     expect(run.exitCode).toBe(0);
     expect(run.stdout).not.toContain("Repo instruction files");
     expect(run.stdout).toContain("Global skill:");
+  });
+
+  it("never installs the skill into the real home directory when no home is given", async () => {
+    const repo = freshRepo();
+    const realSkill = path.join(os.homedir(), ".claude", "skills", "codebase-intelligence", "SKILL.md");
+    const before = fs.existsSync(realSkill) ? fs.statSync(realSkill).mtimeMs : undefined;
+    const run = await runCommand(["init", repo.root, "--agents", "claude", "--skill", "--json"]);
+    expect(run.exitCode).toBe(0);
+    const skill = parseJsonObject(run.stdout)["skill"] as { path: string };
+    expect(skill.path.startsWith(os.tmpdir())).toBe(true);
+    expect(fs.existsSync(realSkill) ? fs.statSync(realSkill).mtimeMs : undefined).toBe(before);
   });
 });

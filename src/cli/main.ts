@@ -1,3 +1,4 @@
+import os from "node:os";
 import * as Effect from "effect/Effect";
 import { promptSelection } from "../install/prompt.js";
 import { startLspServer } from "../lsp/index.js";
@@ -51,6 +52,7 @@ export function createProcessEnvironment(host: ProcessHost): CliEnvironment {
     isInteractive: () => host.stdin.isTTY && host.stdout.isTTY,
     prompt: promptSelection,
     servers: { lsp: startLspServer, mcp: startMcpServer },
+    homeDir: () => os.homedir(),
   };
 }
 

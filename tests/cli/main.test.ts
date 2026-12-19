@@ -1,3 +1,4 @@
+import os from "node:os";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -138,6 +139,10 @@ describe("createProcessEnvironment", () => {
     expect(prompt).toBe(promptSelection);
     expect(servers.lsp).toBe(startLspServer);
     expect(servers.mcp).toBe(startMcpServer);
+  });
+
+  it("resolves the home directory from the operating system", () => {
+    expect(createProcessEnvironment(testProcess([]).host).homeDir()).toBe(os.homedir());
   });
 
   it("removes its SIGTERM listener when the wait is interrupted", async () => {

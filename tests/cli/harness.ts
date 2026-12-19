@@ -34,6 +34,8 @@ export interface RunOptions {
   readonly prompt?: CliEnvironment["prompt"];
   /** Replaces the stdio servers. By default each one records the graph it is started with and returns. */
   readonly servers?: Partial<CliServers>;
+  /** Home directory for `init --skill`. Defaults to a fresh temp directory, never the real home. */
+  readonly homeDir?: string;
 }
 
 export interface CapturedEnvironment {
@@ -75,6 +77,7 @@ export function captureEnvironment(options: RunOptions = {}): CapturedEnvironmen
           return Promise.resolve();
         }),
     },
+    homeDir: () => options.homeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-")),
   };
   return { environment, stdout, stderr: () => err.join(""), served: { lsp, mcp } };
 }
