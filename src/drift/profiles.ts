@@ -30,22 +30,12 @@ function symbolsByFile(graph: CodebaseGraph): Map<string, SymbolNode[]> {
   return grouped;
 }
 
-function edgesBySource(edges: readonly GraphEdge[]): Map<string, GraphEdge[]> {
+function groupEdgesBy(edges: readonly GraphEdge[], end: "source" | "target"): Map<string, GraphEdge[]> {
   const grouped = new Map<string, GraphEdge[]>();
   for (const edge of edges) {
-    const group = grouped.get(edge.source) ?? [];
+    const group = grouped.get(edge[end]) ?? [];
     group.push(edge);
-    grouped.set(edge.source, group);
-  }
-  return grouped;
-}
-
-function edgesByTarget(edges: readonly GraphEdge[]): Map<string, GraphEdge[]> {
-  const grouped = new Map<string, GraphEdge[]>();
-  for (const edge of edges) {
-    const group = grouped.get(edge.target) ?? [];
-    group.push(edge);
-    grouped.set(edge.target, group);
+    grouped.set(edge[end], group);
   }
   return grouped;
 }
@@ -117,8 +107,8 @@ function behaviorProfile(
 
 export function buildProfiles(graph: CodebaseGraph): FileProfile[] {
   const byFile = symbolsByFile(graph);
-  const bySource = edgesBySource(graph.edges);
-  const byTarget = edgesByTarget(graph.edges);
+  const bySource = groupEdgesBy(graph.edges, "source");
+  const byTarget = groupEdgesBy(graph.edges, "target");
 
   return fileNodePaths(graph).map((file) => {
     const symbols = byFile.get(file) ?? [];
