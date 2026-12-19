@@ -40,10 +40,8 @@ function parsePayload(text: string): Record<string, unknown> {
   return parsed;
 }
 
-export async function createFixtureMcp(rootDir = getFixtureSrcPath()): Promise<FixtureMcp> {
-  const { codebaseGraph } = getFixturePipeline();
-  const session: ProjectSession = { graph: codebaseGraph, root: rootDir, indexedHead: "abc123-test" };
-
+/** Connect an in-memory MCP client to a server that serves the given project session. */
+export async function connectSession(session: ProjectSession): Promise<Client> {
   const server = new McpServer({ name: "test", version: "0.1.0" });
   registerTools(server, session);
 
@@ -52,6 +50,12 @@ export async function createFixtureMcp(rootDir = getFixtureSrcPath()): Promise<F
 
   const client = new Client({ name: "test-client", version: "0.1.0" });
   await client.connect(clientTransport);
+  return client;
+}
+
+export async function createFixtureMcp(rootDir = getFixtureSrcPath()): Promise<FixtureMcp> {
+  const { codebaseGraph } = getFixturePipeline();
+  const client = await connectSession({ graph: codebaseGraph, root: rootDir, indexedHead: "abc123-test" });
 
   return {
     async listTools(): Promise<string[]> {
