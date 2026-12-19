@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildGraph, detectCircularDeps } from "./index.js";
+import { buildGraph } from "./index.js";
+import { detectCircularDeps } from "./cycles.js";
 import type { ParsedFile } from "../types/index.js";
 
 function makeFile(relativePath: string, overrides?: Partial<ParsedFile>): ParsedFile {

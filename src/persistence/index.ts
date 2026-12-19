@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import type { CodebaseGraph } from "../types/index.js";
+import { DEFAULT_FULL_PROGRAM_FILE_LIMIT } from "../full-program-limit.js";
 
 const GRAPH_FILE = "graph.json";
 const META_FILE = "meta.json";
@@ -82,7 +83,7 @@ export function importGraph(dir: string): ImportResult | null {
     ...persisted.stats,
     analysisMode: persisted.stats.analysisMode ?? "full-program",
     callGraphPrecision: persisted.stats.callGraphPrecision ?? "type-resolved",
-    fullProgramFileLimit: persisted.stats.fullProgramFileLimit ?? 1500,
+    fullProgramFileLimit: persisted.stats.fullProgramFileLimit ?? DEFAULT_FULL_PROGRAM_FILE_LIMIT,
   };
 
   const graph: CodebaseGraph = {
