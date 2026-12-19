@@ -36,6 +36,8 @@ export interface RunOptions {
   readonly servers?: Partial<CliServers>;
   /** Home directory for `init --skill`. Defaults to a fresh temp directory, never the real home. */
   readonly homeDir?: string;
+  /** Observes every home-directory lookup the CLI makes. */
+  readonly onHomeDir?: (home: string) => void;
 }
 
 export interface CapturedEnvironment {
@@ -81,9 +83,9 @@ export function captureEnvironment(options: RunOptions = {}): CapturedEnvironmen
         }),
     },
     homeDir: () => {
-      if (options.homeDir !== undefined) return options.homeDir;
-      tempHome ??= fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-"));
-      return tempHome;
+      const home = options.homeDir ?? (tempHome ??= fs.mkdtempSync(path.join(os.tmpdir(), "cbi-cli-home-")));
+      options.onHomeDir?.(home);
+      return home;
     },
   };
   const cleanup = (): void => {

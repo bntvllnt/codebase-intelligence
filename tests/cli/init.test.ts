@@ -213,11 +213,22 @@ describe("init: choosing targets interactively", () => {
     expect(fs.existsSync(skillPath)).toBe(false);
   });
 
-  it("does not allocate a temp home when the skill is not requested", async () => {
+  it("does not resolve a home directory when the skill is not requested", async () => {
     const repo = freshRepo();
-    const before = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cbi-cli-home-")).length;
+    const homeDirCalls: string[] = [];
+    const run = await runCommand(["init", repo.root, "--agents", "claude"], {
+      homeDir: path.join(fakeHome, "unused"),
+      onHomeDir: (home) => homeDirCalls.push(home),
+    });
+    expect(run.exitCode).toBe(0);
+    expect(homeDirCalls).toEqual([]);
+  });
+
+  it("does not allocate the harness temp home when the skill is not requested", async () => {
+    const repo = freshRepo();
+    const mkdtemp = vi.spyOn(fs, "mkdtempSync");
     const run = await runCommand(["init", repo.root, "--agents", "claude"]);
     expect(run.exitCode).toBe(0);
-    expect(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cbi-cli-home-"))).toHaveLength(before);
+    expect(mkdtemp.mock.calls.filter(([prefix]) => prefix.includes("cbi-cli-home-"))).toHaveLength(0);
   });
 });

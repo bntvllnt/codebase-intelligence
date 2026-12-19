@@ -45,11 +45,11 @@ function chooseTargets(runtime: CliRuntime, plan: InitPlan): Effect.Effect<InitT
   );
 }
 
-function install(homeDir: string, resolved: string, targets: InitTargets, installGitignore: boolean): InitOutcome {
+function install(homeDir: () => string, resolved: string, targets: InitTargets, installGitignore: boolean): InitOutcome {
   return {
     repoFiles: installRepoFiles(resolved, { agents: [...targets.agents] }),
     gitignore: installGitignore ? installGitignoreEntry(resolved) : undefined,
-    skill: targets.installSkill ? installGlobalSkill(homeDir) : undefined,
+    skill: targets.installSkill ? installGlobalSkill(homeDir()) : undefined,
   };
 }
 
@@ -107,7 +107,7 @@ function initCommand(
       writeLine(runtime, "Nothing selected — nothing to do.");
       return;
     }
-    writeOutcome(runtime, resolved, options, install(runtime.homeDir(), resolved, targets, plan.installGitignore));
+    writeOutcome(runtime, resolved, options, install(runtime.homeDir, resolved, targets, plan.installGitignore));
   });
 }
 
