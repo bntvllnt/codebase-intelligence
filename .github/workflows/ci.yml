@@ -1,3 +1,16 @@
+# Job graph (one build, everything else consumes it):
+#
+#   quality ("Quality Gates": install, lint, typecheck, build, upload dist)
+#     |-- test x8 ("Tests (<node>, shard <i>/4)": Node 22.23.4 and 24.22.1)
+#     |-- coverage ("Coverage": one run on .node-version, uploads coverage/)
+#     |     `-- health ("Health Gate": clean-ancestry score >= 90, plus the
+#     |                 pinned 2.5.0 scorer as a report-only comparison)
+#     |-- codebase-intelligence ("Codebase Intelligence CI": candidate build)
+#     `-- script-tests ("Script Tests": health gate and git hook scripts)
+#
+# Test, coverage, health and gate jobs run the dist built and checked in
+# quality; none of them rebuild.
+
 name: CI
 
 on:
@@ -8,8 +21,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
@@ -19,10 +30,9 @@ jobs:
   quality:
     name: Quality Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
 
@@ -42,46 +52,215 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Codebase Intelligence CI
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  test:
+    name: Tests (${{ matrix.node-version }}, shard ${{ matrix.shard }})
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.23.4, 24.22.1]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Test shard
+        run: pnpm test:shard --shard=${{ matrix.shard }}
+
+  # One coverage run. It fails when tests fail, when the vitest coverage
+  # thresholds are not met, or when coverage/coverage-final.json is missing.
+  coverage:
+    name: Coverage
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Tests with coverage
+        run: pnpm test:coverage:run
+
+      - name: Require coverage-final.json
+        run: test -s coverage/coverage-final.json
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Scores the tested commit in a snapshot whose only history is its own
+  # ancestry (churn reads git log --all, so other branches would change it).
+  health:
+    name: Health Gate
+    needs: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Download coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage
+
+      - name: Health gate (candidate build, floor 90)
+        env:
+          HEALTH_LABEL: Health gate (candidate build)
+        run: bash scripts/health-gate.sh --min-score 90 --out "$RUNNER_TEMP/health-gate.json"
+
+      - name: Install pinned scorer 2.5.0
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: npm install --prefix "$RUNNER_TEMP/pinned-scorer" --no-save --ignore-scripts --no-audit --no-fund codebase-intelligence@2.5.0
+
+      - name: Health score (pinned 2.5.0, report only)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          HEALTH_LABEL: Health score (pinned codebase-intelligence 2.5.0)
+          HEALTH_REPORT_ONLY: "1"
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="origin/${{ github.base_ref }}"
+          bash scripts/health-gate.sh --min-score 90 \
+            --cli "node $RUNNER_TEMP/pinned-scorer/node_modules/codebase-intelligence/dist/cli.js" \
+            --out "$RUNNER_TEMP/health-pinned-2.5.0.json"
+
+      - name: Upload health reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: health-report
+          path: |
+            ${{ runner.temp }}/health-gate.json
+            ${{ runner.temp }}/health-pinned-2.5.0.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Runs the candidate build against the PR (or push) instead of the published
+  # canary, indexing once. A PR is compared with its merge-base, a fixed commit.
+  codebase-intelligence:
+    name: Codebase Intelligence CI
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Resolve base commit
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="$(git merge-base "origin/${BASE_REF}" HEAD)"
+          elif [ -n "$BEFORE_SHA" ] \
+            && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            BASE_SHA="$BEFORE_SHA"
           else
-            BASE_REF="${{ github.event.before }}"
-            if [ -z "$BASE_REF" ] || [ "$BASE_REF" = "0000000000000000000000000000000000000000" ]; then
-              BASE_REF="HEAD~1"
-            fi
+            BASE_SHA="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"
           fi
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "Comparing $(git rev-parse --short HEAD) with base $(git rev-parse --short "$BASE_SHA")"
 
+      - name: Codebase Intelligence CI
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
           set +e
+          CI_ARGS=(. --base "$BASE_SHA" --new-only --changed-workspaces --summary)
 
-          npx -y codebase-intelligence@canary ci . \
-            --base "$BASE_REF" \
-            --new-only \
-            --changed-workspaces \
-            --format annotations \
-            --summary \
-            --force
+          node dist/cli.js ci "${CI_ARGS[@]}" --format annotations --force
           CBI_STATUS=$?
 
-          npx -y codebase-intelligence@canary ci . \
-            --base "$BASE_REF" \
-            --new-only \
-            --changed-workspaces \
-            --format sarif \
-            --output codebase-intelligence.sarif \
-            --summary \
-            --force
+          node dist/cli.js ci "${CI_ARGS[@]}" --format sarif --output codebase-intelligence.sarif
           CBI_SARIF_STATUS=$?
 
-          npx -y codebase-intelligence@canary ci . \
-            --base "$BASE_REF" \
-            --new-only \
-            --changed-workspaces \
-            --comment markdown \
-            --output codebase-intelligence-pr-comment.md \
-            --summary \
-            --force
+          node dist/cli.js ci "${CI_ARGS[@]}" --comment markdown --output codebase-intelligence-pr-comment.md
           CBI_COMMENT_STATUS=$?
 
           if [ -f codebase-intelligence-pr-comment.md ]; then
@@ -157,31 +336,11 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      # Coverage is best-effort: vitest v3 + v8 provider can hang after tests
-      # pass on CI runners. The blocking test matrix proves correctness;
-      # this step is bounded so coverage cannot block the release gate.
-      - name: Coverage
-        continue-on-error: true
-        timeout-minutes: 4
-        run: timeout 180s pnpm vitest run --coverage --pool forks --no-file-parallelism || true
-
-      - name: Upload coverage
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: coverage/
-          retention-days: 14
-          if-no-files-found: ignore
-
-  test:
-    name: Tests (${{ matrix.node-version }}, shard ${{ matrix.shard }})
+  script-tests:
+    name: Script Tests
+    needs: quality
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22.23.4, 24.22.1]
-        shard: ["1/4", "2/4", "3/4", "4/4"]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -189,13 +348,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version-file: .node-version
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm build
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
 
-      - name: Test shard
-        run: pnpm test:shard --shard=${{ matrix.shard }}
+      - name: Health gate and git hook scripts
+        run: pnpm test:scripts
