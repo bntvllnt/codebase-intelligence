@@ -8,7 +8,6 @@ import { parseCodebase } from "../src/parser/index.js";
 import { buildGraph } from "../src/graph/index.js";
 import { analyzeGraph } from "../src/analyzer/index.js";
 import { registerTools } from "../src/mcp/index.js";
-import { setGraph, setIndexedHead } from "../src/server/graph-store.js";
 import { impactAnalysis } from "../src/impact/index.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 import type { CodebaseGraph } from "../src/types/index.js";
@@ -19,11 +18,8 @@ let graph: CodebaseGraph;
 beforeAll(async () => {
   const pipeline = getFixturePipeline();
   graph = pipeline.codebaseGraph;
-  setGraph(graph);
-  setIndexedHead("test-error-handling");
-
   const server = new McpServer({ name: "test-error-handling", version: "0.1.0" });
-  registerTools(server, graph);
+  registerTools(server, { graph, root: process.cwd(), indexedHead: "test-error-handling" });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

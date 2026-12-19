@@ -1,14 +1,8 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import path from "path";
 import fs from "fs";
 import os from "os";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { setGraph } from "../src/server/graph-store.js";
-
-beforeAll(() => {
-  const { codebaseGraph } = getFixturePipeline();
-  setGraph(codebaseGraph);
-});
 
 describe("6.1 — CLI persistence commands", () => {
   it("--index writes graph.json and meta.json to .codebase-intelligence/", async () => {

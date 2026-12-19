@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { computeFileContext } from "../src/core/index.js";
+import { computeFileContext } from "../src/core/file-context.js";
 import path from "path";
 import fs from "fs";
 

@@ -298,6 +298,13 @@ export interface CodebaseGraph {
   };
 }
 
+/** A loaded graph plus the project facts query consumers need; created by the graph loader. */
+export interface ProjectSession {
+  graph: CodebaseGraph;
+  root: string;
+  indexedHead: string;
+}
+
 // ── Config + Rules Engine ────────────────────────────────
 
 export type Severity = "off" | "warn" | "error";

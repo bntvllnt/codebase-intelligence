@@ -1495,7 +1495,7 @@ async function runMcpMode(targetPath: string, options: McpOptions): Promise<void
       onProgress: reportGraphLoadProgress,
     });
     activeCacheFacts = result.cacheFacts;
-    await startMcpServer(result.graph);
+    await startMcpServer(result.session);
   } catch (err) {
     printGraphLoadError(err);
   }
