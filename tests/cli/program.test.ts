@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createFixtureRepo, runCommand, withoutProgress, type FixtureRepo } from "./harness.js";
+import { CLI_COMMANDS } from "../../src/cli/commands/index.js";
+import { cliRunner, createFixtureRepo, withoutProgress, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner(CLI_COMMANDS);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const manifest = z

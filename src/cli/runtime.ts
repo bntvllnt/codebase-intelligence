@@ -1,4 +1,5 @@
 import { createRequire } from "module";
+import type { Command } from "commander";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Either from "effect/Either";
@@ -40,6 +41,9 @@ export interface CliRuntime extends CliEnvironment {
   exitCode: number;
   reindexAll: boolean;
 }
+
+/** Adds one command, or the root action, to the program. */
+export type CliRegistrar = (program: Command, runtime: CliRuntime) => void;
 
 function readPackageVersion(): string {
   const manifest = z.object({ version: z.string() }).parse(createRequire(import.meta.url)("../../package.json"));

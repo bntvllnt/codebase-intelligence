@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { registerTools } from "../../src/mcp/index.js";
 import type { ProjectSession } from "../../src/types/index.js";
-import { createFixtureRepo, runCommand, withoutProgress, type FixtureRepo } from "./harness.js";
+import { registerMcp, registerRootAction } from "../../src/cli/commands/mcp-mode.js";
+import { cliRunner, createFixtureRepo, withoutProgress, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner([registerMcp, registerRootAction]);
 
 const repos: FixtureRepo[] = [];
 

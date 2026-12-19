@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { promptSelection } from "../../src/install/prompt.js";
 import { runCli } from "../../src/cli/program.js";
-import type { CliEnvironment, CliServers } from "../../src/cli/runtime.js";
+import type { CliEnvironment, CliRegistrar, CliServers } from "../../src/cli/runtime.js";
 import type { CodebaseGraph, ProjectSession } from "../../src/types/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -94,15 +94,23 @@ export function captureEnvironment(options: RunOptions = {}): CapturedEnvironmen
   return { environment, cleanup, stdout, stderr: () => err.join(""), served: { lsp, mcp } };
 }
 
-/** Run the real CLI in-process with captured stdout and stderr. */
-export async function runCommand(args: readonly string[], options: RunOptions = {}): Promise<CliRun> {
-  const captured = captureEnvironment(options);
-  try {
-    const exitCode = await runCli(args, captured.environment);
-    return { exitCode, stdout: captured.stdout(), stderr: captured.stderr(), served: captured.served };
-  } finally {
-    captured.cleanup();
-  }
+/** Runs the CLI in-process once with captured stdout and stderr. */
+export type CommandRunner = (args: readonly string[], options?: RunOptions) => Promise<CliRun>;
+
+/**
+ * A runner for the real CLI holding only `commands`, so a suite depends on just the commands it
+ * exercises. Suites that cover the whole published program pass `CLI_COMMANDS`.
+ */
+export function cliRunner(commands: readonly CliRegistrar[]): CommandRunner {
+  return async (args, options = {}) => {
+    const captured = captureEnvironment(options);
+    try {
+      const exitCode = await runCli(args, captured.environment, commands);
+      return { exitCode, stdout: captured.stdout(), stderr: captured.stderr(), served: captured.served };
+    } finally {
+      captured.cleanup();
+    }
+  };
 }
 
 export interface FixtureRepo {

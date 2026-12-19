@@ -2,7 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from "./harness.js";
+import { registerDoctor, registerExplain, registerHistory, registerHooks, registerMigrateConfig } from "../../src/cli/commands/setup.js";
+import { cliRunner, createFixtureRepo, parseJsonObject, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner([registerMigrateConfig, registerHooks, registerHistory, registerExplain, registerDoctor]);
 
 let repo: FixtureRepo;
 const scratchDirs: string[] = [];

@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFixtureRepo, parseJsonObject, runCommand, withoutProgress, type FixtureRepo } from "./harness.js";
+import { registerCheck, registerCi } from "../../src/cli/commands/gate.js";
+import { registerHistory } from "../../src/cli/commands/setup.js";
+import { cliRunner, createFixtureRepo, parseJsonObject, withoutProgress, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner([registerCheck, registerCi, registerHistory]);
 
 let repo: FixtureRepo;
 let passingConfig: string;

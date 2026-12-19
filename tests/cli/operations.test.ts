@@ -1,5 +1,65 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from "./harness.js";
+import {
+  registerChanges,
+  registerDependents,
+  registerFile,
+  registerHotspots,
+  registerImpact,
+  registerOverview,
+  registerRename,
+  registerSearch,
+  registerSymbol,
+} from "../../src/cli/commands/queries.js";
+import {
+  registerBoundaries,
+  registerDrift,
+  registerDuplicates,
+  registerHealth,
+  registerHighways,
+  registerMap,
+  registerOpportunities,
+} from "../../src/cli/commands/reports.js";
+import {
+  registerArchitecture,
+  registerClusters,
+  registerDeadExports,
+  registerForces,
+  registerGroups,
+  registerModules,
+  registerOwners,
+  registerProcesses,
+  registerWorkspaces,
+} from "../../src/cli/commands/structure.js";
+import { cliRunner, createFixtureRepo, parseJsonObject, type FixtureRepo } from "./harness.js";
+
+/** The graph query commands: every command backed by a registered operation. */
+const runCommand = cliRunner([
+  registerOverview,
+  registerHotspots,
+  registerFile,
+  registerSearch,
+  registerChanges,
+  registerDependents,
+  registerSymbol,
+  registerImpact,
+  registerRename,
+  registerOpportunities,
+  registerDuplicates,
+  registerMap,
+  registerDrift,
+  registerHealth,
+  registerBoundaries,
+  registerHighways,
+  registerModules,
+  registerForces,
+  registerDeadExports,
+  registerGroups,
+  registerProcesses,
+  registerClusters,
+  registerOwners,
+  registerArchitecture,
+  registerWorkspaces,
+]);
 
 interface SuccessCase {
   readonly name: string;

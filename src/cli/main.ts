@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { promptSelection } from "../install/prompt.js";
 import { startLspServer } from "../lsp/index.js";
 import { startMcpServer } from "../mcp/index.js";
+import { CLI_COMMANDS } from "./commands/index.js";
 import { describeDefect } from "./failures.js";
 import { runCli } from "./program.js";
 import type { CliEnvironment } from "./runtime.js";
@@ -71,5 +72,5 @@ export async function runMain(host: ProcessHost): Promise<void> {
     host.stderr.write(describeDefect(error));
     host.exit(1);
   });
-  host.exitCode = await runCli(host.argv.slice(2), createProcessEnvironment(host));
+  host.exitCode = await runCli(host.argv.slice(2), createProcessEnvironment(host), CLI_COMMANDS);
 }

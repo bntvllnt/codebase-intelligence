@@ -3,7 +3,10 @@ import path from "node:path";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { computeLspSnapshot } from "../../src/lsp/index.js";
-import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from "./harness.js";
+import { registerLsp, registerWatch } from "../../src/cli/commands/serve.js";
+import { cliRunner, createFixtureRepo, parseJsonObject, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner([registerLsp, registerWatch]);
 
 let repo: FixtureRepo;
 

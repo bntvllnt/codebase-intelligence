@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createFixtureRepo, parseJsonObject, runCommand, type FixtureRepo } from "./harness.js";
+import { registerInit } from "../../src/cli/commands/init.js";
+import { cliRunner, createFixtureRepo, parseJsonObject, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner([registerInit]);
 
 const repos: FixtureRepo[] = [];
 let fakeHome: string;

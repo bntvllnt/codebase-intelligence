@@ -3,7 +3,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { GraphLoadError } from "../../src/graph-loader/index.js";
 import { runCli } from "../../src/cli/program.js";
-import { captureEnvironment, createFixtureRepo, runCommand, type FixtureRepo } from "./harness.js";
+import { CLI_COMMANDS } from "../../src/cli/commands/index.js";
+import { captureEnvironment, cliRunner, createFixtureRepo, type FixtureRepo } from "./harness.js";
+
+const runCommand = cliRunner(CLI_COMMANDS);
 
 const repos: FixtureRepo[] = [];
 
@@ -64,7 +67,7 @@ describe("runCli", () => {
         },
       },
     };
-    const exitCode = await runCli(["--help"], environment);
+    const exitCode = await runCli(["--help"], environment, CLI_COMMANDS);
     expect(exitCode).toBe(1);
     expect(captured.stderr()).toMatch(/^Fatal: Error: stdout closed\n/);
   });
