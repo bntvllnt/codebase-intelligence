@@ -27,7 +27,7 @@
     {
       "category": "shell",
       "patterns": ["scripts/*.sh"],
-      "reason": "Istanbul cannot measure shell; each script is covered by a behavior suite scripts/test-<name>.sh run by pnpm test:scripts"
+      "reason": "Istanbul cannot measure shell; each script is exercised by a behavior suite scripts/test-<name>.sh (pnpm test:scripts, or the privacy-guard workflow)"
     },
     {
       "category": "config",
