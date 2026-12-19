@@ -1,7 +1,7 @@
 import path from "path";
 import type { Command } from "commander";
 import * as Effect from "effect/Effect";
-import { operations } from "../../operations/index.js";
+import { structureOperations } from "../../operations/structure-ops.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "../../watch/index.js";
 import {
   FORCE_OPTION,
@@ -25,9 +25,9 @@ interface WatchOptions extends CliCommandOptions {
 
 function lspCommand(runtime: CliRuntime, targetPath: string, options: LspOptions): Effect.Effect<void, QueryFailure> {
   return Effect.gen(function* () {
-    const outcome = yield* runQuery(runtime, { operation: operations.lspSnapshot, targetPath, options, rawInput: {} });
+    const outcome = yield* runQuery(runtime, { operation: structureOperations.lspSnapshot, targetPath, options, rawInput: {} });
     if (options.diagnostics || options.json) {
-      printOutcome(runtime, operations.lspSnapshot, outcome, options.json === true);
+      printOutcome(runtime, structureOperations.lspSnapshot, outcome, options.json === true);
       return;
     }
     runtime.servers.lsp(outcome.graph);

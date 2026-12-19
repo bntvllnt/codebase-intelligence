@@ -1,7 +1,10 @@
 import path from "path";
 import type { Command } from "commander";
 import * as Effect from "effect/Effect";
-import { operations } from "../../operations/index.js";
+import { fileOperations } from "../../operations/file-ops.js";
+import { projectOperations } from "../../operations/project-ops.js";
+import { qualityOperations } from "../../operations/quality-ops.js";
+import { symbolOperations } from "../../operations/symbol-ops.js";
 import { FORCE_OPTION, JSON_OPTION, PATH_ARGUMENT, optionalIntegerInput, type CliCommandOptions } from "../input.js";
 import { writeProgress } from "../output.js";
 import { printOutcome, queryCommand, runQuery } from "../query.js";
@@ -37,7 +40,7 @@ export function registerOverview(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.overview, targetPath, options, rawInput: {} }),
+        queryCommand(runtime, { operation: fileOperations.overview, targetPath, options, rawInput: {} }),
       ),
     );
 }
@@ -55,7 +58,7 @@ export function registerHotspots(program: Command, runtime: CliRuntime): void {
       action(runtime, (targetPath: string, options: HotspotOptions) =>
         Effect.gen(function* () {
           const outcome = yield* runQuery(runtime, {
-            operation: operations.hotspots,
+            operation: qualityOperations.hotspots,
             targetPath,
             options,
             rawInput: { metric: options.metric ?? "coupling", limit: optionalIntegerInput(options.limit) },
@@ -63,7 +66,7 @@ export function registerHotspots(program: Command, runtime: CliRuntime): void {
           if (options.json !== true && !options.metric) {
             writeProgress(runtime, "Showing coupling (default). Use --metric to change.");
           }
-          printOutcome(runtime, operations.hotspots, outcome, options.json === true);
+          printOutcome(runtime, qualityOperations.hotspots, outcome, options.json === true);
         }),
       ),
     );
@@ -79,7 +82,7 @@ export function registerFile(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, filePath: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.fileContext, targetPath, options, rawInput: { filePath } }),
+        queryCommand(runtime, { operation: fileOperations.fileContext, targetPath, options, rawInput: { filePath } }),
       ),
     );
 }
@@ -96,7 +99,7 @@ export function registerSearch(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, query: string, options: SearchOptions) =>
         queryCommand(runtime, {
-          operation: operations.search,
+          operation: fileOperations.search,
           targetPath,
           options,
           rawInput: { query, limit: options.limit === undefined ? 20 : optionalIntegerInput(options.limit) },
@@ -116,7 +119,7 @@ export function registerChanges(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: ChangesOptions) =>
         queryCommand(runtime, {
-          operation: operations.changes,
+          operation: projectOperations.changes,
           targetPath,
           options,
           rawInput: { scope: options.scope },
@@ -138,7 +141,7 @@ export function registerDependents(program: Command, runtime: CliRuntime): void 
     .action(
       action(runtime, (targetPath: string, filePath: string, options: DependentsOptions) =>
         queryCommand(runtime, {
-          operation: operations.dependents,
+          operation: fileOperations.dependents,
           targetPath,
           options,
           rawInput: { filePath, depth: optionalIntegerInput(options.depth) },
@@ -157,7 +160,7 @@ export function registerSymbol(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, name: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.symbolContext, targetPath, options, rawInput: { name } }),
+        queryCommand(runtime, { operation: symbolOperations.symbolContext, targetPath, options, rawInput: { name } }),
       ),
     );
 }
@@ -172,7 +175,7 @@ export function registerImpact(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, symbol: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.impact, targetPath, options, rawInput: { symbol } }),
+        queryCommand(runtime, { operation: symbolOperations.impact, targetPath, options, rawInput: { symbol } }),
       ),
     );
 }
@@ -190,7 +193,7 @@ export function registerRename(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, oldName: string, newName: string, options: RenameOptions) =>
         queryCommand(runtime, {
-          operation: operations.rename,
+          operation: symbolOperations.rename,
           targetPath,
           options,
           rawInput: { oldName, newName, dryRun: options.dryRun !== false },

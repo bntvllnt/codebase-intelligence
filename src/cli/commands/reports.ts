@@ -1,7 +1,9 @@
 import path from "path";
 import type { Command } from "commander";
 import * as Effect from "effect/Effect";
-import { operations } from "../../operations/index.js";
+import { projectOperations } from "../../operations/project-ops.js";
+import { qualityOperations } from "../../operations/quality-ops.js";
+import { structureOperations } from "../../operations/structure-ops.js";
 import {
   FORCE_OPTION,
   JSON_OPTION,
@@ -80,7 +82,7 @@ export function registerOpportunities(program: Command, runtime: CliRuntime): vo
     .action(
       action(runtime, (targetPath: string, options: OpportunitiesOptions) =>
         queryCommand(runtime, {
-          operation: operations.opportunities,
+          operation: qualityOperations.opportunities,
           targetPath,
           options,
           rawInput: { limit: optionalIntegerInput(options.limit) },
@@ -103,7 +105,7 @@ export function registerDuplicates(program: Command, runtime: CliRuntime): void 
     .action(
       action(runtime, (targetPath: string, options: DuplicationOptions) =>
         queryCommand(runtime, {
-          operation: operations.duplication,
+          operation: qualityOperations.duplication,
           targetPath,
           options,
           rawInput: {
@@ -133,7 +135,7 @@ export function registerMap(program: Command, runtime: CliRuntime): void {
       action(runtime, (targetPath: string, options: CodebaseMapOptions) =>
         Effect.gen(function* () {
           const outcome = yield* runQuery(runtime, {
-            operation: operations.codebaseMap,
+            operation: projectOperations.codebaseMap,
             targetPath,
             options,
             rawInput: {
@@ -145,7 +147,7 @@ export function registerMap(program: Command, runtime: CliRuntime): void {
             },
           });
           const asJson = options.json === true || outcome.input.format === "json";
-          printOutcome(runtime, operations.codebaseMap, outcome, asJson);
+          printOutcome(runtime, projectOperations.codebaseMap, outcome, asJson);
         }),
       ),
     );
@@ -164,7 +166,7 @@ export function registerDrift(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: ContentDriftOptions) =>
         queryCommand(runtime, {
-          operation: operations.contentDrift,
+          operation: qualityOperations.contentDrift,
           targetPath,
           options,
           rawInput: {
@@ -189,7 +191,7 @@ export function registerHealth(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: HealthOptions) =>
         gatedQuery(runtime, {
-          operation: operations.health,
+          operation: qualityOperations.health,
           targetPath,
           options,
           rawInput: { minScore: optionalNumberInput(options.minScore), score: options.score },
@@ -212,7 +214,7 @@ export function registerBoundaries(program: Command, runtime: CliRuntime): void 
     .action(
       action(runtime, (targetPath: string, options: BoundariesOptions) =>
         gatedQuery(runtime, {
-          operation: operations.boundaries,
+          operation: structureOperations.boundaries,
           targetPath,
           options,
           rawInput: { preset: options.preset, list: options.list },
@@ -237,7 +239,7 @@ export function registerHighways(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: HighwaysOptions) =>
         queryCommand(runtime, {
-          operation: operations.highways,
+          operation: structureOperations.highways,
           targetPath,
           options,
           rawInput: {

@@ -1,6 +1,9 @@
 import path from "path";
 import type { Command } from "commander";
-import { operations } from "../../operations/index.js";
+import { projectOperations } from "../../operations/project-ops.js";
+import { qualityOperations } from "../../operations/quality-ops.js";
+import { structureOperations } from "../../operations/structure-ops.js";
+import { symbolOperations } from "../../operations/symbol-ops.js";
 import {
   FORCE_OPTION,
   JSON_OPTION,
@@ -51,7 +54,7 @@ export function registerModules(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.moduleStructure, targetPath, options, rawInput: {} }),
+        queryCommand(runtime, { operation: structureOperations.moduleStructure, targetPath, options, rawInput: {} }),
       ),
     );
 }
@@ -69,7 +72,7 @@ export function registerForces(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: ForcesOptions) =>
         queryCommand(runtime, {
-          operation: operations.forces,
+          operation: structureOperations.forces,
           targetPath,
           options,
           rawInput: {
@@ -94,7 +97,7 @@ export function registerDeadExports(program: Command, runtime: CliRuntime): void
     .action(
       action(runtime, (targetPath: string, options: DeadExportsOptions) =>
         queryCommand(runtime, {
-          operation: operations.deadExports,
+          operation: qualityOperations.deadExports,
           targetPath,
           options,
           rawInput: { module: options.module, limit: optionalIntegerInput(options.limit) },
@@ -112,7 +115,7 @@ export function registerGroups(program: Command, runtime: CliRuntime): void {
     .option(...FORCE_OPTION)
     .action(
       action(runtime, (targetPath: string, options: CliCommandOptions) =>
-        queryCommand(runtime, { operation: operations.groups, targetPath, options, rawInput: {} }),
+        queryCommand(runtime, { operation: structureOperations.groups, targetPath, options, rawInput: {} }),
       ),
     );
 }
@@ -129,7 +132,7 @@ export function registerProcesses(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: ProcessesOptions) =>
         queryCommand(runtime, {
-          operation: operations.processes,
+          operation: symbolOperations.processes,
           targetPath,
           options,
           rawInput: { entryPoint: options.entry, limit: optionalIntegerInput(options.limit) },
@@ -149,7 +152,7 @@ export function registerClusters(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: ClustersOptions) =>
         queryCommand(runtime, {
-          operation: operations.clusters,
+          operation: structureOperations.clusters,
           targetPath,
           options,
           rawInput: { minFiles: optionalIntegerInput(options.minFiles) },
@@ -170,7 +173,7 @@ export function registerOwners(program: Command, runtime: CliRuntime): void {
     .action(
       action(runtime, (targetPath: string, options: OwnersOptions) =>
         queryCommand(runtime, {
-          operation: operations.ownership,
+          operation: projectOperations.ownership,
           targetPath,
           options,
           rawInput: { groupBy: options.groupBy, effort: optionalNumberInput(options.effort) },
@@ -190,7 +193,7 @@ export function registerArchitecture(program: Command, runtime: CliRuntime): voi
     .action(
       action(runtime, (targetPath: string, options: CliCommandOptions) =>
         queryCommand(runtime, {
-          operation: operations.architectureRecommendations,
+          operation: structureOperations.architectureRecommendations,
           targetPath,
           options,
           rawInput: {},
@@ -211,7 +214,7 @@ export function registerWorkspaces(program: Command, runtime: CliRuntime): void 
     .action(
       action(runtime, (targetPath: string, options: WorkspacesOptions) =>
         queryCommand(runtime, {
-          operation: operations.workspaces,
+          operation: projectOperations.workspaces,
           targetPath,
           options,
           rawInput: { base: options.base, changedOnly: options.changed },
