@@ -7,7 +7,8 @@ import { parseCodebase } from "../src/parser/index.js";
 import { buildGraph } from "../src/graph/index.js";
 import { analyzeGraph } from "../src/analyzer/index.js";
 import { runCheck } from "../src/rules/check.js";
-import { formatText, formatJson, formatSarif, formatResult } from "../src/rules/format.js";
+import { formatText, formatJson, formatResult } from "../src/rules/format.js";
+import { formatSarif } from "../src/rules/format-ci.js";
 import type { CheckResult, CodebaseIntelligenceConfig, Finding } from "../src/types/index.js";
 
 // Real pipeline: parser -> graph -> analyzer -> rules engine. No mocks.

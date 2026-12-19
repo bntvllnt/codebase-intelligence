@@ -26,7 +26,7 @@ export function computeContentDrift(graph: CodebaseGraph, options: ContentDriftO
   const evidenceRegistry = createEvidenceRegistry();
   const findings = buildProfiles(graph)
     .flatMap((profile) => buildFindings(profile, evidenceRegistry))
-    .filter((finding) => matchesFilters(finding, { ...options, minScore }))
+    .filter((finding) => matchesFilters(finding, options, minScore))
     .sort((left, right) => right.score - left.score || left.kind.localeCompare(right.kind) || left.file.localeCompare(right.file));
 
   const evidenceIds = new Set(findings.flatMap((finding) => finding.evidenceIds));
