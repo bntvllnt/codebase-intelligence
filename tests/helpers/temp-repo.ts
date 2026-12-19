@@ -2,8 +2,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadCodebaseGraph } from "../../src/graph-loader/index.js";
-import type { CodebaseGraph } from "../../src/types/index.js";
 
 export interface TempRepo {
   dir: string;
@@ -72,9 +70,4 @@ export function createTempRepo(files: Record<string, string>, options: TempRepoO
 /** Delete every repo created since the last call. */
 export function removeTempRepos(): void {
   for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
-}
-
-/** Run the real parse → graph → analyze pipeline on a directory, without touching the cache. */
-export function buildRepoGraph(dir: string): CodebaseGraph {
-  return loadCodebaseGraph({ targetPath: dir, persist: false, cliVersion: "test" }).graph;
 }

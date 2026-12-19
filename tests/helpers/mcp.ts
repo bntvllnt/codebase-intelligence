@@ -3,7 +3,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerTools } from "../../src/mcp/index.js";
 import type { ProjectSession } from "../../src/types/index.js";
-import { getFixturePipeline, getFixtureSrcPath } from "./pipeline.js";
+import { getFixturePipeline } from "./pipeline.js";
+import { getFixtureSrcPath } from "./fixture-paths.js";
 
 interface ToolPayload {
   payload: Record<string, unknown>;

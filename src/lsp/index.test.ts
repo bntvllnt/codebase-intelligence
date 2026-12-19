@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildRepoGraph, createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
+import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { analyzeGraph } from "../analyzer/index.js";
 import { buildGraph } from "../graph/index.js";
 import type { CodebaseGraph } from "../types/index.js";

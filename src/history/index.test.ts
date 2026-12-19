@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph, createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
+import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import { runCheck } from "../rules/check.js";
 import { ALL_RULES } from "../rules/registry.js";
 import type { CheckResult } from "../types/index.js";

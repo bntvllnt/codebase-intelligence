@@ -11,7 +11,8 @@ import { runOperation } from "../src/operations/run.js";
 import type { Operation, OperationContext } from "../src/operations/types.js";
 import type { CodebaseGraph } from "../src/types/index.js";
 import { createFixtureMcp, type FixtureMcp } from "./helpers/mcp.js";
-import { getFixturePipeline, getFixtureSrcPath } from "./helpers/pipeline.js";
+import { getFixturePipeline } from "./helpers/pipeline.js";
+import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");

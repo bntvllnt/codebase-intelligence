@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getFixturePipeline, getFixtureSrcPath } from "./helpers/pipeline.js";
+import { getFixturePipeline } from "./helpers/pipeline.js";
+import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
 import { registerTools } from "../src/mcp/index.js";
 
 // Real in-memory MCP server + client over the real fixture graph. No mocks.

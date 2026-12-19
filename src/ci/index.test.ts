@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildRepoGraph, createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
+import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import type { ChangesResult } from "../core/changes.js";
 import { formatCompact, formatMarkdown, formatResult, formatSummaryLine } from "../rules/format.js";
 import { ALL_RULES } from "../rules/registry.js";

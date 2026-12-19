@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph, createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
+import { buildRepoGraph } from "../../tests/helpers/analyze-project.js";
+import { createTempRepo, removeTempRepos, type TempRepo } from "../../tests/helpers/temp-repo.js";
 import { computeWorkspaces, formatWorkspacesText } from "./index.js";
 
 const MONOREPO = {

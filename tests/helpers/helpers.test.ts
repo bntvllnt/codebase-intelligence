@@ -3,8 +3,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { builtCliPath } from "./built-cli.js";
 import { createFixtureMcp } from "./mcp.js";
-import { getFixturePipeline, getFixtureSrcPath, resetPipelineCache } from "./pipeline.js";
-import { buildRepoGraph, createTempRepo, removeTempRepos } from "./temp-repo.js";
+import { getFixturePipeline, resetPipelineCache } from "./pipeline.js";
+import { getFixtureSrcPath } from "./fixture-paths.js";
+import { buildRepoGraph } from "./analyze-project.js";
+import { createTempRepo, removeTempRepos } from "./temp-repo.js";
 
 afterEach(() => {
   removeTempRepos();
