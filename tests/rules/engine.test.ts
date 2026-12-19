@@ -1,34 +1,14 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeSeverity, runEngine, runEngineWithSuppressions } from "../../src/rules/engine.js";
-import type { ReportedFinding, Rule, RuleContext } from "../../src/rules/engine.js";
+import type { ReportedFinding, Rule } from "../../src/rules/engine.js";
 import { matchingDirective, parseSuppressions, ruleSetToIds } from "../../src/rules/suppressions.js";
 import type { CodebaseIntelligenceConfig, Severity } from "../../src/types/index.js";
-import { analyzeDir, cleanupTempDirs, createProject } from "../helpers/temp-project.js";
+import { cleanupTempDirs, contextFor } from "../helpers/temp-project.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
   cleanupTempDirs();
 });
-
-function contextFor(files: Record<string, string>): RuleContext {
-  const dir = createProject(files);
-  const graph = analyzeDir(dir);
-  return {
-    graph,
-    rootDir: dir,
-    config: {},
-    fileRelPaths: graph.nodes.filter((node) => node.type === "file").map((node) => node.id),
-    sourceOf: (relPath) => {
-      try {
-        return fs.readFileSync(path.join(dir, relPath), "utf-8");
-      } catch {
-        return null;
-      }
-    },
-  };
-}
 
 function rule(id: string, run: Rule["run"], defaultSeverity: Severity = "warn"): Rule {
   return { id, meta: { description: id, category: "test", fixable: false }, defaultSeverity, run };

@@ -5,6 +5,7 @@ import path from "node:path";
 import { analyzeGraph } from "../../src/analyzer/index.js";
 import { buildGraph } from "../../src/graph/index.js";
 import { parseCodebase } from "../../src/parser/index.js";
+import type { RuleContext } from "../../src/rules/engine.js";
 import type { CheckResult, CodebaseGraph, CodebaseIntelligenceConfig } from "../../src/types/index.js";
 
 /** One finding of a `runCheck` result. */
@@ -43,6 +44,25 @@ export function createProject(files: Record<string, string>, config?: CodebaseIn
 export function analyzeDir(dir: string): CodebaseGraph {
   const parsed = parseCodebase(dir);
   return analyzeGraph(buildGraph(parsed), parsed);
+}
+
+/** A rule context over a real project on disk, with sources read straight from the files. */
+export function contextFor(files: Record<string, string>, config: CodebaseIntelligenceConfig = {}): RuleContext {
+  const dir = createProject(files);
+  const graph = analyzeDir(dir);
+  return {
+    graph,
+    rootDir: dir,
+    config,
+    fileRelPaths: graph.nodes.filter((node) => node.type === "file").map((node) => node.id),
+    sourceOf: (relPath) => {
+      try {
+        return fs.readFileSync(path.join(dir, relPath), "utf-8");
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 export function git(dir: string, ...args: string[]): string {
