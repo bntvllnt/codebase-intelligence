@@ -9,13 +9,17 @@ next-env.d.ts
 .worktrees/
 .vllnt/
 test-results/
-scripts/
+scripts/*
 !scripts/check-commit-emails.sh
 !scripts/privacy-denylist.sh
 !scripts/test-privacy-denylist.sh
 !scripts/test-check-commit-emails.sh
 !scripts/check-package-contents.sh
 !scripts/test-check-package-contents.sh
+!scripts/health-gate.sh
+!scripts/test-health-gate.sh
+!scripts/install-git-hooks.sh
+!scripts/test-install-git-hooks.sh
 
 # analysis + coverage artifacts
 .codebase-intelligence/
