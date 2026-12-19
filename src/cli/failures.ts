@@ -60,6 +60,16 @@ export function describeFailure(failure: CliFailure): FailureReport {
 }
 
 /**
+ * The message of a thrown value; anything that is not an `Error` is stringified.
+ *
+ * @param thrown - A caught value.
+ * @returns Human-readable text for it.
+ */
+export function errorMessage(thrown: unknown): string {
+  return thrown instanceof Error ? thrown.message : String(thrown);
+}
+
+/**
  * Format an unexpected exception the way the process-level handler does.
  *
  * @param defect - The thrown value.

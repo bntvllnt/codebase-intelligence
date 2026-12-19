@@ -35,7 +35,8 @@ import {
   registerProcesses,
   registerWorkspaces,
 } from "./commands/structure.js";
-import { createRuntime, processEnvironment, type CliEnvironment, type CliRuntime } from "./runtime.js";
+import { describeDefect } from "./failures.js";
+import { createRuntime, type CliEnvironment, type CliRuntime } from "./runtime.js";
 
 type Registrar = (program: Command, runtime: CliRuntime) => void;
 
@@ -111,19 +112,21 @@ export function buildProgram(runtime: CliRuntime): Command {
 
 /**
  * Run the CLI once and return its exit code. Output goes through `environment.io`, so callers
- * (the bin entry or a test) decide where it lands.
+ * (the bin entry or a test) decide where it lands. It never rejects: an unexpected failure is
+ * reported as `Fatal:` with exit code 1, like the process-level handler does.
  *
  * @param argv - Arguments after the executable and script name.
- * @param environment - Output writers and process hooks; defaults to the real process.
+ * @param environment - Output writers, termination signal, prompt and servers.
  * @returns The process exit code.
  */
-export async function runCli(argv: readonly string[], environment: CliEnvironment = processEnvironment): Promise<number> {
+export async function runCli(argv: readonly string[], environment: CliEnvironment): Promise<number> {
   const runtime = createRuntime(environment);
   try {
     await buildProgram(runtime).parseAsync(argv, { from: "user" });
   } catch (error) {
     if (error instanceof CommanderError) return error.exitCode;
-    throw error;
+    runtime.io.stderr(describeDefect(error));
+    return 1;
   }
   return runtime.exitCode;
 }

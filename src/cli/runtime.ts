@@ -1,12 +1,20 @@
 import { createRequire } from "module";
 import { Cause, Effect, Either, Exit } from "effect";
 import { z } from "zod";
-import type { CacheFacts } from "../types/index.js";
+import type { AgentId } from "../install/index.js";
+import type { PromptSelection } from "../install/prompt.js";
+import type { CacheFacts, CodebaseGraph } from "../types/index.js";
 import { describeDefect, describeFailure, type CliFailure } from "./failures.js";
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
+}
+
+/** Long-running servers that own the process's stdio once started. */
+export interface CliServers {
+  readonly lsp: (graph: CodebaseGraph) => void;
+  readonly mcp: (graph: CodebaseGraph) => Promise<void>;
 }
 
 /** Everything the CLI takes from the host process, so tests can supply their own. */
@@ -15,41 +23,18 @@ export interface CliEnvironment {
   /** Completes when the host asks long-running commands to stop. */
   readonly terminated: Effect.Effect<void>;
   readonly isInteractive: () => boolean;
+  /** Asks the user which init targets to set up; resolves to `null` when they cancel. */
+  readonly prompt: (agents: readonly AgentId[], skill: boolean) => Promise<PromptSelection | null>;
+  readonly servers: CliServers;
 }
 
 /** Per-run state. Created once per `runCli` call; never shared between runs. */
-export interface CliRuntime {
-  readonly io: CliIo;
+export interface CliRuntime extends CliEnvironment {
   readonly version: string;
-  readonly terminated: Effect.Effect<void>;
-  readonly isInteractive: () => boolean;
   cacheFacts: CacheFacts | null;
   exitCode: number;
   reindexAll: boolean;
 }
-
-const terminatedBySigterm: Effect.Effect<void> = Effect.async((resume) => {
-  const onSigterm = (): void => {
-    resume(Effect.void);
-  };
-  process.once("SIGTERM", onSigterm);
-  return Effect.sync(() => {
-    process.off("SIGTERM", onSigterm);
-  });
-});
-
-export const processEnvironment: CliEnvironment = {
-  io: {
-    stdout: (text) => {
-      process.stdout.write(text);
-    },
-    stderr: (text) => {
-      process.stderr.write(text);
-    },
-  },
-  terminated: terminatedBySigterm,
-  isInteractive: () => process.stdin.isTTY && process.stdout.isTTY,
-};
 
 function readPackageVersion(): string {
   const manifest = z.object({ version: z.string() }).parse(createRequire(import.meta.url)("../../package.json"));
@@ -58,10 +43,8 @@ function readPackageVersion(): string {
 
 export function createRuntime(environment: CliEnvironment): CliRuntime {
   return {
-    io: environment.io,
+    ...environment,
     version: readPackageVersion(),
-    terminated: environment.terminated,
-    isInteractive: environment.isInteractive,
     cacheFacts: null,
     exitCode: 0,
     reindexAll: false,

@@ -4,7 +4,6 @@ import type { Command } from "commander";
 import { Effect } from "effect";
 import { z } from "zod";
 import { loadCodebaseGraph, prepareGraphCache } from "../../graph-loader/index.js";
-import { startMcpServer } from "../../mcp/index.js";
 import { importGraph } from "../../persistence/index.js";
 import { cleanIndexDirectories } from "../../persistence/index-dir.js";
 import type { GraphLoadFailure } from "../failures.js";
@@ -60,7 +59,7 @@ function serveMcp(runtime: CliRuntime, targetPath: string, options: McpOptions):
       toGraphLoadFailure,
     );
     runtime.cacheFacts = loaded.cacheFacts;
-    yield* attemptPromise(() => startMcpServer(loaded.graph), toGraphLoadFailure);
+    yield* attemptPromise(() => runtime.servers.mcp(loaded.graph), toGraphLoadFailure);
   });
 }
 

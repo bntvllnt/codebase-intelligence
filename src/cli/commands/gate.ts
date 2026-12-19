@@ -8,7 +8,7 @@ import { recordFindingHistory } from "../../history/index.js";
 import { exitCodeFor, runCheck } from "../../rules/check.js";
 import { formatResult, formatSummaryLine } from "../../rules/format.js";
 import type { OutputFormat } from "../../types/index.js";
-import { AnalyzerFailure, ConfigFailure, UsageError } from "../failures.js";
+import { AnalyzerFailure, ConfigFailure, UsageError, errorMessage } from "../failures.js";
 import {
   FAIL_ON_VALUES,
   FORCE_OPTION,
@@ -77,7 +77,7 @@ function configFailureOrDie(defect: unknown): Effect.Effect<never, ConfigFailure
 
 function configOrAnalyzerFailure(defect: unknown): Effect.Effect<never, ConfigFailure | AnalyzerFailure> {
   if (defect instanceof ConfigError) return Effect.fail(new ConfigFailure({ message: defect.message }));
-  return Effect.fail(new AnalyzerFailure({ message: defect instanceof Error ? defect.message : String(defect) }));
+  return Effect.fail(new AnalyzerFailure({ message: errorMessage(defect) }));
 }
 
 function checkCommand(

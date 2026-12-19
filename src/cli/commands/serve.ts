@@ -1,7 +1,6 @@
 import path from "path";
 import type { Command } from "commander";
 import { Effect } from "effect";
-import { startLspServer } from "../../lsp/index.js";
 import { operations } from "../../operations/index.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "../../watch/index.js";
 import {
@@ -31,22 +30,33 @@ function lspCommand(runtime: CliRuntime, targetPath: string, options: LspOptions
       printOutcome(runtime, operations.lspSnapshot, outcome, options.json === true);
       return;
     }
-    startLspServer(outcome.graph);
+    runtime.servers.lsp(outcome.graph);
   });
 }
 
-/** Watch files until the runtime signals termination; the watcher is released when the scope closes. */
-function watchUntilTerminated(runtime: CliRuntime, rootDir: string, debounceMs: number): Effect.Effect<void> {
+/**
+ * Watch files until the runtime signals termination; the watcher is released when the scope closes.
+ * The ready line is written only after the watcher is registered, so seeing it means a file change
+ * made right away is reported.
+ */
+function watchUntilTerminated(
+  runtime: CliRuntime,
+  rootDir: string,
+  debounceMs: number,
+  readyText: string,
+): Effect.Effect<void> {
   const watcher = Effect.acquireRelease(
-    Effect.sync(() =>
-      startWatch(
+    Effect.sync(() => {
+      const stop = startWatch(
         rootDir,
         (file) => {
           writeLine(runtime, JSON.stringify({ event: "change", file }));
         },
         { debounceMs },
-      ),
-    ),
+      );
+      writeLine(runtime, readyText);
+      return stop;
+    }),
     (stop) => Effect.sync(stop),
   );
   return Effect.scoped(watcher.pipe(Effect.flatMap(() => runtime.terminated)));
@@ -67,8 +77,7 @@ function watchCommand(
       writeResult(runtime, options.json === true, snapshot, text);
       return;
     }
-    writeLine(runtime, text());
-    yield* watchUntilTerminated(runtime, path.resolve(targetPath), snapshot.debounceMs);
+    yield* watchUntilTerminated(runtime, path.resolve(targetPath), snapshot.debounceMs, text());
   });
 }
 

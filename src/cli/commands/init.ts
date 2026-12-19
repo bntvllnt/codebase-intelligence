@@ -12,7 +12,6 @@ import {
   type InitPlan,
   type InstallResult,
 } from "../../install/index.js";
-import { promptSelection } from "../../install/prompt.js";
 import { getCacheFactsForTarget } from "../../persistence/index-dir.js";
 import { OperationFailure, UsageError } from "../failures.js";
 import { REPO_ARGUMENT } from "../input.js";
@@ -39,9 +38,9 @@ interface InitOutcome {
   readonly skill: InstallResult | undefined;
 }
 
-function chooseTargets(plan: InitPlan): Effect.Effect<InitTargets | undefined> {
+function chooseTargets(runtime: CliRuntime, plan: InitPlan): Effect.Effect<InitTargets | undefined> {
   if (plan.mode !== "interactive") return Effect.succeed({ agents: plan.agents, installSkill: plan.installSkill });
-  return Effect.promise(() => promptSelection(plan.agents, plan.installSkill)).pipe(
+  return Effect.promise(() => runtime.prompt(plan.agents, plan.installSkill)).pipe(
     Effect.map((selection) => (selection ? { agents: selection.agents, installSkill: selection.skill } : undefined)),
   );
 }
@@ -99,7 +98,7 @@ function initCommand(
       const message = `Unknown agents: ${plan.invalidAgents.join(", ")}. Available: ${ALL_AGENT_IDS.join(", ")}`;
       return yield* Effect.fail(new UsageError({ message }));
     }
-    const targets = yield* chooseTargets(plan);
+    const targets = yield* chooseTargets(runtime, plan);
     if (targets === undefined) {
       writeLine(runtime, "Cancelled — nothing written.");
       return;
