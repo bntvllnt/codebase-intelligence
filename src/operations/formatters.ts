@@ -1,24 +1,19 @@
+import type { ChangesError, ChangesResult } from "../core/changes.js";
+import type { DeadExportsResult } from "../core/dead-exports.js";
+import type { DependentsError, DependentsResult } from "../core/dependents.js";
+import type { DuplicationResult } from "../duplication/index.js";
+import type { FileContextError, FileContextResult } from "../core/file-context.js";
+import type { ForcesResult } from "../core/forces.js";
+import type { HotspotsResult } from "../core/hotspots.js";
+import type { OpportunitiesResult } from "../core/opportunity-types.js";
+import type { OverviewResult } from "../core/overview.js";
 import type {
-  ChangesError,
-  ChangesResult,
-  ClustersResult,
-  DeadExportsResult,
-  DependentsError,
-  DependentsResult,
-  DuplicationResult,
-  FileContextError,
-  FileContextResult,
-  ForcesResult,
-  GroupsResult,
-  HotspotsResult,
-  ModuleStructureResult,
-  OpportunitiesResult,
-  OverviewResult,
   ProcessesResult,
-  SearchResult,
   SymbolContextError,
   SymbolContextResult,
-} from "../core/index.js";
+} from "../core/call-graph.js";
+import type { SearchResult } from "../core/search.js";
+import type { ClustersResult, GroupsResult, ModuleStructureResult } from "../core/structure.js";
 import { formatLspSnapshotText, type LspSnapshot } from "../lsp/index.js";
 import { formatOwnershipText, type OwnershipResult } from "../ownership/index.js";
 import { formatArchitectureRecommendationsText, type ArchitectureRecommendationsResult } from "../recommendations/index.js";

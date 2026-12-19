@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import type { CheckResult, CodebaseGraph, Finding, OutputFormat, Verdict } from "../types/index.js";
-import { computeChanges } from "../core/index.js";
+import { computeChanges } from "../core/changes.js";
 import { computeHealth, type HealthResult } from "../health/index.js";
 import { runCheck } from "../rules/check.js";
 import { formatCompact, formatMarkdown, formatResult, formatSummaryLine } from "../rules/format.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeOverview } from "../src/core/index.js";
+import { computeOverview } from "../src/core/overview.js";
 import { getHints, getHintsForOperation } from "../src/mcp/hints.js";
 import { extraMcpTools } from "../src/mcp/index.js";
 import {

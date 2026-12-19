@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { OverviewResult } from "../src/core/index.js";
+import type { OverviewResult } from "../src/core/overview.js";
 import { operations, runOperation, type Operation, type OperationContext } from "../src/operations/index.js";
 import type { CodebaseGraph } from "../src/types/index.js";
 import { createFixtureMcp, type FixtureMcp } from "./helpers/mcp.js";

@@ -1,28 +1,19 @@
 import { z } from "zod";
-import {
-  CHANGE_SCOPES,
-  HOTSPOT_METRICS,
-  computeChanges,
-  computeClusters,
-  computeDeadExports,
-  computeDependents,
-  computeDuplication,
-  computeFileContext,
-  computeForces,
-  computeGroups,
-  computeHotspots,
-  computeModuleStructure,
-  computeOpportunities,
-  computeOverview,
-  computeProcesses,
-  computeSearch,
-  computeSymbolContext,
-  impactAnalysis,
-  renameSymbol,
-} from "../core/index.js";
+import { computeChanges, CHANGE_SCOPES } from "../core/changes.js";
+import { computeDeadExports } from "../core/dead-exports.js";
+import { computeDependents } from "../core/dependents.js";
+import { computeFileContext } from "../core/file-context.js";
+import { computeForces } from "../core/forces.js";
+import { computeHotspots, HOTSPOT_METRICS } from "../core/hotspots.js";
+import { computeOpportunities } from "../core/opportunities.js";
+import { computeOverview } from "../core/overview.js";
+import { computeProcesses, computeSymbolContext } from "../core/call-graph.js";
+import { computeSearch } from "../core/search.js";
+import { computeClusters, computeGroups, computeModuleStructure } from "../core/structure.js";
+import { impactAnalysis, renameSymbol } from "../impact/index.js";
 import { computeBoundaries } from "../boundaries/index.js";
 import { loadConfig } from "../config/index.js";
-import { DUPLICATION_MODES } from "../duplication/index.js";
+import { computeDuplication, DUPLICATION_MODES } from "../duplication/index.js";
 import { computeHighways } from "../highways/index.js";
 import { computeHealth } from "../health/index.js";
 import { computeLspSnapshot } from "../lsp/index.js";
