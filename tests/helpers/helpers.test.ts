@@ -7,6 +7,7 @@ import { getFixturePipeline, resetPipelineCache } from "./pipeline.js";
 import { getFixtureSrcPath } from "./fixture-paths.js";
 import { buildRepoGraph } from "./repo-graph.js";
 import { createTempRepo, removeTempRepos } from "./temp-repo.js";
+import { registerOperationTools } from "../../src/mcp/operation-tools.js";
 
 afterEach(() => {
   removeTempRepos();
@@ -32,18 +33,19 @@ describe("fixture pipeline helper", () => {
 
 describe("fixture MCP helper", () => {
   it("lists the registered tools with their input schemas", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
 
     const names = await mcp.listTools();
     const metadata = await mcp.listToolMetadata();
 
     expect(names).toContain("codebase_overview");
+    expect(names).not.toContain("check");
     expect(metadata.map((tool) => tool.name)).toEqual(names);
     expect(metadata.every((tool) => typeof tool.inputSchema === "object" && tool.inputSchema !== null)).toBe(true);
   });
 
   it("calls a tool and returns the parsed JSON payload", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
 
     const payload = await mcp.callTool("codebase_overview");
 
@@ -51,7 +53,7 @@ describe("fixture MCP helper", () => {
   });
 
   it("flags invalid tool input as an error without throwing", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
 
     const result = await mcp.callToolWithMeta("find_hotspots", { metric: "bad" });
 

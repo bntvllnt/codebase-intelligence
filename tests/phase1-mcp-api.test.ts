@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
+import { registerOperationTools } from "../src/mcp/operation-tools.js";
 
 describe("1.3 — analyze_forces responds to threshold params", () => {
   it("different cohesion thresholds produce different verdicts", () => {
@@ -12,7 +13,7 @@ describe("1.3 — analyze_forces responds to threshold params", () => {
 
 describe("1.8 — symbol_context MCP tool", () => {
   it("calling with 'AuthService' returns callers, callees, metrics, nextSteps", async () => {
-    const { callTool } = await createFixtureMcp();
+    const { callTool } = await createFixtureMcp(registerOperationTools);
     const result = await callTool("symbol_context", { name: "AuthService" });
 
     expect(result).toHaveProperty("name", "AuthService");

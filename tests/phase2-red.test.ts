@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
+import { registerOperationTools } from "../src/mcp/operation-tools.js";
 
 describe("2.1 — BM25 search ranks correctly", () => {
   it("searching 'auth' returns auth-service.ts above config/settings.ts", async () => {
@@ -67,7 +68,7 @@ describe("2.2 — BM25 empty results return suggestions", () => {
 
 describe("2.3 — search MCP tool", () => {
   it("search tool returns file-grouped results with symbol locations and nextSteps", async () => {
-    const { callTool } = await createFixtureMcp();
+    const { callTool } = await createFixtureMcp(registerOperationTools);
     const result = await callTool("search", { query: "auth", limit: 5 });
 
     expect(result).toHaveProperty("query", "auth");

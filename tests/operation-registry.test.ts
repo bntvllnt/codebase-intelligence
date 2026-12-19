@@ -13,6 +13,7 @@ import { parseOperationInput, runOperation } from "../src/operations/run.js";
 import { operationNames, type OperationName } from "../src/operations/types.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
+import { registerTools } from "../src/mcp/index.js";
 
 const expectedOperations: Array<{
   name: OperationName;
@@ -106,12 +107,12 @@ describe("operation registry", () => {
   });
 
   it("registers MCP tools from the operation registry plus check", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
     expect(await mcp.listTools()).toEqual([...operationList.map((operation) => operation.mcpTool), ...extraMcpTools, "check"]);
   });
 
   it("keeps MCP operation input fields discoverable while registry validation owns errors", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
     const tools = await mcp.listToolMetadata();
     const hotspots = tools.find((tool) => tool.name === "find_hotspots");
 
@@ -129,7 +130,7 @@ describe("operation registry", () => {
   });
 
   it("keeps registry-adapted MCP lookup errors in the existing envelope", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
     const result = await mcp.callToolWithMeta("impact_analysis", { symbol: "MissingSymbol" });
 
     expect(result.isError).toBe(true);

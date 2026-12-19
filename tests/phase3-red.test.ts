@@ -4,6 +4,7 @@ import { createFixtureMcp } from "./helpers/mcp.js";
 import path from "path";
 import fs from "fs";
 import os from "os";
+import { registerOperationTools } from "../src/mcp/operation-tools.js";
 
 describe("3.1 — persistence round-trip", () => {
   it("write graph to JSON and read back with identical counts", async () => {
@@ -169,7 +170,7 @@ describe("3.8 — detect_changes without git", () => {
   it("detect_changes returns clear error when git unavailable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-detect-no-git-"));
     try {
-      const mcp = await createFixtureMcp(dir);
+      const mcp = await createFixtureMcp(registerOperationTools, dir);
       const { payload, isError } = await mcp.callToolWithMeta("detect_changes");
 
       expect(isError).toBe(true);

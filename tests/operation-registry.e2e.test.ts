@@ -13,6 +13,7 @@ import type { CodebaseGraph } from "../src/types/index.js";
 import { createFixtureMcp, type FixtureMcp } from "./helpers/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
+import { registerOperationTools } from "../src/mcp/operation-tools.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
@@ -345,7 +346,7 @@ describe("operation registry chained parity", () => {
     const cliPayload = parseJsonObject((await ensureIndexedFixture()).stdout);
     expect(cliPayload).toHaveProperty("cache");
 
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
     const mcpPayload = await mcp.callTool("codebase_overview");
     expect(mcpPayload).toHaveProperty("nextSteps");
 
@@ -388,7 +389,7 @@ describe("operation registry chained parity", () => {
     expect(res.stderr).not.toContain("Parsing");
 
     const cliError = res.stderr.trim().replace(/^Error: /, "");
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
     const mcpResult = await mcp.callToolWithMeta("find_hotspots", { metric: "bad" });
     expect(mcpResult.isError).toBe(true);
     expect(mcpResult.payload).toEqual({ error: cliError });
@@ -466,7 +467,7 @@ describe("operation registry chained parity", () => {
       && symbol.typeFacts.consumes.includes("CreateUserInput")
     )).toBe(true);
 
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
     const mcpSymbol = await mcp.callTool("symbol_context", { name: "UserService.createUser" });
     expect(withoutNextSteps(mcpSymbol)).toEqual(withoutCache(cliSymbol));
   });
@@ -524,7 +525,7 @@ describe("operation registry chained parity", () => {
     expect(recordArray(trace.members, "trace.members")).toHaveLength(familyMembers(mildFamily).length);
     expect(recordArray(trace.pairwise, "trace.pairwise").length).toBeGreaterThan(0);
 
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
     const mcpWeak = await mcp.callTool("find_duplicates", { mode: "weak", minTokens: 8 });
     expect(withoutNextSteps(mcpWeak)).toEqual(withoutCache(weakPayload));
     const mcpTrace = await mcp.callTool("find_duplicates", { mode: "mild", minTokens: 8, trace: traceId });
@@ -533,7 +534,7 @@ describe("operation registry chained parity", () => {
 
   it("CH-P1-01: registry-adapted MCP tools match descriptor runs for every operation", async () => {
     const { codebaseGraph } = getFixturePipeline();
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerOperationTools);
 
     await expectMcpMatchesRegistry(operations.overview, {}, {}, codebaseGraph, mcp);
     await expectMcpMatchesRegistry(

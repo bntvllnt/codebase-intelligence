@@ -6,6 +6,7 @@ import type { ProjectSession } from "../../src/types/index.js";
 import { connectSession, createFixtureMcp } from "../helpers/mcp.js";
 import { getFixturePipeline } from "../helpers/pipeline.js";
 import { createGitRepo, createTempDir, git, headOf, removeTempDirs, writeFile } from "./git-repo.js";
+import { registerTools } from "../../src/mcp/index.js";
 
 afterEach(removeTempDirs);
 
@@ -48,7 +49,7 @@ describe("MCP project session", () => {
     });
     const singleSession = loadSession(single);
     const pairSession = loadSession(pair);
-    const [singleClient, pairClient] = await Promise.all([connectSession(singleSession), connectSession(pairSession)]);
+    const [singleClient, pairClient] = await Promise.all([connectSession(singleSession, registerTools), connectSession(pairSession, registerTools)]);
 
     expect(await readSetup(singleClient)).toMatchObject({ totalFiles: 1, indexedHead: headOf(single) });
     expect(await readSetup(pairClient)).toMatchObject({ totalFiles: 2, indexedHead: headOf(pair) });
@@ -72,10 +73,10 @@ describe("MCP project session", () => {
     expect(first.indexedHead).toBe(firstHead);
     expect(second.indexedHead).toBe(headOf(repo));
     expect(second.indexedHead).not.toBe(first.indexedHead);
-    expect((await readSetup(await connectSession(first))).indexedHead).toBe(firstHead);
-    expect((await readSetup(await connectSession(second))).indexedHead).toBe(second.indexedHead);
-    const firstClient = await connectSession(first);
-    const secondClient = await connectSession(second);
+    expect((await readSetup(await connectSession(first, registerTools))).indexedHead).toBe(firstHead);
+    expect((await readSetup(await connectSession(second, registerTools))).indexedHead).toBe(second.indexedHead);
+    const firstClient = await connectSession(first, registerTools);
+    const secondClient = await connectSession(second, registerTools);
     expect(await changedFiles(firstClient, "all")).toEqual([]);
     expect(await changedFiles(secondClient, "all")).toEqual([]);
 
@@ -89,7 +90,7 @@ describe("MCP project session", () => {
     const badConfig = createTempDir("cbi-session-badconfig-");
     writeFile(badConfig, "codebase-intelligence.json", "{ not valid json");
     const session: ProjectSession = { ...loadSession(repo), root: badConfig };
-    const client = await connectSession(session);
+    const client = await connectSession(session, registerTools);
 
     const result = await callText(client, "check", {});
 
@@ -100,7 +101,7 @@ describe("MCP project session", () => {
 
 describe("derived map tools", () => {
   it("rejects invalid input with the standard error envelope", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     for (const tool of ["get_scope_graph", "get_context_pack"]) {
       const result = await mcp.callToolWithMeta(tool, { depth: "deep" });
@@ -111,7 +112,7 @@ describe("derived map tools", () => {
 
   it("returns a focused scope graph with evidence and next steps", async () => {
     const { codebaseGraph } = getFixturePipeline();
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
     const focusFile = [...codebaseGraph.fileMetrics.keys()][0];
 
     const result = await mcp.callToolWithMeta("get_scope_graph", { focus: focusFile, depth: 1 });

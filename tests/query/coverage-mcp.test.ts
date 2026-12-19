@@ -12,6 +12,7 @@ import { getFixturePipeline } from "../helpers/pipeline.js";
 import { buildRepoGraph } from "../helpers/repo-graph.js";
 import { createTempRepo, removeTempRepos } from "../helpers/temp-repo.js";
 import { emptyGraph } from "./coverage-projects.js";
+import { registerTools } from "../../src/mcp/index.js";
 
 afterEach(removeTempRepos);
 
@@ -74,7 +75,7 @@ describe("startMcpServer over in-process streams", () => {
 
   it("serves the same tools as the in-memory registration", async () => {
     const server = await openStdioServer(fixtureSession());
-    const inMemory = await (await createFixtureMcp()).listTools();
+    const inMemory = await (await createFixtureMcp(registerTools)).listTools();
 
     const listed = toolListSchema.parse(await server.request(1, "tools/list", {}));
     server.close();
@@ -98,7 +99,7 @@ describe("check tool failures", () => {
     const repo = createTempRepo({ "src/a.ts": "export const a = 1;\n" });
     const graph = buildRepoGraph(repo.dir);
     repo.write("codebase-intelligence.json", "{ not json");
-    const client = await connectSession({ graph, root: repo.dir, indexedHead: repo.git("rev-parse", "HEAD") });
+    const client = await connectSession({ graph, root: repo.dir, indexedHead: repo.git("rev-parse", "HEAD") }, registerTools);
 
     const result = await client.callTool({ name: "check", arguments: {} });
 
@@ -117,7 +118,7 @@ describe("check tool failures", () => {
         return base.graph;
       },
     };
-    const client = await connectSession(hostile);
+    const client = await connectSession(hostile, registerTools);
     armed = true;
 
     const result = await client.callTool({ name: "check", arguments: {} });
@@ -129,7 +130,7 @@ describe("check tool failures", () => {
 
 describe("operation tool results", () => {
   it("answers get_groups with a message when the project has no files", async () => {
-    const client = await connectSession({ graph: emptyGraph(), root: "/nonexistent-empty-root", indexedHead: "none" });
+    const client = await connectSession({ graph: emptyGraph(), root: "/nonexistent-empty-root", indexedHead: "none" }, registerTools);
 
     const result = await client.callTool({ name: "get_groups", arguments: {} });
 
@@ -141,7 +142,7 @@ describe("operation tool results", () => {
   });
 
   it("answers get_groups with the groups when the project has files", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const payload = await mcp.callTool("get_groups");
 
@@ -150,7 +151,7 @@ describe("operation tool results", () => {
   });
 
   it("returns the input validation error for a missing required argument", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const { payload, isError } = await mcp.callToolWithMeta("get_dependents", {});
 
@@ -161,7 +162,7 @@ describe("operation tool results", () => {
   it("adds the git hint to a failed detect_changes outside a repository", async () => {
     const repo = createTempRepo({ "src/a.ts": "export const a = 1;\n" }, { git: false });
     const graph = buildRepoGraph(repo.dir);
-    const client = await connectSession({ graph, root: repo.dir, indexedHead: "none" });
+    const client = await connectSession({ graph, root: repo.dir, indexedHead: "none" }, registerTools);
 
     const result = await client.callTool({ name: "detect_changes", arguments: {} });
 
@@ -172,7 +173,7 @@ describe("operation tool results", () => {
 
 describe("map-derived tools", () => {
   it("returns the scope graph of a focused map without symbol nodes", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const payload = await mcp.callTool("get_scope_graph", { focus: "index.ts" });
 
@@ -184,7 +185,7 @@ describe("map-derived tools", () => {
   });
 
   it("names the scope graph after the scope when no focus is given", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const payload = await mcp.callTool("get_scope_graph", { scope: "utils" });
 
@@ -192,7 +193,7 @@ describe("map-derived tools", () => {
   });
 
   it("labels the scope graph of a project without files as the overview", async () => {
-    const client = await connectSession({ graph: emptyGraph(), root: "/nonexistent-empty-root", indexedHead: "none" });
+    const client = await connectSession({ graph: emptyGraph(), root: "/nonexistent-empty-root", indexedHead: "none" }, registerTools);
 
     const result = await client.callTool({ name: "get_scope_graph", arguments: {} });
 
@@ -204,7 +205,7 @@ describe("map-derived tools", () => {
   });
 
   it("labels the scope graph of an unfocused whole-project map as the overview and still returns its focus node", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const payload = await mcp.callTool("get_scope_graph");
 
@@ -213,7 +214,7 @@ describe("map-derived tools", () => {
   });
 
   it("returns only the context pack from get_context_pack", async () => {
-    const mcp = await createFixtureMcp();
+    const mcp = await createFixtureMcp(registerTools);
 
     const payload = await mcp.callTool("get_context_pack", { focus: "index.ts", contextBudget: 400 });
 
