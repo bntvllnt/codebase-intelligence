@@ -1,0 +1,43 @@
+{
+  "floor": 98,
+  "include": ["src/**/*.ts", "tests/**/*.ts", "tools/**/*.mjs"],
+  "exclude": [
+    {
+      "category": "tests",
+      "pattern": "**/*.test.ts",
+      "reason": "test files are the measuring instrument, not the code under measurement"
+    },
+    {
+      "category": "fixtures",
+      "pattern": "tests/fixture-codebase/**",
+      "reason": "sample project the analyzer parses as data; never executed"
+    },
+    {
+      "category": "fixtures",
+      "pattern": "tests/loc-fixtures/**",
+      "reason": "line-count inputs the analyzer parses as data; never executed"
+    }
+  ],
+  "unmeasured": [
+    {
+      "category": "generated",
+      "patterns": ["dist/**", "coverage/**"],
+      "reason": "build and report output, not source"
+    },
+    {
+      "category": "shell",
+      "patterns": ["scripts/*.sh"],
+      "reason": "Istanbul cannot measure shell; each script is covered by a behavior suite scripts/test-<name>.sh run by pnpm test:scripts"
+    },
+    {
+      "category": "config",
+      "patterns": ["eslint.config.js", "vitest.config.ts"],
+      "reason": "tool configuration, evaluated by the tool that reads it"
+    },
+    {
+      "category": "manual-tooling",
+      "patterns": ["scripts/*.mjs"],
+      "reason": "manual documentation tool that needs a live server and a browser; not executable in a test run"
+    }
+  ]
+}
