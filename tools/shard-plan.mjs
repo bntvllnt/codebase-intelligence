@@ -7,7 +7,7 @@
 // shard the same number of files, so one shard can get most of the slow suites.
 // vitest.config.ts uses shardSpecs() instead: longest file first, each onto the
 // shard with the least total time so far. Weights come from tools/test-durations.json;
-// a file missing from it weighs the median. The CLI refreshes that file from a
+// a file missing from it weighs the median, and none weighs under MIN_WEIGHT. The CLI refreshes that file from a
 // vitest JSON report (`vitest run --reporter=json --outputFile=REPORT.json`).
 // Exit codes: 0 written, 2 misuse.
 
@@ -19,6 +19,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(TOOLS_DIR, "..");
 export const DURATIONS_FILE = path.join(TOOLS_DIR, "test-durations.json");
+/** Scheduling floor in seconds: every file costs at least its setup, even when it records 0.0. */
+export const MIN_WEIGHT = 0.1;
 
 /** Repository-relative path with forward slashes, the key used in test-durations.json. */
 export function relativeKey(root, file) {
@@ -39,7 +41,7 @@ function median(values) {
 export function planShards(files, weights, count) {
   if (!Number.isInteger(count) || count < 1) throw new Error(`shard count must be a positive integer, got ${String(count)}`);
   const fallback = median(Object.values(weights));
-  const weightOf = (file) => weights[file] ?? fallback;
+  const weightOf = (file) => Math.max(weights[file] ?? fallback, MIN_WEIGHT);
   const ordered = [...new Set(files)].sort((a, b) => weightOf(b) - weightOf(a) || (a < b ? -1 : 1));
   const shards = Array.from({ length: count }, () => ({ files: [], load: 0 }));
   for (const file of ordered) {

@@ -11,6 +11,7 @@ export interface VitestJsonReport {
 }
 
 export const DURATIONS_FILE: string;
+export const MIN_WEIGHT: number;
 export function relativeKey(root: string, file: string): string;
 export function planShards(files: readonly string[], weights: Durations, count: number): string[][];
 export function shardSpecs<T extends { moduleId: string }>(
