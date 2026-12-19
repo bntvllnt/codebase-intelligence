@@ -1,10 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { operations, parseOperationInput, runOperation } from "../operations/index.js";
+import { operations } from "../operations/index.js";
 import type { CodebaseMapEdge, CodebaseMapEvidence, CodebaseMapNode, CodebaseMapResult } from "../map/index.js";
 import type { ProjectSession } from "../types/index.js";
-import { getHintsForOperation } from "./hints.js";
-import { mcpInputSchema } from "./operation-tools.js";
-import { errorPayload, isRecord, jsonToolResult } from "./tool-results.js";
+import { registerOperationTool } from "./operation-tools.js";
 
 export const extraMcpTools = ["get_scope_graph", "get_context_pack"] as const;
 
@@ -41,47 +39,16 @@ function scopeGraphPayload(result: CodebaseMapResult): Record<string, unknown> {
   };
 }
 
-function registerDerivedMapTool(
-  server: McpServer,
-  session: ProjectSession,
-  name: typeof extraMcpTools[number],
-  description: string,
-  payload: (result: CodebaseMapResult) => unknown,
-): void {
-  server.registerTool(
-    name,
-    {
-      description,
-      inputSchema: mcpInputSchema(operations.codebaseMap),
-    },
-    async (rawInput) => {
-      const parsed = parseOperationInput(operations.codebaseMap, rawInput);
-      if (!parsed.ok) return jsonToolResult({ error: parsed.error }, true);
-
-      const result = runOperation(operations.codebaseMap, session.graph, parsed.data, { rootDir: session.root });
-      if (!result.ok) return jsonToolResult(errorPayload(result), true);
-
-      const computed = payload(result.data);
-      if (!isRecord(computed)) return jsonToolResult(computed);
-      return jsonToolResult({ ...computed, nextSteps: getHintsForOperation("codebaseMap") });
-    },
-  );
-}
-
 /** Register the tools derived from the codebase map operation. */
 export function registerMapTools(server: McpServer, session: ProjectSession): void {
-  registerDerivedMapTool(
-    server,
-    session,
-    "get_scope_graph",
-    "Return the file/scope view from a focused codebase map: nodes, imports/tests edges, evidence, and next steps. Use when an agent needs graph topology without symbol details.",
-    scopeGraphPayload,
-  );
-  registerDerivedMapTool(
-    server,
-    session,
-    "get_context_pack",
-    "Return only the token-bounded context pack from a focused codebase map. Use before sending compact code context to an LLM.",
-    (result) => result.contextPack,
-  );
+  registerOperationTool(server, session, operations.codebaseMap, {
+    toolName: "get_scope_graph",
+    description: "Return the file/scope view from a focused codebase map: nodes, imports/tests edges, evidence, and next steps. Use when an agent needs graph topology without symbol details.",
+    successPayload: scopeGraphPayload,
+  });
+  registerOperationTool(server, session, operations.codebaseMap, {
+    toolName: "get_context_pack",
+    description: "Return only the token-bounded context pack from a focused codebase map. Use before sending compact code context to an LLM.",
+    successPayload: (result) => result.contextPack,
+  });
 }
