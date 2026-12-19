@@ -68,9 +68,21 @@ describe("watch", () => {
   });
 
   it("keeps watching until terminated, then stops cleanly", async () => {
-    const run = await runCommand(["watch", repo.src, "--debounce", "50"]);
+    let liveStdout = (): string => "";
+    const run = await runCommand(["watch", repo.src, "--debounce", "50"], {
+      terminated: (stdout) => {
+        liveStdout = stdout;
+        return Effect.void;
+      },
+    });
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toMatch(/^Watch ready for \d+ files with 50ms debounce\.\n$/);
+
+    fs.writeFileSync(path.join(repo.src, "after-stop.ts"), "export const late = 1;\n");
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 500);
+    });
+    expect(liveStdout()).toBe(run.stdout);
   });
 
   it("reports changed TypeScript files as JSON lines while it runs", async () => {
