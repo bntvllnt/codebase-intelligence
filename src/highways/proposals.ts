@@ -5,9 +5,8 @@ import type { HighwayCycleSafety, HighwayProposal, HighwayRoute, HighwayStep, Ro
 const SINK_VERBS = ["insert", "save", "write", "publish"];
 
 function commonDirectory(files: readonly string[]): string {
-  const directories = files.map((file) => file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
-  const first = directories[0] ?? "";
-  return directories.every((directory) => directory === first) ? first : "";
+  const directories = new Set(files.map((file) => file.slice(0, Math.max(0, file.lastIndexOf("/")))));
+  return directories.size === 1 ? [...directories].join("") : "";
 }
 
 function proposedHighwayName(operation: string, shape: string | undefined, sink: HighwayStep): string {

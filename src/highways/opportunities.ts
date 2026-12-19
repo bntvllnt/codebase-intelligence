@@ -28,10 +28,7 @@ interface OpportunityInput {
 function selectCanonicalNode(routes: readonly RouteCandidate[], operation: string): HighwayStep | undefined {
   const candidates = new Map<string, { step: HighwayStep; routeCount: number; operationMatch: boolean }>();
   for (const route of routes) {
-    const seenInRoute = new Set<string>();
-    for (const step of route.steps.slice(1, -1)) {
-      if (seenInRoute.has(step.id)) continue;
-      seenInRoute.add(step.id);
+    for (const step of uniqueSteps(route.steps.slice(1, -1))) {
       const existing = candidates.get(step.id);
       const operationMatch = symbolHasOperation(step.symbol, operation);
       candidates.set(step.id, {
@@ -147,7 +144,12 @@ function synthesisOpportunity(sinkRoutes: RouteCandidate[], operation: string, i
   });
 }
 
-/** Routes that skip the canonical node (bypass), plus a cowpath when they duplicate its direct callees. */
+/**
+ * Routes that skip the canonical node (bypass), plus a cowpath when they duplicate its direct callees.
+ *
+ * `canonicalNode` is a mid-route step of some but not all of `sinkRoutes`. A called symbol is never an entry point
+ * and every route here ends at the same sink, so at least one route skips it.
+ */
 function bypassOpportunities(
   sinkRoutes: RouteCandidate[],
   operation: string,
@@ -156,7 +158,6 @@ function bypassOpportunities(
 ): HighwayOpportunity[] {
   const routes = sinkRoutes.map((route) => toHighwayRoute(route, canonicalNode));
   const bypassRoutes = routes.filter((route) => !route.includesCanonical);
-  if (bypassRoutes.length === 0) return [];
 
   const sink = routes[0].sink;
   const shape = sinkRoutes.find((route) => route.shape)?.shape;

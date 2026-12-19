@@ -130,8 +130,10 @@ function finishRoute(chain: SymbolNode[], confidence: CallConfidence, query: Rou
 function collectRoutesFrom(entrySymbol: SymbolNode, index: CallIndex, query: RouteQuery, out: RouteCandidate[]): void {
   const visit = (chain: SymbolNode[], visited: ReadonlySet<string>, confidence: CallConfidence): void => {
     const currentId = chain[chain.length - 1].id;
-    const nextTargets = (index.outEdges.get(currentId) ?? [])
-      .filter((target) => !visited.has(target.target) && index.symbolsById.has(target.target));
+    const nextTargets = (index.outEdges.get(currentId) ?? []).flatMap((edge) => {
+      const symbol = index.symbolsById.get(edge.target);
+      return symbol && !visited.has(edge.target) ? [{ symbol, confidence: edge.confidence }] : [];
+    });
 
     if (nextTargets.length === 0 || chain.length >= MAX_DEPTH) {
       const route = finishRoute(chain, confidence, query);
@@ -139,10 +141,8 @@ function collectRoutesFrom(entrySymbol: SymbolNode, index: CallIndex, query: Rou
       return;
     }
 
-    for (const target of nextTargets) {
-      const targetSymbol = index.symbolsById.get(target.target);
-      if (!targetSymbol) continue;
-      visit([...chain, targetSymbol], new Set([...visited, target.target]), maxConfidence(confidence, target.confidence));
+    for (const next of nextTargets) {
+      visit([...chain, next.symbol], new Set([...visited, next.symbol.id]), maxConfidence(confidence, next.confidence));
     }
   };
 

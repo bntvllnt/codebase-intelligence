@@ -50,16 +50,13 @@ export function directCallees(index: CallIndex, symbolId: string): HighwayStep[]
 }
 
 export function reachableFrom(startId: string, targetId: string, index: CallIndex): boolean {
-  const queue = [startId];
+  const pending = [startId];
   const visited = new Set<string>();
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || visited.has(current)) continue;
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
     if (current === targetId) return true;
+    if (visited.has(current)) continue;
     visited.add(current);
-    for (const edge of index.outEdges.get(current) ?? []) {
-      if (!visited.has(edge.target)) queue.push(edge.target);
-    }
+    pending.push(...(index.outEdges.get(current) ?? []).map((edge) => edge.target));
   }
   return false;
 }
