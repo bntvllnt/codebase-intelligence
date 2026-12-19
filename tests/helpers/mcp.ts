@@ -25,14 +25,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function firstTextContent(result: unknown): string {
+/** The text of the first content block of an MCP tool result; throws when there is none. */
+export function firstTextContent(result: unknown): string {
   if (!isRecord(result) || !Array.isArray(result.content) || !hasText(result.content[0])) {
     throw new Error("MCP tool result did not include text content");
   }
   return result.content[0].text;
 }
 
-function parsePayload(text: string): Record<string, unknown> {
+/** Parse tool result text as a JSON object; throws for any other JSON value. */
+export function parsePayload(text: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed)) {
     throw new Error("MCP tool result was not a JSON object");
