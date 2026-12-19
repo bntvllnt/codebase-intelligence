@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { builtCliPath } from "../../tests/helpers/built-cli.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { operationList } from "../operations/index.js";
-import { formatDoctorText, runDoctor, type DoctorResult } from "./index.js";
+import { formatDoctorText, mcpToolsCheck, runDoctor, type DoctorResult } from "./index.js";
 
 const SOURCE = {
   "tsconfig.json": JSON.stringify({ compilerOptions: { target: "ES2022", module: "ES2022" } }),
@@ -168,6 +168,15 @@ describe("runDoctor", () => {
     });
     expect(find(result, "graph.build").evidence[0]).toContain("No TypeScript files found");
     expect(result.status).toBe("fail");
+  });
+});
+
+describe("mcpToolsCheck", () => {
+  it("warns when the registry holds fewer than 20 operations and passes from 20", () => {
+    const below = mcpToolsCheck(19);
+    expect(below.level).toBe("warn");
+    expect(below.evidence).toEqual(["registeredOperations=19"]);
+    expect(mcpToolsCheck(20).level).toBe("pass");
   });
 });
 

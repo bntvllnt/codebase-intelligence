@@ -32,6 +32,26 @@ function check(id: string, level: DoctorLevel, title: string, evidence: string[]
   return { id, level, title, evidence, fix, docs };
 }
 
+/** Fewer registered operations than this means the MCP tool registry lost entries. */
+const MIN_REGISTERED_OPERATIONS = 20;
+
+/**
+ * The `mcp.tools` check: warns when the operation registry holds fewer operations than expected.
+ *
+ * @param registeredOperations - How many operations the registry holds.
+ * @returns The check, `pass` at or above the minimum and `warn` below it.
+ */
+export function mcpToolsCheck(registeredOperations: number): DoctorCheck {
+  return check(
+    "mcp.tools",
+    registeredOperations >= MIN_REGISTERED_OPERATIONS ? "pass" : "warn",
+    "MCP tool registry",
+    [`registeredOperations=${String(registeredOperations)}`],
+    "Run codebase-intelligence doctor --profile mcp --json for setup details.",
+    "docs/mcp-tools.md",
+  );
+}
+
 function commandOk(command: string, args: string[], cwd: string): { ok: boolean; output: string } {
   try {
     const output = execFileSync(command, args, {
@@ -154,16 +174,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
     ),
   );
 
-  checks.push(
-    check(
-      "mcp.tools",
-      "pass",
-      "MCP tool registry",
-      [`registeredOperations=${String(operationNames.length)}`],
-      "Run codebase-intelligence doctor --profile mcp --json for setup details.",
-      "docs/mcp-tools.md",
-    ),
-  );
+  checks.push(mcpToolsCheck(operationNames.length));
 
   const hasCi = hasAny(root, [".github/workflows/ci.yml", ".github/workflows/ci.yaml", ".gitlab-ci.yml"]);
   if (profile === "ci" || hasCi) {
