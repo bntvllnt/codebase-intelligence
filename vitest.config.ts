@@ -10,18 +10,21 @@ export default defineConfig({
   test: {
     globals: true,
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
+    pool: "threads",
     testTimeout: 60000,
     hookTimeout: 60000,
     teardownTimeout: 30000,
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: ["src/**/*.ts", "tests/helpers/**/*.ts"],
       exclude: [
         "src/types/**",
-        "src/cli.ts",
-        "src/**/*.test.ts",
+        "**/*.test.ts",
+        "tests/fixture-codebase/**",
+        "tests/loc-fixtures/**",
       ],
-      reporter: ["text", "json-summary"],
+      reporter: ["text-summary", "json", "json-summary"],
+      reportOnFailure: true,
       thresholds: {
         statements: 80,
         branches: 70,

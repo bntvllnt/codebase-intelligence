@@ -1,8 +1,9 @@
-import { spawnSync, execSync, type SpawnSyncReturns } from "node:child_process";
+import { execFile, spawnSync, execSync, type SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { OverviewResult } from "../src/core/index.js";
 import { operations, runOperation, type Operation, type OperationContext } from "../src/operations/index.js";
@@ -119,25 +120,13 @@ async function expectMcpMatchesRegistry<TInput extends object, TResult>(
   expect(withoutNextSteps(mcpPayload)).toEqual(registryResult.data);
 }
 
+
 interface CliRunOptions {
   force?: boolean;
 }
 
 function runCli(args: string[], options: CliRunOptions = {}): SpawnSyncReturns<string> {
   const cliArgs = ["node", cli, ...args, "--json"];
-  if (options.force !== false) {
-    cliArgs.push("--force");
-  }
-
-  return spawnSync(cliArgs[0], cliArgs.slice(1), {
-    cwd: repoRoot,
-    env: { ...process.env },
-    encoding: "utf-8",
-  });
-}
-
-function runCliText(args: string[], options: CliRunOptions = {}): SpawnSyncReturns<string> {
-  const cliArgs = ["node", cli, ...args];
   if (options.force !== false) {
     cliArgs.push("--force");
   }
@@ -159,38 +148,185 @@ function runCliJson(args: string[], options: CliRunOptions = {}): Record<string,
   return parseJsonObject(res.stdout);
 }
 
-function expectCliMatchesRegistry<TInput extends object, TResult>(
-  operation: Operation<TInput, TResult>,
-  input: TInput,
-  cliArgs: string[],
-  graph: CodebaseGraph,
-  context: OperationContext = {},
-  runOptions: CliRunOptions = {},
-): void {
-  const registryResult = runOperation(operation, graph, input, context);
-  expect(registryResult.ok).toBe(true);
-  if (!registryResult.ok) throw new Error(registryResult.error);
+const execFileAsync = promisify(execFile);
 
-  const cliPayload = runCliJson(cliArgs, runOptions);
-  expect(withoutCache(cliPayload)).toEqual(registryResult.data);
+/** Concurrent CLI children per test. Each child is a full Node start plus a `typescript` load (~1s), so the cap bounds CPU while removing serial wait. */
+const CLI_CONCURRENCY = 4;
+
+interface CliRun {
+  status: number | null;
+  stdout: string;
+  stderr: string;
 }
 
-function expectCliTextMatchesFormatter<TInput extends object, TResult>(
+async function spawnCli(args: string[]): Promise<CliRun> {
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [cli, ...args], {
+      cwd: repoRoot,
+      env: { ...process.env },
+      encoding: "utf-8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return { status: 0, stdout, stderr };
+  } catch (err) {
+    if (typeof err !== "object" || err === null) throw err;
+    const failure = err as { code?: unknown; stdout?: unknown; stderr?: unknown };
+    return {
+      status: typeof failure.code === "number" ? failure.code : null,
+      stdout: typeof failure.stdout === "string" ? failure.stdout : "",
+      stderr: typeof failure.stderr === "string" ? failure.stderr : "",
+    };
+  }
+}
+
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await task(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+let indexedFixture: Promise<CliRun> | undefined;
+
+/** Force-index the fixture once per file (cold run, ~5s) so every cached CLI run reuses the same cache. */
+function ensureIndexedFixture(): Promise<CliRun> {
+  indexedFixture ??= spawnCli(["overview", getFixtureSrcPath(), "--json", "--force"]).then((run) => {
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain("Parsed");
+    return run;
+  });
+  return indexedFixture;
+}
+
+interface CliParityCase {
+  command: string;
+  args: string[];
+  textArgs: string[];
+  expectedJson(graph: CodebaseGraph): unknown;
+  expectedText(graph: CodebaseGraph): string;
+}
+
+function registryData<TInput extends object, TResult>(
+  operation: Operation<TInput, TResult>,
+  graph: CodebaseGraph,
+  input: TInput,
+  context: OperationContext,
+): TResult {
+  const result = runOperation(operation, graph, input, context);
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
+}
+
+function parityCase<TInput extends object, TResult>(
   operation: Operation<TInput, TResult>,
   input: TInput,
-  cliArgs: string[],
-  graph: CodebaseGraph,
+  args: string[],
   context: OperationContext = {},
-  runOptions: CliRunOptions = {},
-): void {
-  const registryResult = runOperation(operation, graph, input, context);
-  expect(registryResult.ok).toBe(true);
-  if (!registryResult.ok) throw new Error(registryResult.error);
-
-  const cliResult = runCliText(cliArgs, runOptions);
-  expect(cliResult.status).toBe(0);
-  expect(cliResult.stdout).toBe(`${operation.formatText(registryResult.data, input)}\n`);
+  text: { input: TInput; args: string[] } = { input, args },
+): CliParityCase {
+  return {
+    command: args.join(" "),
+    args,
+    textArgs: text.args,
+    expectedJson: (graph) => registryData(operation, graph, input, context),
+    expectedText: (graph) => `${operation.formatText(registryData(operation, graph, text.input, context), text.input)}\n`,
+  };
 }
+
+const fixtureSrc = getFixtureSrcPath();
+
+const CLI_PARITY_CASES: CliParityCase[] = [
+  parityCase(operations.overview, {}, ["overview", fixtureSrc]),
+  parityCase(operations.fileContext, { filePath: "index.ts" }, ["file", fixtureSrc, "index.ts"]),
+  parityCase(
+    operations.dependents,
+    { filePath: "auth/auth-service.ts", depth: 2 },
+    ["dependents", fixtureSrc, "auth/auth-service.ts", "--depth", "2"],
+  ),
+  parityCase(
+    operations.hotspots,
+    { metric: "coupling", limit: 3 },
+    ["hotspots", fixtureSrc, "--metric", "coupling", "--limit", "3"],
+  ),
+  parityCase(operations.moduleStructure, {}, ["modules", fixtureSrc]),
+  parityCase(
+    operations.forces,
+    { cohesionThreshold: 0.6, tensionThreshold: 0.3, escapeThreshold: 0.5 },
+    ["forces", fixtureSrc, "--cohesion", "0.6", "--tension", "0.3", "--escape", "0.5"],
+  ),
+  parityCase(operations.deadExports, { limit: 5 }, ["dead-exports", fixtureSrc, "--limit", "5"]),
+  parityCase(operations.opportunities, { limit: 5 }, ["opportunities", fixtureSrc, "--limit", "5"]),
+  parityCase(
+    operations.duplication,
+    { mode: "mild", minTokens: 8, skipLocal: false },
+    ["duplicates", fixtureSrc, "--mode", "mild", "--min-tokens", "8"],
+  ),
+  parityCase(operations.groups, {}, ["groups", fixtureSrc]),
+  parityCase(operations.symbolContext, { name: "getUserById" }, ["symbol", fixtureSrc, "getUserById"]),
+  parityCase(operations.search, { query: "auth", limit: 5 }, ["search", fixtureSrc, "auth", "--limit", "5"]),
+  parityCase(operations.changes, { scope: "all" }, ["changes", fixtureSrc, "--scope", "all"], { rootDir: fixtureSrc }),
+  parityCase(operations.impact, { symbol: "getUserById" }, ["impact", fixtureSrc, "getUserById"]),
+  parityCase(
+    operations.rename,
+    { oldName: "getUserById", newName: "findUserById", dryRun: true },
+    ["rename", fixtureSrc, "getUserById", "findUserById"],
+  ),
+  parityCase(
+    operations.processes,
+    { entryPoint: "main", limit: 1 },
+    ["processes", fixtureSrc, "--entry", "main", "--limit", "1"],
+  ),
+  parityCase(
+    operations.codebaseMap,
+    { focus: "UserService.getUserById", depth: 1, contextBudget: 420 },
+    ["map", fixtureSrc, "--focus", "UserService.getUserById", "--depth", "1", "--context-budget", "420"],
+  ),
+  parityCase(
+    operations.contentDrift,
+    { scope: "users", minScore: 35 },
+    ["drift", fixtureSrc, "--scope", "users", "--min-score", "35"],
+  ),
+  parityCase(
+    operations.health,
+    { minScore: 0, score: false },
+    ["health", fixtureSrc, "--min-score", "0"],
+    { rootDir: fixtureSrc },
+    { input: { minScore: 0, score: true }, args: ["health", fixtureSrc, "--score", "--min-score", "0"] },
+  ),
+  parityCase(
+    operations.boundaries,
+    { preset: "layered", list: true },
+    ["boundaries", fixtureSrc, "--preset", "layered", "--list"],
+  ),
+  parityCase(
+    operations.highways,
+    { operation: "get", minRoutes: 2 },
+    ["highways", fixtureSrc, "--operation", "get", "--min-routes", "2"],
+  ),
+  parityCase(operations.clusters, { minFiles: 2 }, ["clusters", fixtureSrc, "--min-files", "2"]),
+  parityCase(
+    operations.ownership,
+    { groupBy: "directory" },
+    ["owners", fixtureSrc, "--group-by", "directory"],
+    { rootDir: fixtureSrc },
+  ),
+  parityCase(operations.architectureRecommendations, {}, ["architecture", fixtureSrc]),
+  parityCase(operations.lspSnapshot, {}, ["lsp", fixtureSrc, "--diagnostics"]),
+  parityCase(
+    operations.workspaces,
+    { base: "HEAD", changedOnly: false },
+    ["workspaces", fixtureSrc, "--base", "HEAD"],
+    { rootDir: fixtureSrc },
+  ),
+];
 
 beforeAll(() => {
   if (!fs.existsSync(cli)) execSync("pnpm build", { cwd: repoRoot, stdio: "inherit" });
@@ -203,7 +339,7 @@ describe("operation registry chained parity", () => {
     expect(registryResult.ok).toBe(true);
     if (!registryResult.ok) throw new Error(registryResult.error);
 
-    const cliPayload = runCliJson(["overview", getFixtureSrcPath()]);
+    const cliPayload = parseJsonObject((await ensureIndexedFixture()).stdout);
     expect(cliPayload).toHaveProperty("cache");
 
     const mcp = await createFixtureMcp();
@@ -215,392 +351,30 @@ describe("operation registry chained parity", () => {
     expect(normalizeOverviewPayload(mcpPayload)).toEqual(registryOverview);
   });
 
-  it("CH-P1-01: registry-adapted CLI JSON commands match descriptor runs for every operation", () => {
+  it("CH-P1-01: registry-adapted CLI JSON commands match descriptor runs for every operation", async () => {
     const { codebaseGraph } = getFixturePipeline();
-    runCliJson(["overview", getFixtureSrcPath()]);
-    const cachedRun = { force: false };
+    await ensureIndexedFixture();
 
-    expectCliMatchesRegistry(operations.overview, {}, ["overview", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliMatchesRegistry(
-      operations.fileContext,
-      { filePath: "index.ts" },
-      ["file", getFixtureSrcPath(), "index.ts"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.dependents,
-      { filePath: "auth/auth-service.ts", depth: 2 },
-      ["dependents", getFixtureSrcPath(), "auth/auth-service.ts", "--depth", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.hotspots,
-      { metric: "coupling", limit: 3 },
-      ["hotspots", getFixtureSrcPath(), "--metric", "coupling", "--limit", "3"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(operations.moduleStructure, {}, ["modules", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliMatchesRegistry(
-      operations.forces,
-      { cohesionThreshold: 0.6, tensionThreshold: 0.3, escapeThreshold: 0.5 },
-      ["forces", getFixtureSrcPath(), "--cohesion", "0.6", "--tension", "0.3", "--escape", "0.5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.deadExports,
-      { limit: 5 },
-      ["dead-exports", getFixtureSrcPath(), "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.opportunities,
-      { limit: 5 },
-      ["opportunities", getFixtureSrcPath(), "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.duplication,
-      { mode: "mild", minTokens: 8, skipLocal: false },
-      ["duplicates", getFixtureSrcPath(), "--mode", "mild", "--min-tokens", "8"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(operations.groups, {}, ["groups", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliMatchesRegistry(
-      operations.symbolContext,
-      { name: "getUserById" },
-      ["symbol", getFixtureSrcPath(), "getUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.search,
-      { query: "auth", limit: 5 },
-      ["search", getFixtureSrcPath(), "auth", "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.changes,
-      { scope: "all" },
-      ["changes", getFixtureSrcPath(), "--scope", "all"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.impact,
-      { symbol: "getUserById" },
-      ["impact", getFixtureSrcPath(), "getUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.rename,
-      { oldName: "getUserById", newName: "findUserById", dryRun: true },
-      ["rename", getFixtureSrcPath(), "getUserById", "findUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.processes,
-      { entryPoint: "main", limit: 1 },
-      ["processes", getFixtureSrcPath(), "--entry", "main", "--limit", "1"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.codebaseMap,
-      { focus: "UserService.getUserById", depth: 1, contextBudget: 420 },
-      ["map", getFixtureSrcPath(), "--focus", "UserService.getUserById", "--depth", "1", "--context-budget", "420"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.contentDrift,
-      { scope: "users", minScore: 35 },
-      ["drift", getFixtureSrcPath(), "--scope", "users", "--min-score", "35"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.health,
-      { minScore: 0, score: false },
-      ["health", getFixtureSrcPath(), "--min-score", "0"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.boundaries,
-      { preset: "layered", list: true },
-      ["boundaries", getFixtureSrcPath(), "--preset", "layered", "--list"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.highways,
-      { operation: "get", minRoutes: 2 },
-      ["highways", getFixtureSrcPath(), "--operation", "get", "--min-routes", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.clusters,
-      { minFiles: 2 },
-      ["clusters", getFixtureSrcPath(), "--min-files", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.ownership,
-      { groupBy: "directory" },
-      ["owners", getFixtureSrcPath(), "--group-by", "directory"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.architectureRecommendations,
-      {},
-      ["architecture", getFixtureSrcPath()],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.lspSnapshot,
-      {},
-      ["lsp", getFixtureSrcPath(), "--diagnostics"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliMatchesRegistry(
-      operations.workspaces,
-      { base: "HEAD", changedOnly: false },
-      ["workspaces", getFixtureSrcPath(), "--base", "HEAD"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
+    const runs = await mapWithConcurrency(CLI_PARITY_CASES, CLI_CONCURRENCY, (item) => spawnCli([...item.args, "--json"]));
+
+    CLI_PARITY_CASES.forEach((item, index) => {
+      const run = runs[index];
+      expect(run.status, `${item.command} exit status; stderr: ${run.stderr}`).toBe(0);
+      expect(withoutCache(parseJsonObject(run.stdout)), item.command).toEqual(item.expectedJson(codebaseGraph));
+    });
   });
 
-  it("CH-P1-01: registry-adapted CLI text commands render through descriptor formatters for every operation", () => {
+  it("CH-P1-01: registry-adapted CLI text commands render through descriptor formatters for every operation", async () => {
     const { codebaseGraph } = getFixturePipeline();
-    runCliJson(["overview", getFixtureSrcPath()]);
-    const cachedRun = { force: false };
+    await ensureIndexedFixture();
 
-    expectCliTextMatchesFormatter(operations.overview, {}, ["overview", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliTextMatchesFormatter(
-      operations.fileContext,
-      { filePath: "index.ts" },
-      ["file", getFixtureSrcPath(), "index.ts"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.dependents,
-      { filePath: "auth/auth-service.ts", depth: 2 },
-      ["dependents", getFixtureSrcPath(), "auth/auth-service.ts", "--depth", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.hotspots,
-      { metric: "coupling", limit: 3 },
-      ["hotspots", getFixtureSrcPath(), "--metric", "coupling", "--limit", "3"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(operations.moduleStructure, {}, ["modules", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliTextMatchesFormatter(
-      operations.forces,
-      { cohesionThreshold: 0.6, tensionThreshold: 0.3, escapeThreshold: 0.5 },
-      ["forces", getFixtureSrcPath(), "--cohesion", "0.6", "--tension", "0.3", "--escape", "0.5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.deadExports,
-      { limit: 5 },
-      ["dead-exports", getFixtureSrcPath(), "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.opportunities,
-      { limit: 5 },
-      ["opportunities", getFixtureSrcPath(), "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.duplication,
-      { mode: "mild", minTokens: 8, skipLocal: false },
-      ["duplicates", getFixtureSrcPath(), "--mode", "mild", "--min-tokens", "8"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(operations.groups, {}, ["groups", getFixtureSrcPath()], codebaseGraph, {}, cachedRun);
-    expectCliTextMatchesFormatter(
-      operations.symbolContext,
-      { name: "getUserById" },
-      ["symbol", getFixtureSrcPath(), "getUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.search,
-      { query: "auth", limit: 5 },
-      ["search", getFixtureSrcPath(), "auth", "--limit", "5"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.changes,
-      { scope: "all" },
-      ["changes", getFixtureSrcPath(), "--scope", "all"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.impact,
-      { symbol: "getUserById" },
-      ["impact", getFixtureSrcPath(), "getUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.rename,
-      { oldName: "getUserById", newName: "findUserById", dryRun: true },
-      ["rename", getFixtureSrcPath(), "getUserById", "findUserById"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.processes,
-      { entryPoint: "main", limit: 1 },
-      ["processes", getFixtureSrcPath(), "--entry", "main", "--limit", "1"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.codebaseMap,
-      { focus: "UserService.getUserById", depth: 1, contextBudget: 420 },
-      ["map", getFixtureSrcPath(), "--focus", "UserService.getUserById", "--depth", "1", "--context-budget", "420"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.contentDrift,
-      { scope: "users", minScore: 35 },
-      ["drift", getFixtureSrcPath(), "--scope", "users", "--min-score", "35"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.health,
-      { minScore: 0, score: true },
-      ["health", getFixtureSrcPath(), "--score", "--min-score", "0"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.boundaries,
-      { preset: "layered", list: true },
-      ["boundaries", getFixtureSrcPath(), "--preset", "layered", "--list"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.highways,
-      { operation: "get", minRoutes: 2 },
-      ["highways", getFixtureSrcPath(), "--operation", "get", "--min-routes", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.clusters,
-      { minFiles: 2 },
-      ["clusters", getFixtureSrcPath(), "--min-files", "2"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.ownership,
-      { groupBy: "directory" },
-      ["owners", getFixtureSrcPath(), "--group-by", "directory"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.architectureRecommendations,
-      {},
-      ["architecture", getFixtureSrcPath()],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.lspSnapshot,
-      {},
-      ["lsp", getFixtureSrcPath(), "--diagnostics"],
-      codebaseGraph,
-      {},
-      cachedRun,
-    );
-    expectCliTextMatchesFormatter(
-      operations.workspaces,
-      { base: "HEAD", changedOnly: false },
-      ["workspaces", getFixtureSrcPath(), "--base", "HEAD"],
-      codebaseGraph,
-      { rootDir: getFixtureSrcPath() },
-      cachedRun,
-    );
+    const runs = await mapWithConcurrency(CLI_PARITY_CASES, CLI_CONCURRENCY, (item) => spawnCli(item.textArgs));
+
+    CLI_PARITY_CASES.forEach((item, index) => {
+      const run = runs[index];
+      expect(run.status, `${item.command} exit status; stderr: ${run.stderr}`).toBe(0);
+      expect(run.stdout, item.command).toBe(item.expectedText(codebaseGraph));
+    });
   });
 
   it("CH-P1-02: invalid input uses shared descriptor validation before indexing", async () => {
@@ -641,7 +415,7 @@ describe("operation registry chained parity", () => {
   });
 
   it("CH-P1-03: type/shape facts flow through real CLI and MCP surfaces", async () => {
-    runCliJson(["overview", getFixtureSrcPath()]);
+    await ensureIndexedFixture();
     const cachedRun = { force: false };
 
     const cliFile = runCliJson(["file", getFixtureSrcPath(), "users/user-service.ts"], cachedRun);
@@ -695,7 +469,7 @@ describe("operation registry chained parity", () => {
   });
 
   it("CH-P1-04: duplicate families support strict/mild/weak modes, trace, and local skipping", async () => {
-    runCliJson(["overview", getFixtureSrcPath()]);
+    await ensureIndexedFixture();
     const cachedRun = { force: false };
     const exactMembers = [
       "duplication/exact-a.ts::normalizeEmail",
