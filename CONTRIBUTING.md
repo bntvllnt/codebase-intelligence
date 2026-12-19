@@ -56,8 +56,49 @@ machine; CI numbers are medians of the last five successful `main` runs.
 | pre-push hook (parallel) | 51 s first push, 40 s next | n/a |
 | `pnpm test` (full suite) | not measured | 24 to 42 s per shard, 4 shards per Node version |
 
-Health gate (needs coverage first, scores the committed tree in a clean copy of
-its history; floor 90):
+### Coverage
+
+Every executable source file must reach at least 98% coverage, separately for
+statements, branches, functions and lines (the target is 100%). Executable
+source is `src/**/*.ts`, the test helpers under `tests/` and `tools/**/*.mjs`.
+Only test files and the two fixture directories are excluded. A source file no
+test loads still counts, at 0%. The scope and the floor live in
+`tools/coverage-scope.json`, which both `vitest.config.ts` and the validator
+read.
+
+```bash
+pnpm test:coverage    # build, run the full suite (e2e included) with coverage,
+                      # record the commit in coverage/coverage-meta.json, validate
+pnpm coverage:check   # validate the existing coverage/ again, without rerunning tests
+```
+
+`coverage:check` (`tools/check-coverage.mjs`) prints the four totals, every file
+below 100% with its uncovered lines, worst first, and what is not measured. It
+exits 1 when the evidence is:
+
+- **missing**: `coverage-final.json`, `coverage-summary.json` or
+  `coverage-meta.json` absent, empty or not valid JSON;
+- **incomplete**: an executable file is absent from the coverage data;
+- **stale**: the recorded commit is not `HEAD`, or a covered path no longer
+  exists or is outside the scope;
+- **below the floor** for any of the four metrics.
+
+Not measured, and listed by the validator instead: type-only files (zero
+executable statements), fixtures, `**/*.test.ts`, generated output (`dist/`,
+`coverage/`), shell scripts (Istanbul cannot read them; each has a behavior
+suite `scripts/test-<name>.sh`, run by `pnpm test:scripts` or the privacy-guard
+workflow), and tool config (`eslint.config.js`, `vitest.config.ts`). Spawned
+processes are not measured either, so a CLI or MCP path only counts when an
+in-process test reaches it; the e2e tests assert behavior, not coverage.
+
+In CI the Node 24 test shards each write a vitest blob report with their share
+of the coverage, and the `Coverage` job merges the four, records the commit,
+runs the validator and uploads `coverage/`. The suite is not run a second time.
+Every job checks out the PR head commit, not the merge commit, so tests,
+coverage and the health gate all describe the same commit.
+
+Health gate (needs coverage first, refuses coverage recorded for another
+commit, scores the committed tree in a clean copy of its history; floor 90):
 
 ```bash
 pnpm test:coverage && pnpm health:gate
