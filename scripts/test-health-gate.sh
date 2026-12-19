@@ -38,6 +38,15 @@ write_coverage() {
   ' "$root" "$REPO/coverage/coverage-final.json"
 }
 
+write_meta() {
+  mkdir -p "$REPO/coverage"
+  printf '%s\n' "$1" > "$REPO/coverage/coverage-meta.json"
+}
+
+meta_for() {
+  printf '{"sha":"%s","generatedAt":"2026-01-01T00:00:00.000Z","vitestShards":1}' "$1"
+}
+
 failures=0
 LAST_OUTPUT=""
 LAST_STATUS=0
@@ -70,6 +79,25 @@ rm -rf "$REPO/coverage"
 run "missing coverage fails with exit 2" 2 gate --min-score 0
 expect "missing coverage names the file" "coverage-final.json is missing"
 
+HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+
+write_coverage "$REPO"
+run "coverage without metadata fails with exit 2" 2 gate --min-score 0
+expect "missing metadata names the file" "coverage-meta.json is missing"
+
+write_meta "$(meta_for "$(printf '%040d' 0)")"
+run "coverage generated for another commit is stale" 2 gate --min-score 0
+expect "stale coverage names both commits" "coverage was generated for 000000000000 but the gate scores ${HEAD_SHA:0:12}"
+
+write_meta "{ not json"
+run "unparseable metadata is rejected" 2 gate --min-score 0
+expect "unparseable metadata says why" "has no readable sha"
+
+write_meta '{"vitestShards":1}'
+run "metadata without a sha is rejected" 2 gate --min-score 0
+expect "sha-less metadata says why" "has no readable sha"
+
+write_meta "$(meta_for "$HEAD_SHA")"
 write_coverage "/nonexistent/other-root"
 run "coverage from another root is rejected" 2 gate --min-score 0
 expect "unmapped coverage explains the fix" "COVERAGE_ROOT"
@@ -96,6 +124,10 @@ run "other branches do not change the measured history" 0 gate --min-score 0
 expect "ancestry ignores the side branch" "1 commits in ancestry, 0 extra refs"
 
 DANGLING="$(git -C "$REPO" commit-tree "$(git -C "$REPO" rev-parse 'HEAD^{tree}')" -p HEAD -m "unreferenced")"
+run "coverage recorded for HEAD cannot score another commit" 2 gate --min-score 0 --ref "$DANGLING"
+expect "the mismatch names the scored commit" "but the gate scores ${DANGLING:0:12}"
+
+write_meta "$(meta_for "$DANGLING")"
 run "a commit that no ref points to can be measured" 0 gate --min-score 0 --ref "$DANGLING"
 expect "dangling commit history is counted" "2 commits in ancestry, 0 extra refs"
 

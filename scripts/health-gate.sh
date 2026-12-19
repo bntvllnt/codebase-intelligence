@@ -17,9 +17,11 @@
 #   $COVERAGE_ROOT       directory the coverage was produced in, default repo root
 #   $GITHUB_STEP_SUMMARY when set, a markdown report is appended to it
 #
-# Needs coverage/coverage-final.json in the repo (pnpm test:coverage).
-# Exit codes: 0 pass, 1 below floor, 2 misuse, missing or unmapped coverage,
-# or scorer failure.
+# Needs coverage/coverage-final.json and coverage/coverage-meta.json (pnpm
+# test:coverage writes both). The meta file names the commit the coverage was
+# produced for; it must be the commit scored here, or the coverage is stale.
+# Exit codes: 0 pass, 1 below floor, 2 misuse, missing, stale or unmapped
+# coverage, or scorer failure.
 
 set -euo pipefail
 
@@ -52,6 +54,24 @@ LABEL="${HEALTH_LABEL:-Health gate}"
 
 if [[ ! -s "$COVERAGE_FILE" ]]; then
   echo "error: $COVERAGE_FILE is missing or empty; run 'pnpm test:coverage' first" >&2
+  exit 2
+fi
+
+META_FILE="$ROOT/coverage/coverage-meta.json"
+if [[ ! -s "$META_FILE" ]]; then
+  echo "error: $META_FILE is missing or empty; run 'pnpm test:coverage' first" >&2
+  exit 2
+fi
+META_SHA="$(node -e '
+  const meta = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  process.stdout.write(typeof meta.sha === "string" ? meta.sha : "");
+' "$META_FILE" 2>/dev/null)" || META_SHA=""
+if [[ -z "$META_SHA" ]]; then
+  echo "error: $META_FILE has no readable sha; rerun 'pnpm test:coverage'" >&2
+  exit 2
+fi
+if [[ "$META_SHA" != "$SHA" ]]; then
+  echo "error: coverage was generated for ${META_SHA:0:12} but the gate scores ${SHA:0:12}; rerun coverage on this commit" >&2
   exit 2
 fi
 
