@@ -209,14 +209,14 @@ function describeUnmeasured(root, scope, rows) {
   for (const entry of scope.unmeasured) {
     const files = listFiles(root, entry.patterns);
     lines.push(`  ${entry.category}${entry.category === "generated" ? "" : ` (${files.length})`}: ${entry.patterns.join(", ")} - ${entry.reason}`);
-    for (const file of files) lines.push(`    ${file}${entry.category === "shell" ? shellSuite(root, file) : ""}`);
+    for (const file of files) lines.push(`    ${file}${entry.category === "shell" ? shellSuite(root, file, entry.suites) : ""}`);
   }
   return lines;
 }
 
-function shellSuite(root, file) {
-  const suite = path.posix.join(path.posix.dirname(file), `test-${path.posix.basename(file)}`);
+function shellSuite(root, file, suites = {}) {
   if (path.posix.basename(file).startsWith("test-")) return "  [behavior suite]";
+  const suite = suites[file] ?? path.posix.join(path.posix.dirname(file), `test-${path.posix.basename(file)}`);
   return fs.existsSync(path.join(root, suite)) ? `  -> ${suite}` : "  -> no behavior suite";
 }
 

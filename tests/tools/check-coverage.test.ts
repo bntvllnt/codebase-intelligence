@@ -51,7 +51,9 @@ function createRepo(): string {
     "scripts/foo.sh": "echo foo\n",
     "scripts/test-foo.sh": "echo test\n",
     "scripts/bar.sh": "echo bar\n",
-    "scripts/shot.mjs": "export {};\n",
+    ".githooks/pre-push": "#!/bin/sh\n",
+    ".githooks/post-merge": "#!/bin/sh\n",
+    "scripts/test-install-git-hooks.sh": "echo hooks\n",
     "eslint.config.js": "export default [];\n",
     "vitest.config.ts": "export default {};\n",
   });
@@ -167,7 +169,12 @@ describe("scope", () => {
 
   it("lists files by glob and drops excluded patterns", () => {
     const repo = createRepo();
-    expect(listFiles(repo, ["scripts/*.sh"])).toEqual(["scripts/bar.sh", "scripts/foo.sh", "scripts/test-foo.sh"]);
+    expect(listFiles(repo, ["scripts/*.sh"])).toEqual([
+      "scripts/bar.sh",
+      "scripts/foo.sh",
+      "scripts/test-foo.sh",
+      "scripts/test-install-git-hooks.sh",
+    ]);
     expect(listFiles(repo, ["scripts/*.sh"], ["scripts/test-*.sh"])).toEqual(["scripts/bar.sh", "scripts/foo.sh"]);
   });
 });
@@ -389,12 +396,14 @@ describe("formatReport", () => {
     expect(text).toContain("fixtures: tests/fixture-codebase/** (1 files)");
     expect(text).toContain("fixtures: tests/loc-fixtures/** (1 files)");
     expect(text).toContain("generated: dist/**, coverage/**");
-    expect(text).toContain("shell (3): scripts/*.sh");
+    expect(text).toContain("shell (6): scripts/*.sh, .githooks/*");
     expect(text).toContain("scripts/foo.sh  -> scripts/test-foo.sh");
     expect(text).toContain("scripts/bar.sh  -> no behavior suite");
     expect(text).toContain("scripts/test-foo.sh  [behavior suite]");
     expect(text).toContain("config (2): eslint.config.js, vitest.config.ts");
-    expect(text).toContain("manual-tooling (1): scripts/*.mjs");
+    expect(text).toContain(".githooks/pre-push  -> scripts/test-install-git-hooks.sh");
+    expect(text).toContain(".githooks/post-merge  -> no behavior suite");
+    expect(text).not.toContain("manual-tooling");
   });
 
   it("flags evidence generated from a dirty working tree", () => {
