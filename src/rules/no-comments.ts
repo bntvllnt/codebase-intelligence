@@ -9,7 +9,13 @@ interface NoCommentsOptions {
   allow: string[];
 }
 
-// Directive comments worth keeping even when comments are forbidden.
+interface CommentToken {
+  text: string;
+  start: number;
+  isLine: boolean;
+}
+
+/** Directive comments worth keeping even when comments are forbidden. */
 const DIRECTIVE_RE = /^\/\/\/?\s*(@ts-|eslint-|ci-ignore|prettier-|biome-|<reference|c8 |v8 |istanbul )/;
 
 function normalize(raw: Record<string, unknown> | undefined): NoCommentsOptions {
@@ -25,28 +31,53 @@ function normalize(raw: Record<string, unknown> | undefined): NoCommentsOptions 
   };
 }
 
-function shouldReport(
-  text: string,
-  isLine: boolean,
-  start: number,
-  firstNonWs: number,
-  o: NoCommentsOptions,
-): boolean {
-  if (o.style === "line" && !isLine) return false;
-  if (o.style === "block" && isLine) return false;
-
-  const isJsDoc = !isLine && text.startsWith("/**");
-  if (o.allowJSDoc && isJsDoc) return false;
-  if (o.allowDirectives && DIRECTIVE_RE.test(text)) return false;
-  if (o.allowLicenseHeader && start === firstNonWs) return false;
-  const body = commentBody(text);
-  if (o.allow.some((p) => body.startsWith(p))) return false;
-  return true;
-}
-
 /** Comment text with delimiters stripped, e.g. "// TODO x" -> "TODO x". */
 function commentBody(text: string): string {
   return text.replace(/^\/\*+|^\/\/+/, "").replace(/\*\/$/, "").trim();
+}
+
+function shouldReport(comment: CommentToken, firstNonWs: number, o: NoCommentsOptions): boolean {
+  if (o.style === "line" && !comment.isLine) return false;
+  if (o.style === "block" && comment.isLine) return false;
+
+  const isJsDoc = !comment.isLine && comment.text.startsWith("/**");
+  if (o.allowJSDoc && isJsDoc) return false;
+  if (o.allowDirectives && DIRECTIVE_RE.test(comment.text)) return false;
+  if (o.allowLicenseHeader && comment.start === firstNonWs) return false;
+  const body = commentBody(comment.text);
+  return !o.allow.some((p) => body.startsWith(p));
+}
+
+function scanComments(source: string): CommentToken[] {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source);
+  const comments: CommentToken[] = [];
+  let token = scanner.scan();
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    const isLine = token === ts.SyntaxKind.SingleLineCommentTrivia;
+    if (isLine || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+      comments.push({ text: scanner.getTokenText(), start: scanner.getTokenStart(), isLine });
+    }
+    token = scanner.scan();
+  }
+  return comments;
+}
+
+function findingsForFile(rel: string, source: string, options: NoCommentsOptions): ReportedFinding[] {
+  const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, false);
+  const firstNonWs = source.search(/\S/);
+
+  return scanComments(source)
+    .filter((comment) => shouldReport(comment, firstNonWs, options))
+    .map((comment) => {
+      const lc = sf.getLineAndCharacterOfPosition(comment.start);
+      return {
+        file: rel,
+        line: lc.line + 1,
+        column: lc.character + 1,
+        message: "Comments are not allowed (no-comments)",
+        actions: [{ kind: "remove-comment", auto_fixable: true, range: { start: comment.start, end: comment.start + comment.text.length } }],
+      };
+    });
 }
 
 /**
@@ -60,38 +91,9 @@ export const noComments: Rule = {
   defaultSeverity: "off",
   run(ctx: RuleContext, rawOptions): ReportedFinding[] {
     const options = normalize(rawOptions);
-    const findings: ReportedFinding[] = [];
-
-    for (const rel of ctx.fileRelPaths) {
+    return ctx.fileRelPaths.flatMap((rel) => {
       const source = ctx.sourceOf(rel);
-      if (!source) continue;
-
-      const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, false);
-      const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source);
-      const firstNonWs = source.search(/\S/);
-
-      let token = scanner.scan();
-      while (token !== ts.SyntaxKind.EndOfFileToken) {
-        const isLine = token === ts.SyntaxKind.SingleLineCommentTrivia;
-        const isBlock = token === ts.SyntaxKind.MultiLineCommentTrivia;
-        if (isLine || isBlock) {
-          const start = scanner.getTokenStart();
-          const text = scanner.getTokenText();
-          if (shouldReport(text, isLine, start, firstNonWs, options)) {
-            const lc = sf.getLineAndCharacterOfPosition(start);
-            findings.push({
-              file: rel,
-              line: lc.line + 1,
-              column: lc.character + 1,
-              message: "Comments are not allowed (no-comments)",
-              actions: [{ kind: "remove-comment", auto_fixable: true, range: { start, end: start + text.length } }],
-            });
-          }
-        }
-        token = scanner.scan();
-      }
-    }
-
-    return findings;
+      return source ? findingsForFile(rel, source, options) : [];
+    });
   },
 };
