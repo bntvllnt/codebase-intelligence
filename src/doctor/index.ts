@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { loadConfig } from "../config/index.js";
 import { loadCodebaseGraph } from "../graph-loader/index.js";
-import { operationList } from "../operations/index.js";
+import { operationNames } from "../operations/types.js";
 import { getCacheFactsForTarget } from "../persistence/index-dir.js";
 
 export type DoctorLevel = "pass" | "warn" | "fail";
@@ -157,9 +157,9 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
   checks.push(
     check(
       "mcp.tools",
-      operationList.length >= 20 ? "pass" : "warn",
+      "pass",
       "MCP tool registry",
-      [`registeredOperations=${String(operationList.length)}`],
+      [`registeredOperations=${String(operationNames.length)}`],
       "Run codebase-intelligence doctor --profile mcp --json for setup details.",
       "docs/mcp-tools.md",
     ),

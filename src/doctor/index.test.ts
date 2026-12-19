@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { builtCliPath } from "../../tests/helpers/built-cli.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
+import { operationList } from "../operations/index.js";
 import { formatDoctorText, runDoctor, type DoctorResult } from "./index.js";
 
 const SOURCE = {
@@ -66,6 +67,7 @@ describe("runDoctor", () => {
     expect(find(result, "package.manager").evidence).toEqual(["manager=pnpm"]);
     expect(find(result, "config.schema").evidence).toEqual(["config=none"]);
     expect(find(result, "graph.build").evidence).toEqual(["files=2", "dependencies=1"]);
+    expect(find(result, "mcp.tools").evidence).toEqual([`registeredOperations=${String(operationList.length)}`]);
     expect(find(result, "cache.path").evidence[0]).toBe(`cacheDir=${path.join(repo.dir, ".codebase-intelligence")}`);
   });
 
