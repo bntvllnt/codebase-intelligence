@@ -37,23 +37,20 @@ export function computeDependents(
   const reverseAdj = buildReverseAdjacency(graph);
   const transitive: Array<{ path: string; throughPath: string[]; depth: number }> = [];
   const visited = new Set<string>([filePath]);
-  const parentChain = new Map<string, string[]>();
-  parentChain.set(filePath, []);
 
-  let currentLevel = [filePath];
+  let currentLevel: Array<{ node: string; chain: string[] }> = [{ node: filePath, chain: [] }];
   for (let currentDepth = 1; currentDepth <= maxDepth && currentLevel.length > 0; currentDepth++) {
-    const nextLevel: string[] = [];
-    for (const node of currentLevel) {
+    const nextLevel: Array<{ node: string; chain: string[] }> = [];
+    for (const { node, chain: parents } of currentLevel) {
       const deps = reverseAdj.get(node) ?? [];
       for (const dep of deps) {
         if (visited.has(dep)) continue;
         visited.add(dep);
-        const chain = [...(parentChain.get(node) ?? []), node];
-        parentChain.set(dep, chain);
+        const chain = [...parents, node];
         if (currentDepth > 1) {
           transitive.push({ path: dep, throughPath: chain, depth: currentDepth });
         }
-        nextLevel.push(dep);
+        nextLevel.push({ node: dep, chain });
       }
     }
     currentLevel = nextLevel;

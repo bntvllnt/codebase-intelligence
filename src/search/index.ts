@@ -48,11 +48,10 @@ type SymbolEntry = SearchDocument["symbols"][number];
 function groupSymbolsByFile(graph: CodebaseGraph): Map<string, SymbolEntry[]> {
   const fileSymbols = new Map<string, SymbolEntry[]>();
   for (const node of graph.nodes) {
-    if (node.type === "file") continue;
-    const file = node.parentFile ?? node.path;
-    const existing = fileSymbols.get(file) ?? [];
+    if (node.type === "file" || node.parentFile === undefined) continue;
+    const existing = fileSymbols.get(node.parentFile) ?? [];
     existing.push({ name: node.label, type: node.type, loc: node.loc });
-    fileSymbols.set(file, existing);
+    fileSymbols.set(node.parentFile, existing);
   }
 
   for (const sym of graph.symbolNodes) {

@@ -18,7 +18,7 @@ const FRAMEWORK_ENTRYPOINT_BASENAMES: ReadonlySet<string> = new Set([
 
 function isFrameworkEntrypoint(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/");
-  return FRAMEWORK_ENTRYPOINT_BASENAMES.has(normalized.split("/").pop() ?? normalized);
+  return FRAMEWORK_ENTRYPOINT_BASENAMES.has(normalized.slice(normalized.lastIndexOf("/") + 1));
 }
 
 function addTestsOpportunity(filePath: string, metrics: FileMetrics): OpportunityDraft | undefined {
