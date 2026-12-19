@@ -1,12 +1,29 @@
 # Job graph (one build, everything else consumes it):
 #
 #   quality ("Quality Gates": install, lint, typecheck, build, upload dist)
-#     |-- test x8 ("Tests (<node>, shard <i>/4)": Node 22.23.4 and 24.22.1)
-#     |-- coverage ("Coverage": one run on .node-version, uploads coverage/)
-#     |     `-- health ("Health Gate": clean-ancestry score >= 90, plus the
+#     |-- test x8 ("Tests (<node>, shard <i>/4)": Node 22.23.4 and 24.22.1;
+#     |     the .node-version legs also record coverage in a blob report)
+#     |     `-- coverage ("Coverage": merges the 4 blob reports, records
+#     |           coverage-meta.json, validates the evidence, uploads coverage/)
+#     |           `-- health ("Health Gate": clean-ancestry score >= 90, plus the
 #     |                 pinned 2.5.0 scorer as a report-only comparison)
 #     |-- codebase-intelligence ("Codebase Intelligence CI": candidate build)
-#     `-- script-tests ("Script Tests": health gate and git hook scripts)
+#     `-- script-tests ("Script Tests": shell script behavior suites)
+#
+# The suite runs once per Node version. Coverage is a by-product of the
+# .node-version legs, not a second run: each leg writes a vitest blob report
+# with its share of the coverage, and the Coverage job merges them. A leg
+# cannot enforce the floor on its own share, so the shards switch the vitest
+# thresholds off and tools/check-coverage.mjs is the gate, after the merge.
+#
+# One commit under test. Every job checks out, and quality builds, the PR head
+# commit (github.event.pull_request.head.sha) or the pushed commit
+# (github.sha), never the synthetic merge commit that a pull_request event
+# checks out by default. Tests, coverage, health and dist therefore all describe
+# the same commit, coverage-meta.json records it, and the health gate refuses
+# coverage recorded for any other commit. The cost: a PR is not tested merged
+# with a newer main; branch protection "require branches to be up to date"
+# covers that.
 #
 # Test, coverage, health and gate jobs run the dist built and checked in
 # quality; none of them rebuild.
@@ -26,6 +43,12 @@ concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
+env:
+  # Keep equal to matrix.shard below and to the "/4" in the test job name,
+  # which cannot read env. The Coverage job fails unless exactly this many
+  # blob reports arrive.
+  SHARD_COUNT: "4"
+
 jobs:
   quality:
     name: Quality Gates
@@ -33,6 +56,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -61,7 +86,7 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: Tests (${{ matrix.node-version }}, shard ${{ matrix.shard }})
+    name: Tests (${{ matrix.node-version }}, shard ${{ matrix.shard }}/4)
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -69,9 +94,15 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22.23.4, 24.22.1]
-        shard: ["1/4", "2/4", "3/4", "4/4"]
+        shard: [1, 2, 3, 4]
+        include:
+          # The .node-version leg records coverage; keep it equal to .node-version.
+          - node-version: 24.22.1
+            coverage: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -89,17 +120,36 @@ jobs:
           path: dist
 
       - name: Test shard
-        run: pnpm test:shard --shard=${{ matrix.shard }}
+        if: ${{ !matrix.coverage }}
+        run: pnpm test:shard --shard=${{ matrix.shard }}/${{ env.SHARD_COUNT }}
 
-  # One coverage run. It fails when tests fail, when the vitest coverage
-  # thresholds are not met, or when coverage/coverage-final.json is missing.
+      - name: Test shard with coverage
+        if: ${{ matrix.coverage }}
+        run: pnpm test:shard:coverage --shard=${{ matrix.shard }}/${{ env.SHARD_COUNT }}
+
+      - name: Upload blob report
+        if: ${{ matrix.coverage }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: .vitest-reports/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  # Merges the shards' blob reports (all runners share one workspace path, so
+  # the recorded file paths match), records which commit they describe and
+  # fails on missing, stale, incomplete or below-floor coverage. Needs every
+  # test leg, so it only runs when the whole matrix passed.
   coverage:
     name: Coverage
-    needs: quality
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -110,19 +160,43 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Download dist
+      - name: Download blob reports
         uses: actions/download-artifact@v4
         with:
-          name: dist
-          path: dist
+          pattern: blob-report-*
+          merge-multiple: true
+          path: .vitest-reports
 
-      - name: Tests with coverage
-        run: pnpm test:coverage:run
+      - name: Require every shard's blob report
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 "$SHARD_COUNT"); do
+            test -s ".vitest-reports/blob-$i-$SHARD_COUNT.json" \
+              || { echo "::error::missing blob report for shard $i/$SHARD_COUNT"; exit 1; }
+          done
+          test "$(find .vitest-reports -type f | wc -l)" -eq "$SHARD_COUNT" \
+            || { echo "::error::expected exactly $SHARD_COUNT blob reports"; exit 1; }
 
-      - name: Require coverage-final.json
-        run: test -s coverage/coverage-final.json
+      - name: Merge shard coverage
+        run: pnpm coverage:merge
+
+      - name: Record coverage metadata
+        run: node tools/check-coverage.mjs --write-meta --shards "$SHARD_COUNT"
+
+      - name: Validate coverage evidence
+        run: |
+          set -o pipefail
+          node tools/check-coverage.mjs | tee coverage/coverage-report.txt
+
+      - name: Coverage report
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f coverage/coverage-report.txt ]; then
+            { echo '### Coverage evidence'; echo '```text'; cat coverage/coverage-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload coverage
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
@@ -141,6 +215,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -343,6 +418,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
