@@ -6,7 +6,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  arrayAt,
   checkChanges,
   checkCheckResult,
   checkCommandPayload,
@@ -22,7 +21,7 @@ import {
   checkSearch,
   checkSymbol,
   firstExportName,
-  hotspotFile,
+  hotspotFiles,
 } from "./verify-cli-real-checks.mjs";
 import { trackedTypeScriptCount } from "./verify-cli-real-targets.mjs";
 
@@ -53,9 +52,7 @@ const REJECTED_INVOCATIONS = [
 export function discoverFileAndSymbol(target, cli) {
   if (target.file && target.symbol) return target;
   const hotspots = cli.json(["hotspots", target.path, "--metric", "tension", "--limit", "12"]);
-  for (const item of arrayAt(hotspots, ["hotspots", "files", "results"])) {
-    const file = hotspotFile(item);
-    if (typeof file !== "string") continue;
+  for (const file of hotspotFiles(hotspots)) {
     const symbol = firstExportName(cli.json(["file", target.path, file]));
     if (symbol !== undefined) return { ...target, file, symbol };
   }

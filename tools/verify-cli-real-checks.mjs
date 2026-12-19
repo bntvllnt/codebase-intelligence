@@ -33,9 +33,11 @@ export function arrayAt(value, keys) {
   return [];
 }
 
-/** File path of a hotspot entry, whichever key the payload uses. */
-export function hotspotFile(item) {
-  return item?.file ?? item?.path ?? item?.id ?? item?.relativePath;
+/** File paths listed in a hotspots payload, whichever key each entry uses; entries without a string path are skipped. */
+export function hotspotFiles(hotspots) {
+  return arrayAt(hotspots, ["hotspots", "files", "results"])
+    .map((item) => item?.file ?? item?.path ?? item?.id ?? item?.relativePath)
+    .filter((file) => typeof file === "string");
 }
 
 /** Name of the first export that has a string name, or undefined. */

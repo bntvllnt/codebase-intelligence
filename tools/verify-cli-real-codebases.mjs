@@ -47,7 +47,7 @@ if (invokedPath && import.meta.url === pathToFileURL(invokedPath).href) {
   process.exitCode = main(process.argv.slice(2), process.env, {
     cwd: process.cwd(),
     homedir: os.homedir(),
-    stdout: (line) => console.log(line),
-    stderr: (line) => console.error(line),
+    stdout: console.log,
+    stderr: console.error,
   });
 }
