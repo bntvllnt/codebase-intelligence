@@ -110,6 +110,17 @@ for check in TYPECHECK LINT UNIT; do
   git_work reset -q --hard HEAD~1
 done
 
+echo "== every failure is reported in one run"
+before="$(remote_head)"
+touch "$WORK/FAIL_TYPECHECK" "$WORK/FAIL_LINT"
+commit_change "two failures"
+push_main
+assert_contains "typecheck failure is reported" "$LAST_OUTPUT" "typecheck FAILED"
+assert_contains "lint failure is reported" "$LAST_OUTPUT" "lint FAILED"
+assert_contains "passing check is reported" "$LAST_OUTPUT" "unit tests ok"
+assert_eq "remote ref unchanged after two failures" "$(remote_head)" "$before"
+git_work reset -q --hard HEAD~1
+
 echo "== --no-verify escape hatch"
 touch "$WORK/FAIL_LINT"
 commit_change "failing but bypassed"
