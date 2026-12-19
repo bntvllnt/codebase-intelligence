@@ -52,6 +52,10 @@ export function mcpToolsCheck(registeredOperations: number): DoctorCheck {
   );
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function commandOk(command: string, args: string[], cwd: string): { ok: boolean; output: string } {
   try {
     const output = execFileSync(command, args, {
@@ -63,8 +67,7 @@ function commandOk(command: string, args: string[], cwd: string): { ok: boolean;
     });
     return { ok: true, output: output.trim() };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, output: message };
+    return { ok: false, output: errorText(err) };
   }
 }
 
@@ -119,8 +122,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
     const { configPath } = loadConfig(root);
     checks.push(check("config.schema", "pass", "Config schema", [configPath ? `config=${configPath}` : "config=none"]));
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    checks.push(check("config.schema", "fail", "Config schema", [message], "Fix codebase-intelligence config JSON/schema errors.", "schema.json"));
+    checks.push(check("config.schema", "fail", "Config schema", [errorText(err)], "Fix codebase-intelligence config JSON/schema errors.", "schema.json"));
   }
 
   const tsconfig = fs.existsSync(path.join(root, "tsconfig.json"));
@@ -158,8 +160,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
       ),
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    checks.push(check("graph.build", "fail", "Graph build", [message], "Run codebase-intelligence overview . --force to inspect parser errors.", "docs/architecture.md"));
+    checks.push(check("graph.build", "fail", "Graph build", [errorText(err)], "Run codebase-intelligence overview . --force to inspect parser errors.", "docs/architecture.md"));
   }
 
   const help = commandOk(process.execPath, [process.argv[1] ?? "", "--help"], root);

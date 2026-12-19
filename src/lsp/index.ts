@@ -38,6 +38,10 @@ function diagnosticForFile(file: string, complexity: number, blastRadius: number
   };
 }
 
+function symbolOf(hover: LspHoverFact): string {
+  return hover.symbol ?? "";
+}
+
 export function computeLspSnapshot(graph: CodebaseGraph): LspSnapshot {
   const diagnostics: LspDiagnostic[] = [];
   const hovers: LspHoverFact[] = [];
@@ -95,7 +99,7 @@ export function computeLspSnapshot(graph: CodebaseGraph): LspSnapshot {
 
   return {
     diagnostics: diagnostics.sort((left, right) => left.file.localeCompare(right.file)),
-    hovers: hovers.sort((left, right) => left.file.localeCompare(right.file) || (left.symbol ?? "").localeCompare(right.symbol ?? "")),
+    hovers: hovers.sort((left, right) => left.file.localeCompare(right.file) || symbolOf(left).localeCompare(symbolOf(right))),
     summary: `${String(diagnostics.length)} diagnostic(s), ${String(hovers.length)} hover fact(s).`,
   };
 }
@@ -143,7 +147,7 @@ export function startLspServer(graph: CodebaseGraph): EventEmitter {
 
   process.stdin.setEncoding("utf-8");
   process.stdin.on("data", (chunk) => {
-    buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    buffer += String(chunk);
     const parsed = parseMessages(buffer);
     buffer = parsed.rest;
     for (const message of parsed.messages) {

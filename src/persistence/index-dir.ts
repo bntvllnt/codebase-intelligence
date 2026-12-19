@@ -50,22 +50,22 @@ export function prepareIndexDirectory(targetPath: string): IndexDirectoryResolut
   };
 }
 
+function statIfPresent(target: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(target);
+  } catch {
+    return undefined;
+  }
+}
+
 function getLegacyWarnings(resolution: IndexDirectoryResolution): string[] {
   if (resolution.migration === "ignored-legacy") {
     return [`Legacy cache directory exists but ${resolution.canonicalDir} is active: ${resolution.legacyDir}`];
   }
 
-  if (!fs.existsSync(resolution.legacyDir)) return [];
-
-  try {
-    if (!fs.statSync(resolution.legacyDir).isDirectory()) {
-      return [`Legacy cache path exists but is not a directory and was left unchanged: ${resolution.legacyDir}`];
-    }
-  } catch {
-    return [`Legacy cache path could not be inspected and was left unchanged: ${resolution.legacyDir}`];
-  }
-
-  return [];
+  const legacy = statIfPresent(resolution.legacyDir);
+  if (legacy === undefined || legacy.isDirectory()) return [];
+  return [`Legacy cache path exists but is not a directory and was left unchanged: ${resolution.legacyDir}`];
 }
 
 /**

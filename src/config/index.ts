@@ -170,9 +170,43 @@ function applyOverrides(
   return { ...config, output, ci };
 }
 
+function readConfigJson(file: string): unknown {
+  if (!fs.existsSync(file)) throw new ConfigError(`Config file not found: ${path.basename(file)}`, file);
+
+  let contents: string;
+  try {
+    contents = fs.readFileSync(file, "utf-8");
+  } catch {
+    throw new ConfigError(`Config file is not readable: ${path.basename(file)}`, file);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {
+    throw new ConfigError(`Invalid JSON in config file: ${path.basename(file)}`, file);
+  }
+
+  if (path.basename(file) === "package.json") {
+    parsed = isRecord(parsed) ? parsed.codebaseIntelligence : undefined;
+  }
+  return parsed ?? {};
+}
+
+function parseConfigFile(file: string): CodebaseIntelligenceConfig {
+  const result = configSchema.safeParse(readConfigJson(file));
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const where = issue.path.length > 0 ? issue.path.join(".") : "<root>";
+    throw new ConfigError(`Invalid config (${path.basename(file)}): ${where} — ${issue.message}`, file);
+  }
+  return result.data;
+}
+
 /**
  * Load config for a project root. Discovers the file (or uses overrides.configPath),
- * parses JSON, validates with zod, and applies CLI overrides.
+ * parses JSON, validates with zod, and applies CLI overrides. Without a file the defaults
+ * (an empty config) apply, and only a file can fail validation.
  * @throws {ConfigError} on missing file, invalid JSON, or schema violation.
  */
 export function loadConfig(
@@ -180,41 +214,6 @@ export function loadConfig(
   overrides?: ConfigOverrides,
 ): { config: CodebaseIntelligenceConfig; configPath: string | null } {
   const file = overrides?.configPath ? path.resolve(overrides.configPath) : findConfigFile(rootDir);
-
-  let raw: unknown = {};
-  let configPath: string | null = null;
-
-  if (file) {
-    if (!fs.existsSync(file)) throw new ConfigError(`Config file not found: ${path.basename(file)}`, file);
-    configPath = file;
-
-    let contents: string;
-    try {
-      contents = fs.readFileSync(file, "utf-8");
-    } catch {
-      throw new ConfigError(`Config file is not readable: ${path.basename(file)}`, file);
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(contents);
-    } catch {
-      throw new ConfigError(`Invalid JSON in config file: ${path.basename(file)}`, file);
-    }
-
-    if (path.basename(file) === "package.json") {
-      parsed = isRecord(parsed) ? parsed.codebaseIntelligence : undefined;
-    }
-    raw = parsed ?? {};
-  }
-
-  const result = configSchema.safeParse(raw);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    const where = issue.path.length > 0 ? issue.path.join(".") : "<root>";
-    const label = configPath ? ` (${path.basename(configPath)})` : "";
-    throw new ConfigError(`Invalid config${label}: ${where} — ${issue.message}`, configPath ?? undefined);
-  }
-
-  return { config: applyOverrides(result.data, overrides), configPath };
+  if (!file) return { config: applyOverrides(configSchema.parse({}), overrides), configPath: null };
+  return { config: applyOverrides(parseConfigFile(file), overrides), configPath: file };
 }
