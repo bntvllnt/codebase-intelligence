@@ -16,6 +16,10 @@
 # cannot enforce the floor on its own share, so the shards switch the vitest
 # thresholds off and tools/check-coverage.mjs is the gate, after the merge.
 #
+# Shards split test files by measured duration, not file count: vitest.config.ts
+# plans them with tools/shard-plan.mjs from tools/test-durations.json. Refresh
+# that file with `node tools/shard-plan.mjs --from <vitest JSON report>`.
+#
 # One commit under test. Every job checks out, and quality builds, the PR head
 # commit (github.event.pull_request.head.sha) or the pushed commit
 # (github.sha), never the synthetic merge commit that a pull_request event
