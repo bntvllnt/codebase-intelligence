@@ -1,5 +1,8 @@
 import { createRequire } from "module";
-import { Cause, Effect, Either, Exit } from "effect";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Either from "effect/Either";
+import * as Exit from "effect/Exit";
 import { z } from "zod";
 import type { AgentId } from "../install/index.js";
 import type { PromptSelection } from "../install/prompt.js";

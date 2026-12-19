@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import type { Command } from "commander";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { formatCiResult, runCi } from "../../ci/index.js";
 import { ConfigError } from "../../config/index.js";
 import { recordFindingHistory } from "../../history/index.js";

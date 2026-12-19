@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { GraphLoadError, loadCodebaseGraph } from "../graph-loader/index.js";
 import { runOperation, type Operation, type OperationContext } from "../operations/index.js";
 import type { CodebaseGraph } from "../types/index.js";

@@ -1,4 +1,4 @@
-import { Data } from "effect";
+import * as Data from "effect/Data";
 
 /** Invalid flag or argument value. Exit code 2. */
 export class UsageError extends Data.TaggedError("UsageError")<{

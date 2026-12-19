@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import type { Command } from "commander";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { loadCodebaseGraph, prepareGraphCache } from "../../graph-loader/index.js";
 import { importGraph } from "../../persistence/index.js";

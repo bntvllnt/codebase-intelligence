@@ -1,6 +1,6 @@
 import path from "path";
 import type { Command } from "commander";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { operations } from "../../operations/index.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "../../watch/index.js";
 import {

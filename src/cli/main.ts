@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { promptSelection } from "../install/prompt.js";
 import { startLspServer } from "../lsp/index.js";
 import { startMcpServer } from "../mcp/index.js";

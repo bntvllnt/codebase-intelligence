@@ -1,6 +1,6 @@
 import path from "path";
 import type { Command } from "commander";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { formatDoctorText, runDoctor, type DoctorAgent, type DoctorProfile } from "../../doctor/index.js";
 import { explainRule, formatRuleExplanationText } from "../../explain/index.js";
 import { formatHooksText, installHooks } from "../../hooks/index.js";

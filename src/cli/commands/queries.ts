@@ -1,6 +1,6 @@
 import path from "path";
 import type { Command } from "commander";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { operations } from "../../operations/index.js";
 import { FORCE_OPTION, JSON_OPTION, PATH_ARGUMENT, optionalIntegerInput, type CliCommandOptions } from "../input.js";
 import { writeProgress } from "../output.js";
