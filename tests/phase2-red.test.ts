@@ -1,12 +1,6 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { setGraph } from "../src/server/graph-store.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
-
-beforeAll(() => {
-  const { codebaseGraph } = getFixturePipeline();
-  setGraph(codebaseGraph);
-});
 
 describe("2.1 — BM25 search ranks correctly", () => {
   it("searching 'auth' returns auth-service.ts above config/settings.ts", async () => {

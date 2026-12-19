@@ -3,13 +3,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { CodebaseGraph } from "../types/index.js";
+import type { ProjectSession } from "../types/index.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../../package.json") as { version: string };
 import { getHintsForOperation } from "./hints.js";
 import type { CodebaseMapEdge, CodebaseMapEvidence, CodebaseMapNode, CodebaseMapResult } from "../map/index.js";
-import { getIndexedHead, getRoot } from "../server/graph-store.js";
 import { runCheck } from "../rules/check.js";
 import { formatJson } from "../rules/format.js";
 import {
@@ -69,7 +68,7 @@ function mcpInputSchema<TInput extends object, TResult>(
 
 function registerOperationTool<TInput extends object, TResult>(
   server: McpServer,
-  graph: CodebaseGraph,
+  session: ProjectSession,
   operation: Operation<TInput, TResult>,
   options: OperationToolOptions<TResult> = {},
 ): void {
@@ -85,7 +84,7 @@ function registerOperationTool<TInput extends object, TResult>(
         return jsonToolResult({ error: parsed.error }, true);
       }
 
-      const result = runOperation(operation, graph, parsed.data, { rootDir: getRoot() });
+      const result = runOperation(operation, session.graph, parsed.data, { rootDir: session.root });
       if (!result.ok) {
         return jsonToolResult(errorPayload(result, options.errorNextSteps), true);
       }
@@ -131,7 +130,7 @@ function scopeGraphPayload(result: CodebaseMapResult): Record<string, unknown> {
 
 function registerDerivedMapTool(
   server: McpServer,
-  graph: CodebaseGraph,
+  session: ProjectSession,
   name: typeof extraMcpTools[number],
   description: string,
   payload: (result: CodebaseMapResult) => unknown,
@@ -146,7 +145,7 @@ function registerDerivedMapTool(
       const parsed = parseOperationInput(operations.codebaseMap, rawInput);
       if (!parsed.ok) return jsonToolResult({ error: parsed.error }, true);
 
-      const result = runOperation(operations.codebaseMap, graph, parsed.data, { rootDir: getRoot() });
+      const result = runOperation(operations.codebaseMap, session.graph, parsed.data, { rootDir: session.root });
       if (!result.ok) return jsonToolResult(errorPayload(result), true);
 
       const computed = payload(result.data);
@@ -157,47 +156,48 @@ function registerDerivedMapTool(
 }
 
 /** Register all MCP tools on a server instance. Shared by stdio and HTTP transports. */
-export function registerTools(server: McpServer, graph: CodebaseGraph): void {
-  registerOperationTool(server, graph, operations.overview);
-  registerOperationTool(server, graph, operations.fileContext);
-  registerOperationTool(server, graph, operations.dependents);
-  registerOperationTool(server, graph, operations.hotspots);
-  registerOperationTool(server, graph, operations.moduleStructure);
-  registerOperationTool(server, graph, operations.forces);
-  registerOperationTool(server, graph, operations.deadExports);
-  registerOperationTool(server, graph, operations.opportunities);
-  registerOperationTool(server, graph, operations.duplication);
-  registerOperationTool(server, graph, operations.groups, {
+export function registerTools(server: McpServer, session: ProjectSession): void {
+  const { graph } = session;
+  registerOperationTool(server, session, operations.overview);
+  registerOperationTool(server, session, operations.fileContext);
+  registerOperationTool(server, session, operations.dependents);
+  registerOperationTool(server, session, operations.hotspots);
+  registerOperationTool(server, session, operations.moduleStructure);
+  registerOperationTool(server, session, operations.forces);
+  registerOperationTool(server, session, operations.deadExports);
+  registerOperationTool(server, session, operations.opportunities);
+  registerOperationTool(server, session, operations.duplication);
+  registerOperationTool(server, session, operations.groups, {
     successPayload: (computed) => computed.groups.length === 0 ? { message: "No groups found." } : computed,
   });
-  registerOperationTool(server, graph, operations.symbolContext);
-  registerOperationTool(server, graph, operations.search);
-  registerOperationTool(server, graph, operations.changes, {
+  registerOperationTool(server, session, operations.symbolContext);
+  registerOperationTool(server, session, operations.search);
+  registerOperationTool(server, session, operations.changes, {
     errorNextSteps: ["Ensure you are in a git repository"],
   });
-  registerOperationTool(server, graph, operations.impact);
-  registerOperationTool(server, graph, operations.rename);
-  registerOperationTool(server, graph, operations.processes);
-  registerOperationTool(server, graph, operations.codebaseMap);
-  registerOperationTool(server, graph, operations.contentDrift);
-  registerOperationTool(server, graph, operations.health);
-  registerOperationTool(server, graph, operations.boundaries);
-  registerOperationTool(server, graph, operations.highways);
-  registerOperationTool(server, graph, operations.clusters);
-  registerOperationTool(server, graph, operations.ownership);
-  registerOperationTool(server, graph, operations.architectureRecommendations);
-  registerOperationTool(server, graph, operations.lspSnapshot);
-  registerOperationTool(server, graph, operations.workspaces);
+  registerOperationTool(server, session, operations.impact);
+  registerOperationTool(server, session, operations.rename);
+  registerOperationTool(server, session, operations.processes);
+  registerOperationTool(server, session, operations.codebaseMap);
+  registerOperationTool(server, session, operations.contentDrift);
+  registerOperationTool(server, session, operations.health);
+  registerOperationTool(server, session, operations.boundaries);
+  registerOperationTool(server, session, operations.highways);
+  registerOperationTool(server, session, operations.clusters);
+  registerOperationTool(server, session, operations.ownership);
+  registerOperationTool(server, session, operations.architectureRecommendations);
+  registerOperationTool(server, session, operations.lspSnapshot);
+  registerOperationTool(server, session, operations.workspaces);
   registerDerivedMapTool(
     server,
-    graph,
+    session,
     "get_scope_graph",
     "Return the file/scope view from a focused codebase map: nodes, imports/tests edges, evidence, and next steps. Use when an agent needs graph topology without symbol details.",
     scopeGraphPayload,
   );
   registerDerivedMapTool(
     server,
-    graph,
+    session,
     "get_context_pack",
     "Return only the token-bounded context pack from a focused codebase map. Use before sending compact code context to an LLM.",
     (result) => result.contextPack,
@@ -266,14 +266,13 @@ export function registerTools(server: McpServer, graph: CodebaseGraph): void {
     "codebase://setup",
     { description: "Onboarding guide for AI agents connecting to this codebase" },
     async () => {
-      const indexedHead = getIndexedHead();
-      const setup = {
+            const setup = {
         project: "codebase-intelligence",
         totalFiles: graph.stats.totalFiles,
         totalFunctions: graph.stats.totalFunctions,
         modules: [...graph.moduleMetrics.keys()],
         availableTools: [...operationList.map((operation) => operation.mcpTool), ...extraMcpTools, "check"],
-        indexedHead,
+        indexedHead: session.indexedHead,
         gettingStarted: [
           "Call codebase_overview for a high-level map",
           "Use find_opportunities for a ranked improvement plan",
@@ -299,7 +298,7 @@ export function registerTools(server: McpServer, graph: CodebaseGraph): void {
     {},
     async () => {
       try {
-        const result = runCheck(graph, getRoot());
+        const result = runCheck(graph, session.root);
         return { content: [{ type: "text" as const, text: formatJson(result) }] };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -312,13 +311,13 @@ export function registerTools(server: McpServer, graph: CodebaseGraph): void {
   );
 }
 
-export async function startMcpServer(graph: CodebaseGraph): Promise<void> {
+export async function startMcpServer(session: ProjectSession): Promise<void> {
   const server = new McpServer({
     name: "codebase-intelligence",
     version: pkg.version,
   });
 
-  registerTools(server, graph);
+  registerTools(server, session);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

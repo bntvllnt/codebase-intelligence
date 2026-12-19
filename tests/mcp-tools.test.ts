@@ -5,7 +5,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";
 import { extraMcpTools, registerTools } from "../src/mcp/index.js";
 import { operationList } from "../src/operations/index.js";
-import { setGraph, setIndexedHead } from "../src/server/graph-store.js";
 import type { CodebaseGraph } from "../src/types/index.js";
 
 let client: Client;
@@ -14,11 +13,9 @@ let graph: CodebaseGraph;
 beforeAll(async () => {
   const pipeline = getFixturePipeline();
   graph = pipeline.codebaseGraph;
-  setGraph(graph);
-  setIndexedHead("abc123-test");
 
   const server = new McpServer({ name: "test", version: "0.1.0" });
-  registerTools(server, graph);
+  registerTools(server, { graph, root: process.cwd(), indexedHead: "abc123-test" });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

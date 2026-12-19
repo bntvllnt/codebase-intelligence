@@ -1,12 +1,6 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { setGraph } from "../src/server/graph-store.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
-
-beforeAll(() => {
-  const { codebaseGraph } = getFixturePipeline();
-  setGraph(codebaseGraph);
-});
 
 describe("1.3 — analyze_forces responds to threshold params", () => {
   it("different cohesion thresholds produce different verdicts", () => {

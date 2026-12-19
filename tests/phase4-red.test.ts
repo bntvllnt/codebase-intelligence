@@ -1,11 +1,5 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { getFixturePipeline } from "./helpers/pipeline.js";
-import { setGraph } from "../src/server/graph-store.js";
-
-beforeAll(() => {
-  const { codebaseGraph } = getFixturePipeline();
-  setGraph(codebaseGraph);
-});
 
 describe("4.1 — impact_analysis depth-grouped results", () => {
   it("changing UserService.getUserById returns depth-grouped callers", async () => {
@@ -90,7 +84,7 @@ describe("4.6 — get_dependents deprecation notice", () => {
     const { codebaseGraph } = getFixturePipeline();
 
     const server = new McpServer({ name: "test", version: "0.1.0" });
-    registerTools(server, codebaseGraph);
+    registerTools(server, { graph: codebaseGraph, root: process.cwd(), indexedHead: "test" });
 
     // Tool is registered — deprecation is in the response payload
     expect(server).toBeDefined();
