@@ -32,10 +32,10 @@ export function addEvidence(
   state: MapState,
   kind: CodebaseMapEvidenceKind,
   summary: string,
-  file?: string,
+  file: string,
   symbol?: string,
 ): string {
-  const id = `evidence-${hashId([kind, summary, file ?? "", symbol ?? ""])}`;
+  const id = `evidence-${hashId([kind, summary, file, symbol ?? ""])}`;
   if (!state.evidence.has(id)) {
     state.evidence.set(id, { id, kind, summary, file, symbol });
   }
@@ -129,11 +129,6 @@ export function addSymbolNode(state: MapState, symbol: SymbolNode, evidenceId: s
 export function addScopeNode(state: MapState, scope: string): CodebaseMapNode {
   const id = scopeNodeId(scope);
   const evidenceId = addEvidence(state, "scope", `Scope filter ${scope}`, scope);
-  const existing = state.nodes.get(id);
-  if (existing) {
-    existing.evidenceIds = addEvidenceId(existing.evidenceIds, evidenceId);
-    return existing;
-  }
   const node: CodebaseMapNode = {
     id,
     kind: "scope",

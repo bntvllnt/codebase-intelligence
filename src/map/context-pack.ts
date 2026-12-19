@@ -1,4 +1,4 @@
-import type { CodebaseGraph, SymbolNode } from "../types/index.js";
+import type { CodebaseGraph } from "../types/index.js";
 import { FOCUS_FILE_BONUS, FOCUS_SYMBOL_BONUS, graphFileNode } from "./state.js";
 import type {
   CodebaseContextPack,
@@ -16,22 +16,21 @@ interface CandidateBase {
   tokenEstimate: number;
   evidenceIds: string[];
   reason: string;
+  file: string;
+  /** Symbol name; empty for file and test candidates. */
+  symbol: string;
 }
 
 interface FileCandidate extends CandidateBase {
   category: "file";
-  file: string;
 }
 
 interface SymbolCandidate extends CandidateBase {
   category: "symbol";
-  file: string;
-  symbol: string;
 }
 
 interface TestCandidate extends CandidateBase {
   category: "test";
-  file: string;
   covers: string;
 }
 
@@ -48,8 +47,8 @@ function fileTokenEstimate(graph: CodebaseGraph, file: string): number {
   return Math.min(160, 80 + Math.ceil(loc / 2));
 }
 
-function symbolTokenEstimate(symbol: SymbolNode | undefined): number {
-  return symbol ? Math.min(120, 50 + symbol.loc * 5) : 80;
+function symbolTokenEstimate(loc: number): number {
+  return Math.min(120, 50 + loc * 5);
 }
 
 function candidatePriority(node: CodebaseMapNode): number {
@@ -74,16 +73,16 @@ function fileCandidate(node: CodebaseMapNode, file: string, graph: CodebaseGraph
     tokenEstimate: fileTokenEstimate(graph, file),
     evidenceIds: evidenceIdsForNode(node),
     file,
+    symbol: "",
     reason: node.score >= FOCUS_FILE_BONUS ? "focus file" : "related file from focused graph",
   };
 }
 
-function symbolCandidate(node: CodebaseMapNode, file: string, symbolName: string, graph: CodebaseGraph): SymbolCandidate {
-  const symbol = graph.symbolNodes.find((candidate) => candidate.file === file && candidate.name === symbolName);
+function symbolCandidate(node: CodebaseMapNode, file: string, symbolName: string, loc: number): SymbolCandidate {
   return {
     category: "symbol",
     priority: candidatePriority(node),
-    tokenEstimate: symbolTokenEstimate(symbol),
+    tokenEstimate: symbolTokenEstimate(loc),
     evidenceIds: evidenceIdsForNode(node),
     file,
     symbol: symbolName,
@@ -99,28 +98,25 @@ function testCandidate(node: CodebaseMapNode, file: string, graph: CodebaseGraph
     tokenEstimate: fileTokenEstimate(graph, file),
     evidenceIds: evidenceIdsForNode(node),
     file,
+    symbol: "",
     covers,
     reason: covers ? `tests ${covers}` : "test file near focus",
   };
 }
 
 function candidateForNode(node: CodebaseMapNode, graph: CodebaseGraph): ContextCandidate | undefined {
-  if (!node.file) return undefined;
-  if (node.kind === "file") return fileCandidate(node, node.file, graph);
-  if (node.kind === "symbol" && node.symbol) return symbolCandidate(node, node.file, node.symbol, graph);
-  if (node.kind === "test") return testCandidate(node, node.file, graph);
+  const { file, symbol, loc } = node;
+  if (node.kind === "file" && file) return fileCandidate(node, file, graph);
+  if (node.kind === "symbol" && file && symbol && loc !== undefined) return symbolCandidate(node, file, symbol, loc);
+  if (node.kind === "test" && file) return testCandidate(node, file, graph);
   return undefined;
-}
-
-function symbolName(candidate: ContextCandidate): string {
-  return candidate.category === "symbol" ? candidate.symbol : "";
 }
 
 function compareCandidates(left: ContextCandidate, right: ContextCandidate): number {
   return right.priority - left.priority
     || left.category.localeCompare(right.category)
     || left.file.localeCompare(right.file)
-    || symbolName(left).localeCompare(symbolName(right));
+    || left.symbol.localeCompare(right.symbol);
 }
 
 function contextCandidates(nodes: readonly CodebaseMapNode[], graph: CodebaseGraph): ContextCandidate[] {

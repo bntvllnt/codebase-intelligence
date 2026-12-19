@@ -23,7 +23,7 @@ function findSymbol(graph: CodebaseGraph, focus: string): SymbolNode | undefined
       || symbol.name === focus
       || `${symbol.file}::${symbol.name}` === normalizedFocus,
     )
-    .sort((left, right) => left.file.localeCompare(right.file) || left.name.localeCompare(right.name))[0];
+    .sort((left, right) => left.file.localeCompare(right.file))[0];
 }
 
 function findFile(graph: CodebaseGraph, focus: string): string | undefined {

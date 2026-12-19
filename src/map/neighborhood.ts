@@ -23,10 +23,7 @@ function callEdgesForSymbol(state: MapState, symbolId: string): CallEdge[] {
   return state.graph.callEdges
     .filter((edge) => edge.source === symbolId || edge.target === symbolId)
     .sort((left, right) =>
-      left.source.localeCompare(right.source)
-      || left.target.localeCompare(right.target)
-      || left.callerSymbol.localeCompare(right.callerSymbol)
-      || left.calleeSymbol.localeCompare(right.calleeSymbol),
+      left.source.localeCompare(right.source) || left.target.localeCompare(right.target),
     );
 }
 
@@ -129,11 +126,8 @@ export function includeOverviewFallback(state: MapState): CodebaseMapNode | unde
 
 /** Link each included implementation file to the test file that covers it. */
 export function includeRelatedTests(state: MapState): void {
-  const files = [...state.nodes.values()]
-    .filter((node) => node.kind === "file" && node.file)
-    .map((node) => node.file);
+  const files = [...state.nodes.values()].flatMap((node) => node.kind === "file" && node.file ? [node.file] : []);
   for (const file of files) {
-    if (!file) continue;
     const testFile = state.graph.fileMetrics.get(file)?.testFile;
     if (!testFile) continue;
     const evidenceId = addEvidence(state, "test", `${testFile} tests ${file}`, testFile);
