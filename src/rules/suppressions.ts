@@ -36,8 +36,7 @@ function parseRuleSet(list: string): RuleSet {
   return trimmed.length === 0 ? "all" : new Set(trimmed.split(/[\s,]+/).filter(Boolean));
 }
 
-function addLineDirective(parsed: FileSuppressions, directive: SuppressionDirectiveState): void {
-  const target = directive.targetLine ?? directive.line;
+function addLineDirective(parsed: FileSuppressions, directive: SuppressionDirectiveState, target: number): void {
   const existing = parsed.lineDirectives.get(target) ?? [];
   existing.push(directive);
   parsed.lineDirectives.set(target, existing);
@@ -77,8 +76,7 @@ function nextCodeLine(lines: string[], startIndex: number): number | null {
   return null;
 }
 
-function parseExpectedUnusedSuppressions(lines: string[], file: string): SuppressionDirectiveState[] {
-  const directives: SuppressionDirectiveState[] = [];
+function addExpectedUnusedSuppressions(parsed: FileSuppressions, lines: string[], file: string): void {
   const seenBlocks = new Set<string>();
 
   lines.forEach((text, idx) => {
@@ -92,7 +90,7 @@ function parseExpectedUnusedSuppressions(lines: string[], file: string): Suppres
 
     const targetLine = nextCodeLine(lines, block.end + 1);
     if (targetLine === null) return;
-    directives.push({
+    const directive: SuppressionDirectiveState = {
       directive: "@expected-unused",
       file,
       line: idx + 1,
@@ -100,10 +98,9 @@ function parseExpectedUnusedSuppressions(lines: string[], file: string): Suppres
       rules: new Set(EXPECTED_UNUSED_RULES),
       suppressed: 0,
       suppressedRuleIds: new Set(),
-    });
+    };
+    addLineDirective(parsed, directive, targetLine);
   });
-
-  return directives;
 }
 
 /** Parse every ci-ignore and `@expected-unused` directive in a source file. */
@@ -118,19 +115,15 @@ export function parseSuppressions(source: string, file: string): FileSuppression
       parsed.fileDirectives.push(directive);
       parsed.directives.push(directive);
     } else {
-      addLineDirective(parsed, directive);
+      addLineDirective(parsed, directive, idx + 2);
     }
   });
 
-  for (const directive of parseExpectedUnusedSuppressions(lines, file)) {
-    addLineDirective(parsed, directive);
-  }
-
+  addExpectedUnusedSuppressions(parsed, lines, file);
   return parsed;
 }
 
-function ruleSetMatches(set: RuleSet | null | undefined, ruleId: string): boolean {
-  if (!set) return false;
+function ruleSetMatches(set: RuleSet, ruleId: string): boolean {
   return set === "all" || set.has(ruleId);
 }
 

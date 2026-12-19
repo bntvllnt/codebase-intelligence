@@ -29,9 +29,7 @@ export function propertyNameText(name: ts.PropertyName | ts.MemberName, sourceFi
 }
 
 export function isPrivateClassMember(member: ts.ClassElement): member is ts.PropertyDeclaration | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration {
-  if (!("name" in member) || !member.name) return false;
-  if (ts.isPrivateIdentifier(member.name)) return true;
-  return hasModifier(member, ts.SyntaxKind.PrivateKeyword);
+  return member.name !== undefined && (ts.isPrivateIdentifier(member.name) || hasModifier(member, ts.SyntaxKind.PrivateKeyword));
 }
 
 export function classMemberName(member: ts.ClassElement, sourceFile: ts.SourceFile): string | null {
