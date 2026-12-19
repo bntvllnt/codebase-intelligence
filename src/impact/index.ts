@@ -42,10 +42,10 @@ function riskForDepth(depth: number): ImpactLevel["risk"] {
 /** Deepest caller level that is still collected before the traversal stops. */
 const MAX_IMPACT_DEPTH = 21;
 
-type CallerEntry = { source: string; confidence: CallConfidence };
+type CallerEntry = { source: string; symbol: string; confidence: CallConfidence };
 
 function matchesSymbolQuery(sym: SymbolNode, query: string): boolean {
-  const fileStem = sym.file.split("/").pop()?.replace(".ts", "") ?? "";
+  const fileStem = sym.file.slice(sym.file.lastIndexOf("/") + 1).replace(".ts", "");
   const classQualified = `${fileStem.charAt(0).toUpperCase()}${fileStem.slice(1)}.${sym.name}`;
   return (
     sym.id === query ||
@@ -55,36 +55,24 @@ function matchesSymbolQuery(sym: SymbolNode, query: string): boolean {
   );
 }
 
-/** Resolve a query to symbol ids, falling back to call-edge targets when no symbol node matches. */
+/** Resolve a query to the ids of the symbol nodes it names; every call-edge endpoint has a symbol node. */
 function resolveTargets(graph: CodebaseGraph, query: string): string[] {
-  const targetIds = graph.symbolNodes.filter((sym) => matchesSymbolQuery(sym, query)).map((sym) => sym.id);
-  if (targetIds.length > 0) return targetIds;
-
-  for (const edge of graph.callEdges) {
-    const matches = edge.calleeSymbol === query || edge.target.endsWith(`::${query}`);
-    if (matches && !targetIds.includes(edge.target)) {
-      targetIds.push(edge.target);
-    }
-  }
-  return targetIds;
+  return graph.symbolNodes.filter((sym) => matchesSymbolQuery(sym, query)).map((sym) => sym.id);
 }
 
 function buildReverseEdges(graph: CodebaseGraph): Map<string, CallerEntry[]> {
   const reverseEdges = new Map<string, CallerEntry[]>();
   for (const edge of graph.callEdges) {
     const existing = reverseEdges.get(edge.target) ?? [];
-    existing.push({ source: edge.source, confidence: edge.confidence });
+    existing.push({ source: edge.source, symbol: edge.callerSymbol, confidence: edge.confidence });
     reverseEdges.set(edge.target, existing);
   }
   return reverseEdges;
 }
 
-/** Locate a call-graph node id as a file and symbol name, using the id itself when it has no symbol node. */
-function describeSymbol(graph: CodebaseGraph, id: string): { file: string; symbol: string } {
-  const sym = graph.symbolNodes.find((s) => s.id === id);
-  if (sym) return { file: sym.file, symbol: sym.name };
-  const parts = id.split("::");
-  return { file: parts[0], symbol: parts[1] ?? id };
+/** The file part of a `file::symbol` call-graph node id (symbol names never contain `::`). */
+function fileOfNodeId(id: string): string {
+  return id.slice(0, id.lastIndexOf("::"));
 }
 
 export function impactAnalysis(graph: CodebaseGraph, symbolQuery: string): ImpactResult {
@@ -107,7 +95,7 @@ export function impactAnalysis(graph: CodebaseGraph, symbolQuery: string): Impac
         if (visited.has(caller.source)) continue;
         visited.add(caller.source);
         nextFrontier.push(caller.source);
-        affected.push({ ...describeSymbol(graph, caller.source), confidence: caller.confidence });
+        affected.push({ file: fileOfNodeId(caller.source), symbol: caller.symbol, confidence: caller.confidence });
       }
     }
 
@@ -130,7 +118,7 @@ function collectSymbolReferences(graph: CodebaseGraph, oldName: string): RenameR
 function addCallReferences(graph: CodebaseGraph, oldName: string, references: RenameReference[]): void {
   for (const edge of graph.callEdges) {
     if (edge.calleeSymbol !== oldName) continue;
-    const { file } = describeSymbol(graph, edge.source);
+    const file = fileOfNodeId(edge.source);
     if (!references.some((r) => r.file === file && r.symbol === oldName)) {
       references.push({ file, symbol: oldName, confidence: edge.confidence });
     }

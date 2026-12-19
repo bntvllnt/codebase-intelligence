@@ -1,4 +1,4 @@
-import type { CodebaseGraph, SymbolTypeFacts } from "../types/index.js";
+import type { CodebaseGraph, SymbolMetrics, SymbolNode, SymbolTypeFacts } from "../types/index.js";
 
 export interface SymbolContextResult {
   name: string; file: string; type: string; loc: number;
@@ -11,20 +11,27 @@ export interface SymbolContextResult {
 
 export type SymbolContextError = { error: string };
 
+function findSymbol(
+  graph: CodebaseGraph,
+  symbolName: string,
+): { symNode: SymbolNode; sym: SymbolMetrics } | undefined {
+  const symNode = graph.symbolNodes.find(
+    (candidate) => candidate.name === symbolName || candidate.id.endsWith(`::${symbolName}`),
+  );
+  const sym = symNode && graph.symbolMetrics.get(symNode.id);
+  return symNode && sym ? { symNode, sym } : undefined;
+}
+
 export function computeSymbolContext(
   graph: CodebaseGraph,
   symbolName: string,
 ): SymbolContextResult | SymbolContextError {
-  const matches = [...graph.symbolMetrics.values()].filter(
-    (m) => m.name === symbolName || m.symbolId.endsWith(`::${symbolName}`)
-  );
-
-  if (matches.length === 0) {
+  const found = findSymbol(graph, symbolName);
+  if (!found) {
     return { error: `Symbol not found: ${symbolName}` };
   }
 
-  const sym = matches[0];
-  const symNode = graph.symbolNodes.find((n) => n.id === sym.symbolId);
+  const { symNode, sym } = found;
   const callers = graph.callEdges
     .filter((e) => e.calleeSymbol === symbolName || e.target === sym.symbolId)
     .map((e) => ({ symbol: e.callerSymbol, file: e.source.split("::")[0], confidence: e.confidence }));
@@ -35,9 +42,9 @@ export function computeSymbolContext(
 
   return {
     name: sym.name, file: sym.file,
-    type: symNode?.type ?? "function", loc: symNode?.loc ?? 0,
-    isDefault: symNode?.isDefault ?? false, complexity: symNode?.complexity ?? 0,
-    typeFacts: symNode?.typeFacts,
+    type: symNode.type, loc: symNode.loc,
+    isDefault: symNode.isDefault, complexity: symNode.complexity,
+    typeFacts: symNode.typeFacts,
     fanIn: sym.fanIn, fanOut: sym.fanOut,
     pageRank: Math.round(sym.pageRank * 10000) / 10000,
     betweenness: Math.round(sym.betweenness * 10000) / 10000,

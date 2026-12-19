@@ -1,4 +1,5 @@
 import { createRequire } from "module";
+import type { Readable, Writable } from "stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runCheck } from "../rules/check.js";
@@ -42,7 +43,19 @@ export function registerTools(server: McpServer, session: ProjectSession): void 
   registerCheckTool(server, session);
 }
 
-export async function startMcpServer(session: ProjectSession): Promise<void> {
+/** Streams the stdio transport speaks over; each defaults to the process's own stdin or stdout. */
+export interface McpStdioStreams {
+  stdin?: Readable;
+  stdout?: Writable;
+}
+
+/**
+ * Serve the session over MCP stdio.
+ *
+ * @param session - Project session the tools answer from.
+ * @param streams - Optional replacement streams, so a host can run the server in process.
+ */
+export async function startMcpServer(session: ProjectSession, streams: McpStdioStreams = {}): Promise<void> {
   const server = new McpServer({
     name: "codebase-intelligence",
     version: pkg.version,
@@ -50,6 +63,6 @@ export async function startMcpServer(session: ProjectSession): Promise<void> {
 
   registerTools(server, session);
 
-  const transport = new StdioServerTransport();
+  const transport = new StdioServerTransport(streams.stdin, streams.stdout);
   await server.connect(transport);
 }

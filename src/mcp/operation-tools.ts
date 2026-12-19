@@ -5,22 +5,23 @@ import { parseOperationInput, runOperation } from "../operations/run.js";
 import type { Operation } from "../operations/types.js";
 import type { ProjectSession } from "../types/index.js";
 import { getHintsForOperation } from "./hints.js";
-import { errorPayload, isRecord, jsonToolResult } from "./tool-results.js";
+import { errorPayload, jsonToolResult } from "./tool-results.js";
 
 interface OperationToolOptions<TResult> {
-  successPayload?: (data: TResult) => unknown;
+  toolName?: string;
+  description?: string;
+  successPayload?: (data: TResult) => object;
   errorNextSteps?: string[];
 }
 
 function withNextSteps<TInput extends object, TResult>(
   operation: Operation<TInput, TResult>,
-  payload: unknown,
-): unknown {
-  if (!isRecord(payload)) return payload;
+  payload: object,
+): object {
   return { ...payload, nextSteps: getHintsForOperation(operation.name) };
 }
 
-export function mcpInputSchema<TInput extends object, TResult>(
+function mcpInputSchema<TInput extends object, TResult>(
   operation: Operation<TInput, TResult>,
 ): z.ZodType<Record<string, unknown>> {
   const shape: z.ZodRawShape = {};
@@ -30,16 +31,24 @@ export function mcpInputSchema<TInput extends object, TResult>(
   return z.object(shape).passthrough();
 }
 
-function registerOperationTool<TInput extends object, TResult>(
+/**
+ * Register one MCP tool that runs an operation and answers with its payload plus next steps.
+ *
+ * @param server - Server the tool is registered on.
+ * @param session - Project session the operation runs against.
+ * @param operation - Operation to expose.
+ * @param options - Overrides for the tool name and description, the success payload, and the next steps on errors.
+ */
+export function registerOperationTool<TInput extends object, TResult extends object>(
   server: McpServer,
   session: ProjectSession,
   operation: Operation<TInput, TResult>,
   options: OperationToolOptions<TResult> = {},
 ): void {
   server.registerTool(
-    operation.mcpTool,
+    options.toolName ?? operation.mcpTool,
     {
-      description: operation.description,
+      description: options.description ?? operation.description,
       inputSchema: mcpInputSchema(operation),
     },
     async (rawInput) => {

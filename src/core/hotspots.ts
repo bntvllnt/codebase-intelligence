@@ -87,14 +87,13 @@ function scoreModules(graph: CodebaseGraph): HotspotEntry[] {
 function scoreFiles(graph: CodebaseGraph, metric: string): HotspotEntry[] {
   const scorer = FILE_SCORERS.get(metric) ?? UNKNOWN_METRIC_SCORE;
   const skipTestFiles = TEST_EXCLUDED_METRICS.has(metric);
-  const locByPath = new Map(
-    graph.nodes.filter((node) => node.type === "file").map((node) => [node.path, node.loc]),
-  );
 
   const scored: HotspotEntry[] = [];
-  for (const [filePath, metrics] of graph.fileMetrics) {
-    if (skipTestFiles && metrics.isTestFile) continue;
-    scored.push({ path: filePath, ...scorer(metrics, locByPath.get(filePath) ?? 0) });
+  for (const node of graph.nodes) {
+    if (node.type !== "file") continue;
+    const metrics = graph.fileMetrics.get(node.id);
+    if (!metrics || (skipTestFiles && metrics.isTestFile)) continue;
+    scored.push({ path: node.id, ...scorer(metrics, node.loc) });
   }
   return scored;
 }

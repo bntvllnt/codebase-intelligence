@@ -1,4 +1,4 @@
-import type { CodebaseGraph, SymbolTypeFacts } from "../types/index.js";
+import type { CodebaseGraph, FileMetrics, GraphNode, SymbolTypeFacts } from "../types/index.js";
 
 function normalizeFilePath(filePath: string): string {
   return filePath.replace(/\\/g, "/");
@@ -8,22 +8,33 @@ function stripCommonFilePrefix(normalizedPath: string): string {
   return normalizedPath.replace(/^(src|lib|app)\//, "");
 }
 
-function resolveFilePath(normalizedPath: string, graph: CodebaseGraph): string | undefined {
-  if (graph.fileMetrics.has(normalizedPath)) return normalizedPath;
-  const stripped = stripCommonFilePrefix(normalizedPath);
-  if (stripped !== normalizedPath && graph.fileMetrics.has(stripped)) return stripped;
+function basename(filePath: string): string {
+  return filePath.slice(filePath.lastIndexOf("/") + 1);
+}
+
+interface ResolvedFile {
+  filePath: string;
+  node: GraphNode;
+  metrics: FileMetrics;
+}
+
+function resolveFile(normalizedPath: string, graph: CodebaseGraph): ResolvedFile | undefined {
+  for (const filePath of [normalizedPath, stripCommonFilePrefix(normalizedPath)]) {
+    const node = graph.nodes.find((candidate) => candidate.id === filePath);
+    const metrics = graph.fileMetrics.get(filePath);
+    if (node && metrics) return { filePath, node, metrics };
+  }
   return undefined;
 }
 
 function suggestSimilarPaths(queryPath: string, graph: CodebaseGraph): string[] {
   const allPaths = [...graph.fileMetrics.keys()];
   const queryLower = queryPath.toLowerCase();
-  const queryBasename = queryPath.split("/").pop() ?? queryPath;
-  const queryBasenameLower = queryBasename.toLowerCase();
+  const queryBasenameLower = basename(queryPath).toLowerCase();
 
   const scored = allPaths.map((p) => {
     const pLower = p.toLowerCase();
-    const pBasename = (p.split("/").pop() ?? p).toLowerCase();
+    const pBasename = basename(p).toLowerCase();
     let score = 0;
     if (pLower.includes(queryLower)) score += 10;
     if (pBasename === queryBasenameLower) score += 5;
@@ -86,18 +97,13 @@ export function computeFileContext(
   rawFilePath: string,
 ): FileContextResult | FileContextError {
   const normalizedPath = normalizeFilePath(rawFilePath);
-  const filePath = resolveFilePath(normalizedPath, graph);
-  if (!filePath) {
+  const resolved = resolveFile(normalizedPath, graph);
+  if (!resolved) {
     const lookupPath = stripCommonFilePrefix(normalizedPath);
     return { error: `File not found in graph: ${lookupPath}`, suggestions: suggestSimilarPaths(lookupPath, graph) };
   }
 
-  const metrics = graph.fileMetrics.get(filePath);
-  if (!metrics) {
-    return { error: `File not found in graph: ${filePath}`, suggestions: suggestSimilarPaths(filePath, graph) };
-  }
-
-  const node = graph.nodes.find((candidate) => candidate.id === filePath);
+  const { filePath, node, metrics } = resolved;
   const fileExports = graph.symbolNodes
     .filter((symbol) => symbol.file === filePath && symbol.isExported !== false)
     .map((symbol) => ({ name: symbol.name, type: symbol.type, loc: symbol.loc, typeFacts: symbol.typeFacts }));
@@ -112,7 +118,7 @@ export function computeFileContext(
 
   return {
     path: filePath,
-    loc: node?.loc ?? 0,
+    loc: node.loc,
     exports: fileExports,
     imports,
     dependents,

@@ -1,5 +1,4 @@
 import type { CodebaseGraph } from "../types/index.js";
-import { buildNodeById } from "./graph-lookup.js";
 import { detectFileOpportunities, detectGraphOpportunities } from "./opportunity-detectors.js";
 import type {
   OpportunitiesResult,
@@ -60,13 +59,13 @@ function selectDiverseOpportunities(sorted: OpportunityDraft[], maxResults: numb
 }
 
 function collectOpportunities(graph: CodebaseGraph): Map<string, OpportunityDraft> {
-  const nodeById = buildNodeById(graph);
   const opportunities = new Map<string, OpportunityDraft>();
 
-  for (const [filePath, metrics] of graph.fileMetrics) {
-    if (metrics.isTestFile) continue;
-    const loc = nodeById.get(filePath)?.loc ?? 0;
-    for (const draft of detectFileOpportunities(filePath, metrics, loc)) {
+  for (const node of graph.nodes) {
+    if (node.type !== "file") continue;
+    const metrics = graph.fileMetrics.get(node.id);
+    if (!metrics || metrics.isTestFile) continue;
+    for (const draft of detectFileOpportunities(node.id, metrics, node.loc)) {
       addOpportunity(opportunities, draft);
     }
   }
