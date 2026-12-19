@@ -11,7 +11,6 @@ import type {
   ShallowModule,
   TensionFile,
 } from "../types/index.js";
-import { isTestFilePath } from "./modules.js";
 
 interface ModuleProfile {
   module: ModuleMetrics;
@@ -58,16 +57,15 @@ function profileModule(
   files: GraphNode[],
   parsedByPath: ReadonlyMap<string, ParsedFile>,
 ): ModuleProfile | null {
-  const nonTestFiles = files.filter((file) => !isTestFilePath(file.id));
-  if (nonTestFiles.length === 0) return null;
+  if (files.length === 0) return null;
 
-  const { exportCount, loc } = sumExportStats(nonTestFiles, parsedByPath);
+  const { exportCount, loc } = sumExportStats(files, parsedByPath);
   return {
     module,
-    fileCount: nonTestFiles.length,
+    fileCount: files.length,
     exportCount,
     loc,
-    exportsPerFile: exportCount / nonTestFiles.length,
+    exportsPerFile: exportCount / files.length,
     locPerExport: exportCount > 0 ? loc / exportCount : loc,
     dependedByModules: dependentModuleCountForModule(module.path, graph),
   };
@@ -140,7 +138,7 @@ function localityKind(
 }
 
 function asLocalityRisk(
-  file: GraphNode,
+  fileId: string,
   metrics: FileMetrics,
   tensionInfo: TensionFile | undefined,
   pulledByModuleCount: number,
@@ -149,7 +147,7 @@ function asLocalityRisk(
   if (!kind) return null;
 
   return {
-    file: file.id,
+    file: fileId,
     kind,
     tension: metrics.tension,
     blastRadius: metrics.blastRadius,
@@ -160,7 +158,7 @@ function asLocalityRisk(
 }
 
 function asFileSeam(
-  file: GraphNode,
+  fileId: string,
   metrics: FileMetrics,
   exposedSymbols: number,
   dependentModules: number,
@@ -168,7 +166,7 @@ function asFileSeam(
   if (exposedSymbols <= 0 || dependentModules < 2 || metrics.fanIn < 2) return null;
 
   return {
-    target: file.id,
+    target: fileId,
     scope: "file",
     exposedSymbols,
     fanIn: metrics.fanIn,
@@ -179,17 +177,17 @@ function asFileSeam(
 
 /**
  * Classifies each module as shallow (many small exports, little reuse), deep (few exports hiding a lot of code that others reuse)
- * and/or a module-level seam (exports used across at least two dependent modules). Test files are ignored.
+ * and/or a module-level seam (exports used across at least two dependent modules). A module without production files is skipped.
  * @param graph - File dependency graph.
  * @param moduleMetrics - Metrics per module path.
- * @param moduleFiles - File nodes per module path.
+ * @param productionFiles - Non-test file nodes per module path; a module made only of test files has no entry.
  * @param parsedByPath - Parsed files keyed by relative path.
  * @returns Unsorted candidate lists in module order.
  */
 export function computeModuleShapes(
   graph: Graph,
   moduleMetrics: Map<string, ModuleMetrics>,
-  moduleFiles: Map<string, GraphNode[]>,
+  productionFiles: Map<string, GraphNode[]>,
   parsedByPath: ReadonlyMap<string, ParsedFile>,
 ): Pick<ForceAnalysis, "shallowModules" | "deepModules" | "seamCandidates"> {
   const shallowModules: ShallowModule[] = [];
@@ -197,7 +195,7 @@ export function computeModuleShapes(
   const seamCandidates: SeamCandidate[] = [];
 
   for (const module of moduleMetrics.values()) {
-    const profile = profileModule(graph, module, moduleFiles.get(module.path) ?? [], parsedByPath);
+    const profile = profileModule(graph, module, productionFiles.get(module.path) ?? [], parsedByPath);
     if (!profile) continue;
 
     const shallow = asShallowModule(profile);
@@ -213,14 +211,12 @@ export function computeModuleShapes(
 
 /**
  * Finds files where a change would ripple widely (locality risks) and file-level seams.
- * @param fileNodes - File nodes to inspect.
- * @param fileMetrics - Per-file metrics with blast radius, bridge flag and fan-in.
+ * @param fileMetrics - Per-file metrics keyed by file id, with blast radius, bridge flag and fan-in.
  * @param parsedByPath - Parsed files keyed by relative path.
  * @param tensionFiles - Tension files from force analysis.
  * @returns Unsorted locality risks and file-scope seam candidates in file order.
  */
 export function computeFileRisks(
-  fileNodes: GraphNode[],
   fileMetrics: Map<string, FileMetrics>,
   parsedByPath: ReadonlyMap<string, ParsedFile>,
   tensionFiles: TensionFile[],
@@ -228,17 +224,14 @@ export function computeFileRisks(
   const localityRisks: LocalityRisk[] = [];
   const seamCandidates: SeamCandidate[] = [];
 
-  for (const file of fileNodes) {
-    const metrics = fileMetrics.get(file.id);
-    if (!metrics) continue;
-
-    const tensionInfo = tensionFiles.find((item) => item.file === file.id);
+  for (const [fileId, metrics] of fileMetrics) {
+    const tensionInfo = tensionFiles.find((item) => item.file === fileId);
     const pulledByModuleCount = tensionInfo?.pulledBy.length ?? 0;
-    const exposedSymbols = parsedByPath.get(file.id)?.exports.length ?? 0;
+    const exposedSymbols = parsedByPath.get(fileId)?.exports.length ?? 0;
 
-    const risk = asLocalityRisk(file, metrics, tensionInfo, pulledByModuleCount);
+    const risk = asLocalityRisk(fileId, metrics, tensionInfo, pulledByModuleCount);
     if (risk) localityRisks.push(risk);
-    const seam = asFileSeam(file, metrics, exposedSymbols, pulledByModuleCount);
+    const seam = asFileSeam(fileId, metrics, exposedSymbols, pulledByModuleCount);
     if (seam) seamCandidates.push(seam);
   }
 

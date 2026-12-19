@@ -44,11 +44,10 @@ function cohesionVerdict(nonTestFileCount: number, cohesion: number): CohesionVe
 
 function classifyModules(
   moduleMetrics: Map<string, ModuleMetrics>,
-  moduleFiles: Map<string, GraphNode[]>,
+  productionFiles: Map<string, GraphNode[]>,
 ): ForceAnalysis["moduleCohesion"] {
   return [...moduleMetrics.values()].map((module) => {
-    const files = moduleFiles.get(module.path) ?? [];
-    const nonTestFileCount = files.filter((f) => !isTestFilePath(f.id)).length;
+    const nonTestFileCount = productionFiles.get(module.path)?.length ?? 0;
     return { ...module, verdict: cohesionVerdict(nonTestFileCount, module.cohesion) };
   });
 }
@@ -233,13 +232,13 @@ export function computeForceAnalysis(
   betweennessScores: Map<string, number>,
   parsedByPath: ReadonlyMap<string, ParsedFile>,
 ): ForceAnalysis {
-  const moduleFiles = groupFilesByModule(fileNodes);
-  const moduleCohesion = classifyModules(moduleMetrics, moduleFiles);
+  const productionFiles = groupFilesByModule(fileNodes.filter((file) => !isTestFilePath(file.id)));
+  const moduleCohesion = classifyModules(moduleMetrics, productionFiles);
   const tensionFiles = findTensionFiles(graph, fileNodes);
   const bridgeFiles = findBridgeFiles(graph, fileNodes, betweennessScores);
   const extractionCandidates = findExtractionCandidates(moduleMetrics);
-  const shapes = computeModuleShapes(graph, moduleMetrics, moduleFiles, parsedByPath);
-  const risks = computeFileRisks(fileNodes, fileMetrics, parsedByPath, tensionFiles);
+  const shapes = computeModuleShapes(graph, moduleMetrics, productionFiles, parsedByPath);
+  const risks = computeFileRisks(fileMetrics, parsedByPath, tensionFiles);
   const seamCandidates = [...shapes.seamCandidates, ...risks.seamCandidates];
 
   const summary = summarizeForces(
