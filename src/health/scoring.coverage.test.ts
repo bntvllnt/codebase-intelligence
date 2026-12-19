@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fileMetricsOf, withoutCognitiveComplexity } from "../../tests/support/cache-shapes.js";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import type { FileMetrics } from "../types/index.js";
 import { componentHealth, computeMaintainabilityIndex, computeRiskScore } from "./scoring.js";
@@ -12,7 +12,7 @@ function branchy(): string {
 
 function measuredMetrics(): FileMetrics {
   const repo = createTempRepo({ "src/pick.ts": branchy() }, { git: false });
-  return fileMetricsOf(buildRepoGraph(repo.dir), "src/pick.ts");
+  return fileMetricsOf(analyzeProject(repo.dir), "src/pick.ts");
 }
 
 afterEach(() => {

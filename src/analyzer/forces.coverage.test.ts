@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { computeGroups } from "./modules.js";
 
@@ -7,7 +7,7 @@ afterEach(() => {
   removeTempRepos();
 });
 
-function testSupportRepo(): ReturnType<typeof buildRepoGraph> {
+function testSupportRepo(): ReturnType<typeof analyzeProject> {
   const repo = createTempRepo(
     {
       "src/__tests__/helper.ts": "export const helperOne = 1;\nexport const helperTwo = 2;\n",
@@ -16,7 +16,7 @@ function testSupportRepo(): ReturnType<typeof buildRepoGraph> {
     },
     { git: false },
   );
-  return buildRepoGraph(repo.dir);
+  return analyzeProject(repo.dir);
 }
 
 describe("force analysis of a module made only of test files", () => {

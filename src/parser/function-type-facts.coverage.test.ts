@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import { functionTypeFactsFromChecker } from "./function-type-facts.js";
 
@@ -26,7 +26,7 @@ describe("function type facts for generic functions", () => {
       { git: false },
     );
 
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     const signatureOf = (name: string): string | undefined => graph.symbolNodes.find((symbol) => symbol.name === name)?.typeFacts?.signature;
     expect(signatureOf("pick")).toBe("pick<T extends object, K extends keyof T = keyof T>(value: T, key: K): T[K]");

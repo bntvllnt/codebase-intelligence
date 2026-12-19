@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildRepoGraph } from "../../tests/helpers/repo-graph.js";
+import { analyzeProject } from "../../tests/helpers/analyze-project.js";
 import { createTempRepo, removeTempRepos } from "../../tests/helpers/temp-repo.js";
 import type { ArchitectureRecommendation } from "./index.js";
 import { computeArchitectureRecommendations } from "./index.js";
@@ -24,7 +24,7 @@ describe("computeArchitectureRecommendations on repositories built for one force
       },
       { git: false },
     );
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     const result = computeArchitectureRecommendations(graph);
 
@@ -46,7 +46,7 @@ describe("computeArchitectureRecommendations on repositories built for one force
       },
       { git: false },
     );
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
     const risk = graph.forceAnalysis.localityRisks.find((item) => item.file === "hub/hub.ts");
     if (!risk) throw new Error("the hub is expected to be a locality risk");
 
@@ -60,7 +60,7 @@ describe("computeArchitectureRecommendations on repositories built for one force
 
   it("reports no top recommendation when no force finds anything", () => {
     const repo = createTempRepo({ "src/only.ts": "export const only = 1;\n" }, { git: false });
-    const graph = buildRepoGraph(repo.dir);
+    const graph = analyzeProject(repo.dir);
 
     const result = computeArchitectureRecommendations(graph);
 
