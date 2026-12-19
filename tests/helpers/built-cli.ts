@@ -4,10 +4,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const cliPath = path.join(repoRoot, "dist", "cli.js");
 
-/** Absolute path of the built CLI; runs `pnpm build` first when `dist/` is missing. */
-export function builtCliPath(): string {
-  if (!fs.existsSync(cliPath)) execSync("pnpm build", { cwd: repoRoot, stdio: "inherit" });
+/**
+ * Absolute path of the built CLI of a project (this repository by default); runs `pnpm build` there first when `dist/` is missing.
+ * @param root - Project root whose `dist/cli.js` is wanted.
+ */
+export function builtCliPath(root: string = repoRoot): string {
+  const cliPath = path.join(root, "dist", "cli.js");
+  if (!fs.existsSync(cliPath)) execSync("pnpm build", { cwd: root, stdio: "inherit" });
   return cliPath;
 }

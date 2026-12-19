@@ -64,9 +64,12 @@ export const tinyProjectFiles: Readonly<Record<string, string>> = {
   "src/util.ts": "export function helper(input: string): string {\n  return input.trim();\n}\n",
 };
 
-/** The repository's own package version, which the tool expects the built CLI to report. */
-export function packageVersion(): string {
-  const manifest: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf-8"));
+/**
+ * The package version of a project (this repository by default), which the tool expects the built CLI to report.
+ * @param root - Project root holding the `package.json`.
+ */
+export function packageVersion(root: string = repoRoot): string {
+  const manifest: unknown = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8"));
   if (typeof manifest !== "object" || manifest === null || !("version" in manifest) || typeof manifest.version !== "string") {
     throw new Error("package.json has no version");
   }
