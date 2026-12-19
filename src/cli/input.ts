@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { parseOperationInput, type Operation } from "../operations/index.js";
+import { parseOperationInput } from "../operations/run.js";
+import type { Operation } from "../operations/types.js";
 import type { OutputFormat } from "../types/index.js";
 import { UsageError } from "./failures.js";
 

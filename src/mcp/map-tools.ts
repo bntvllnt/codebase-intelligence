@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { operations, parseOperationInput, runOperation } from "../operations/index.js";
+import { operations } from "../operations/index.js";
+import { parseOperationInput, runOperation } from "../operations/run.js";
 import type { CodebaseMapEdge, CodebaseMapEvidence, CodebaseMapNode, CodebaseMapResult } from "../map/index.js";
 import type { ProjectSession } from "../types/index.js";
 import { getHintsForOperation } from "./hints.js";

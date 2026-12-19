@@ -8,9 +8,8 @@ import {
   getOperationByMcpTool,
   operationList,
   operations,
-  parseOperationInput,
-  runOperation,
 } from "../src/operations/index.js";
+import { parseOperationInput, runOperation } from "../src/operations/run.js";
 import { operationNames, type OperationName } from "../src/operations/types.js";
 import { createFixtureMcp } from "./helpers/mcp.js";
 import { getFixturePipeline } from "./helpers/pipeline.js";

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { GraphLoadError, loadCodebaseGraph } from "../graph-loader/index.js";
-import { runOperation, type Operation } from "../operations/index.js";
-import type { OperationContext } from "../operations/types.js";
+import { runOperation } from "../operations/run.js";
+import type { Operation, OperationContext } from "../operations/types.js";
 import type { CodebaseGraph } from "../types/index.js";
 import { GraphLoadFailure, OperationFailure, type UsageError } from "./failures.js";
 import { parseInput, type CliCommandOptions } from "./input.js";

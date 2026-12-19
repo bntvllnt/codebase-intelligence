@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { HOTSPOT_METRICS } from "../../src/core/hotspots.js";
-import { operations, parseOperationInput, runOperation } from "../../src/operations/index.js";
+import { operations } from "../../src/operations/index.js";
+import { parseOperationInput, runOperation } from "../../src/operations/run.js";
 import type { Operation } from "../../src/operations/types.js";
 import { getFixturePipeline } from "../helpers/pipeline.js";
 import { createTempDir, removeTempDirs } from "./git-repo.js";

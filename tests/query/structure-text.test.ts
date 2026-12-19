@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadCodebaseGraph } from "../../src/graph-loader/index.js";
-import { operations, parseOperationInput, runOperation } from "../../src/operations/index.js";
+import { operations } from "../../src/operations/index.js";
+import { parseOperationInput, runOperation } from "../../src/operations/run.js";
 import { createGitRepo, removeTempDirs } from "./git-repo.js";
 
 afterEach(removeTempDirs);

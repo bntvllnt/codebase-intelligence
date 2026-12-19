@@ -1,10 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import {
-  operations,
-  parseOperationInput,
-  runOperation,
-} from "../operations/index.js";
+import { operations } from "../operations/index.js";
+import { parseOperationInput, runOperation } from "../operations/run.js";
 import type { Operation } from "../operations/types.js";
 import type { ProjectSession } from "../types/index.js";
 import { getHintsForOperation } from "./hints.js";
