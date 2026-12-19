@@ -61,11 +61,9 @@ function resolveExistingModulePath(basePath: string): string | null {
     basePath,
     `${basePath}.ts`,
     `${basePath}.tsx`,
-    basePath.endsWith(".js") ? basePath.slice(0, -3) + ".ts" : "",
-    basePath.endsWith(".js") ? basePath.slice(0, -3) + ".tsx" : "",
     path.join(basePath, "index.ts"),
     path.join(basePath, "index.tsx"),
-  ].filter(Boolean);
+  ];
 
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
