@@ -2,9 +2,9 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getFixturePipeline, getFixtureSrcPath } from "./helpers/pipeline.js";
+import { getFixturePipeline } from "./helpers/pipeline.js";
+import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
 import { registerTools } from "../src/mcp/index.js";
-import { setGraph, setIndexedHead, setRoot } from "../src/server/graph-store.js";
 
 // Real in-memory MCP server + client over the real fixture graph. No mocks.
 
@@ -12,12 +12,8 @@ let client: Client;
 
 beforeAll(async () => {
   const pipeline = getFixturePipeline();
-  setGraph(pipeline.codebaseGraph);
-  setIndexedHead("abc123-test");
-  setRoot(getFixtureSrcPath());
-
   const server = new McpServer({ name: "test", version: "0.1.0" });
-  registerTools(server, pipeline.codebaseGraph);
+  registerTools(server, { graph: pipeline.codebaseGraph, root: getFixtureSrcPath(), indexedHead: "abc123-test" });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

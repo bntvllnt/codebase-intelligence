@@ -3,26 +3,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
-import { getFixturePipeline, getFixtureSrcPath } from "./helpers/pipeline.js";
-import {
-  computeOverview,
-  computeFileContext,
-  computeHotspots,
-  HOTSPOT_METRICS,
-  computeSearch,
-  computeChanges,
-  computeDependents,
-  computeModuleStructure,
-  computeForces,
-  computeDeadExports,
-  computeOpportunities,
-  computeGroups,
-  computeSymbolContext,
-  computeProcesses,
-  computeClusters,
-  impactAnalysis,
-  renameSymbol,
-} from "../src/core/index.js";
+import { getFixturePipeline } from "./helpers/pipeline.js";
+import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
+import { computeProcesses, computeSymbolContext } from "../src/core/call-graph.js";
+import { computeChanges } from "../src/core/changes.js";
+import { computeDeadExports } from "../src/core/dead-exports.js";
+import { computeDependents } from "../src/core/dependents.js";
+import { computeFileContext } from "../src/core/file-context.js";
+import { computeForces } from "../src/core/forces.js";
+import { computeHotspots, HOTSPOT_METRICS } from "../src/core/hotspots.js";
+import { computeOpportunities } from "../src/core/opportunities.js";
+import { computeOverview } from "../src/core/overview.js";
+import { computeSearch } from "../src/core/search.js";
+import { computeClusters, computeGroups, computeModuleStructure } from "../src/core/structure.js";
+import { impactAnalysis, renameSymbol } from "../src/impact/index.js";
 import type { CodebaseGraph, FileMetrics } from "../src/types/index.js";
 
 function opportunityMetrics(overrides: Partial<FileMetrics>): FileMetrics {

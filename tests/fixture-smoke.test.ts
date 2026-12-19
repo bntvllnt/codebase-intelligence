@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { getFixturePipeline, getFixtureSrcPath } from "./helpers/pipeline.js";
+import { getFixturePipeline } from "./helpers/pipeline.js";
+import { getFixtureSrcPath } from "./helpers/fixture-paths.js";
 import fs from "fs";
 import path from "path";
 

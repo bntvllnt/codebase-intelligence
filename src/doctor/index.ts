@@ -3,8 +3,9 @@ import fs from "fs";
 import path from "path";
 import { loadConfig } from "../config/index.js";
 import { loadCodebaseGraph } from "../graph-loader/index.js";
-import { operationList } from "../operations/index.js";
+import { operationNames } from "../operations/types.js";
 import { getCacheFactsForTarget } from "../persistence/index-dir.js";
+import { errorMessage } from "../error-message.js";
 
 export type DoctorLevel = "pass" | "warn" | "fail";
 export type DoctorProfile = "local" | "ci" | "agent" | "mcp";
@@ -32,6 +33,26 @@ function check(id: string, level: DoctorLevel, title: string, evidence: string[]
   return { id, level, title, evidence, fix, docs };
 }
 
+/** Fewer registered operations than this means the MCP tool registry lost entries. */
+const MIN_REGISTERED_OPERATIONS = 20;
+
+/**
+ * The `mcp.tools` check: warns when the operation registry holds fewer operations than expected.
+ *
+ * @param registeredOperations - How many operations the registry holds.
+ * @returns The check, `pass` at or above the minimum and `warn` below it.
+ */
+export function mcpToolsCheck(registeredOperations: number): DoctorCheck {
+  return check(
+    "mcp.tools",
+    registeredOperations >= MIN_REGISTERED_OPERATIONS ? "pass" : "warn",
+    "MCP tool registry",
+    [`registeredOperations=${String(registeredOperations)}`],
+    "Run codebase-intelligence doctor --profile mcp --json for setup details.",
+    "docs/mcp-tools.md",
+  );
+}
+
 function commandOk(command: string, args: string[], cwd: string): { ok: boolean; output: string } {
   try {
     const output = execFileSync(command, args, {
@@ -43,8 +64,7 @@ function commandOk(command: string, args: string[], cwd: string): { ok: boolean;
     });
     return { ok: true, output: output.trim() };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, output: message };
+    return { ok: false, output: errorMessage(err) };
   }
 }
 
@@ -99,8 +119,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
     const { configPath } = loadConfig(root);
     checks.push(check("config.schema", "pass", "Config schema", [configPath ? `config=${configPath}` : "config=none"]));
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    checks.push(check("config.schema", "fail", "Config schema", [message], "Fix codebase-intelligence config JSON/schema errors.", "schema.json"));
+    checks.push(check("config.schema", "fail", "Config schema", [errorMessage(err)], "Fix codebase-intelligence config JSON/schema errors.", "schema.json"));
   }
 
   const tsconfig = fs.existsSync(path.join(root, "tsconfig.json"));
@@ -138,8 +157,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
       ),
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    checks.push(check("graph.build", "fail", "Graph build", [message], "Run codebase-intelligence overview . --force to inspect parser errors.", "docs/architecture.md"));
+    checks.push(check("graph.build", "fail", "Graph build", [errorMessage(err)], "Run codebase-intelligence overview . --force to inspect parser errors.", "docs/architecture.md"));
   }
 
   const help = commandOk(process.execPath, [process.argv[1] ?? "", "--help"], root);
@@ -154,16 +172,7 @@ export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; a
     ),
   );
 
-  checks.push(
-    check(
-      "mcp.tools",
-      operationList.length >= 20 ? "pass" : "warn",
-      "MCP tool registry",
-      [`registeredOperations=${String(operationList.length)}`],
-      "Run codebase-intelligence doctor --profile mcp --json for setup details.",
-      "docs/mcp-tools.md",
-    ),
-  );
+  checks.push(mcpToolsCheck(operationNames.length));
 
   const hasCi = hasAny(root, [".github/workflows/ci.yml", ".github/workflows/ci.yaml", ".gitlab-ci.yml"]);
   if (profile === "ci" || hasCi) {

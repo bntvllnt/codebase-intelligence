@@ -6,7 +6,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerTools } from "../src/mcp/index.js";
-import { setGraph, setIndexedHead } from "../src/server/graph-store.js";
 import { getFixturePipeline, resetPipelineCache } from "./helpers/pipeline.js";
 import type { CodebaseGraph } from "../src/types/index.js";
 
@@ -29,11 +28,8 @@ function imp(resolvedFrom: string, symbols: string[] = ["x"], isTypeOnly = false
 }
 
 async function setupMcpClient(graph: CodebaseGraph): Promise<Client> {
-  setGraph(graph);
-  setIndexedHead("test-hash");
-
   const server = new McpServer({ name: "test", version: "0.1.0" });
-  registerTools(server, graph);
+  registerTools(server, { graph, root: process.cwd(), indexedHead: "test-hash" });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

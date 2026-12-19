@@ -90,16 +90,18 @@ Force analysis: tension files, bridge files, extraction candidates.
 
 ```
 src/
-  cli.ts              Entry point + CLI commands
-  core/index.ts       Shared computation (used by MCP + CLI)
+  cli.ts              Bin entry (runMain)
+  cli/                Commander program, command registrars, Effect runtime
+  core/               Shared computation (used by MCP + CLI)
+  operations/         Operation registry, descriptor groups, run/parse helpers
   types/index.ts      All interfaces (single source of truth)
   parser/index.ts     TypeScript AST parser
   graph/index.ts      Dependency graph builder (graphology)
   analyzer/index.ts   Metric computation engine
-  mcp/index.ts        MCP stdio server (15 tools)
+  mcp/index.ts        MCP stdio server (29 tools)
   impact/index.ts     Symbol-level impact analysis
   search/index.ts     BM25 search engine
   process/index.ts    Entry point + call chain tracing
   community/index.ts  Louvain clustering
-  persistence/index.ts Graph cache (.code-visualizer/)
+  persistence/index.ts Graph cache (.codebase-intelligence/; legacy .code-visualizer/ migrated)
 ```

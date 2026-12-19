@@ -50,14 +50,15 @@ export function recordFindingHistory(rootDir: string, result: CheckResult): Find
 export function readFindingHistory(rootDir: string): FindingHistoryResult {
   const file = historyPath(rootDir);
   const entries = readEntries(file);
+  const latest = entries.at(-1);
   const previous = entries.at(-2)?.fingerprints.length;
-  const current = entries.at(-1)?.fingerprints.length;
+  const current = latest?.fingerprints.length;
   const delta = previous !== undefined && current !== undefined ? current - previous : undefined;
   return {
     path: file,
     entries,
     trend: { previous, current, delta },
-    summary: entries.length === 0 ? "No local finding history yet." : `${String(entries.length)} run(s), latest finding count ${String(current ?? 0)}.`,
+    summary: latest === undefined ? "No local finding history yet." : `${String(entries.length)} run(s), latest finding count ${String(latest.fingerprints.length)}.`,
   };
 }
 

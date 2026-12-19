@@ -11,8 +11,8 @@ import {
   type IndexDirectoryResolution,
 } from "../persistence/index-dir.js";
 import { exportGraph, importGraph } from "../persistence/index.js";
-import { setIndexedHead, setRoot } from "../server/graph-store.js";
-import type { CacheFacts, CodebaseGraph, ParsedFile } from "../types/index.js";
+import type { CacheFacts, CodebaseGraph, ParsedFile, ProjectSession } from "../types/index.js";
+import { errorMessage } from "../error-message.js";
 
 export type GraphLoadProgress =
   | { step: "migration"; message: string; resolution: IndexDirectoryResolution }
@@ -38,6 +38,7 @@ interface GraphLoadResult {
   indexDir: string;
   cacheKey: string;
   fromCache: boolean;
+  session: ProjectSession;
 }
 
 interface GraphCachePreparation {
@@ -111,45 +112,30 @@ function parseFiles(targetPath: string): ParsedFile[] {
   try {
     return parseCodebase(targetPath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     throw new GraphLoadError(message);
   }
 }
 
-/**
- * Load, analyze, and optionally persist a graph through the shared cache pipeline.
- *
- * @param options - Target path, CLI version, cache behavior, and progress callback.
- * @returns Loaded graph plus cache metadata.
- */
-export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
-  const resolved = path.resolve(options.targetPath);
-  if (!fs.existsSync(resolved)) {
-    throw new GraphLoadError(`Path does not exist: ${options.targetPath}`);
-  }
+function readCachedGraph(
+  options: GraphLoadOptions,
+  indexDir: string,
+  headHash: string,
+  cacheKey: string,
+): CodebaseGraph | undefined {
+  if (options.force === true || headHash === "unknown") return undefined;
+  const cached = importGraph(indexDir);
+  if (cached?.headHash !== headHash || cached.cacheKey !== cacheKey) return undefined;
+  emit(options, {
+    step: "cache-hit",
+    message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
+    headHash,
+    indexDir,
+  });
+  return cached.graph;
+}
 
-  setRoot(resolved);
-
-  const cache = prepareGraphCache(options);
-  const cacheFacts = cache.cacheFacts;
-  const indexDir = cache.indexDir;
-  const headHash = getHeadHash(options.targetPath);
-  const cacheKey = getCacheKey(options.targetPath, { headHash, cliVersion: options.cliVersion });
-
-  if (options.force !== true && headHash !== "unknown") {
-    const cached = importGraph(indexDir);
-    if (cached?.headHash === headHash && cached.cacheKey === cacheKey) {
-      emit(options, {
-        step: "cache-hit",
-        message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
-        headHash,
-        indexDir,
-      });
-      setIndexedHead(cached.headHash);
-      return { graph: cached.graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: true };
-    }
-  }
-
+function analyzeTarget(options: GraphLoadOptions): CodebaseGraph {
   emit(options, {
     step: "parse-start",
     message: `Parsing ${options.targetPath}...`,
@@ -184,10 +170,30 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
     circularDependencyCount: graph.stats.circularDeps.length,
     tensionFileCount: graph.forceAnalysis.tensionFiles.length,
   });
+  return graph;
+}
 
-  setIndexedHead(headHash);
+/**
+ * Load, analyze, and optionally persist a graph through the shared cache pipeline.
+ *
+ * @param options - Target path, CLI version, cache behavior, and progress callback.
+ * @returns Loaded graph, cache metadata, and the project session (graph, root, indexed HEAD).
+ */
+export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
+  const root = path.resolve(options.targetPath);
+  if (!fs.existsSync(root)) {
+    throw new GraphLoadError(`Path does not exist: ${options.targetPath}`);
+  }
 
-  if (options.persist === true) {
+  const { cacheFacts, indexDir } = prepareGraphCache(options);
+  const headHash = getHeadHash(options.targetPath);
+  const cacheKey = getCacheKey(options.targetPath, { headHash, cliVersion: options.cliVersion });
+
+  const cachedGraph = readCachedGraph(options, indexDir, headHash, cacheKey);
+  const graph = cachedGraph ?? analyzeTarget(options);
+  const fromCache = cachedGraph !== undefined;
+
+  if (!fromCache && options.persist === true) {
     exportGraph(graph, indexDir, headHash, cacheKey);
     emit(options, {
       step: "cache-saved",
@@ -196,5 +202,13 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
     });
   }
 
-  return { graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: false };
+  return {
+    graph,
+    headHash,
+    cacheFacts,
+    indexDir,
+    cacheKey,
+    fromCache,
+    session: { graph, root, indexedHead: headHash },
+  };
 }

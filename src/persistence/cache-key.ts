@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
-import { getFullProgramFileLimit } from "../parser/index.js";
+import { getFullProgramFileLimit } from "../full-program-limit.js";
 
 export const CANONICAL_INDEX_DIR_NAME = ".codebase-intelligence";
 export const LEGACY_INDEX_DIR_NAME = ".code-visualizer";
@@ -70,7 +70,7 @@ function statusEntries(status: string): string[] {
     const firstPath = record.slice(3);
 
     if (code.startsWith("R") || code.startsWith("C")) {
-      const secondPath = parts[i + 1] ?? "";
+      const secondPath = parts[i + 1];
       i++;
       if (!isFingerprintIgnoredPath(firstPath) && !isFingerprintIgnoredPath(secondPath)) entries.push(`${record}\0${secondPath}`);
       continue;
@@ -83,8 +83,6 @@ function statusEntries(status: string): string[] {
 }
 
 function hashFileIfPresent(root: string, relativePath: string): string {
-  if (isFingerprintIgnoredPath(relativePath)) return `${relativePath}:ignored`;
-
   const absolutePath = path.join(root, relativePath);
   try {
     if (!fs.existsSync(absolutePath)) return `${relativePath}:missing`;

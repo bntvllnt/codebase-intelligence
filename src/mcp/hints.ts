@@ -1,4 +1,5 @@
-import { getOperationByMcpTool, type OperationName } from "../operations/index.js";
+import { getOperationByMcpTool } from "../operations/index.js";
+import type { OperationName } from "../operations/types.js";
 
 const OPERATION_HINTS: Record<OperationName, string[]> = {
   overview: [

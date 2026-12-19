@@ -1,8 +1,8 @@
 import type { ContentDriftEvidenceKind, EvidenceRegistry } from "./types.js";
 import { hashId } from "./tokens.js";
 
-function evidenceKey(kind: ContentDriftEvidenceKind, summary: string, file?: string, symbol?: string): string {
-  return hashId([kind, summary, file ?? "", symbol ?? ""]);
+function evidenceKey(kind: ContentDriftEvidenceKind, summary: string, file: string, symbol?: string): string {
+  return hashId([kind, summary, file, symbol ?? ""]);
 }
 
 export function createEvidenceRegistry(): EvidenceRegistry {
@@ -13,7 +13,7 @@ export function addEvidence(
   registry: EvidenceRegistry,
   kind: ContentDriftEvidenceKind,
   summary: string,
-  file?: string,
+  file: string,
   symbol?: string,
 ): string {
   const id = `evidence-${evidenceKey(kind, summary, file, symbol)}`;

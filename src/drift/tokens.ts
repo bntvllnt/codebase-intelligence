@@ -73,8 +73,7 @@ export function stripExtension(file: string): string {
 
 export function basename(file: string): string {
   const normalized = normalizePath(file);
-  const parts = normalized.split("/");
-  return parts[parts.length - 1] ?? normalized;
+  return normalized.slice(normalized.lastIndexOf("/") + 1);
 }
 
 export function dirname(file: string): string {

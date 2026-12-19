@@ -34,19 +34,21 @@ MCP (stdio)                    CLI (terminal/CI)
 ```
 src/
   types/index.ts       <- ALL interfaces (single source of truth)
-  parser/index.ts      <- Parse orchestration + imports/exports/call sites + git churn/test detection
+  parser/index.ts      <- Parse orchestration; one module per fact (extract-imports, extract-exports, call-sites, git-churn, test-matching, ...)
   parser/type-facts.ts <- Type signatures, parameters, consumed/produced shape facts
   parser/duplication.ts <- Function-body clone token extraction
   parser/symbols.ts    <- Symbol inventory + symbol complexity
-  graph/index.ts       <- graphology graph + symbol/type graph + circular dep detection
-  analyzer/index.ts    <- All metric computation
+  graph/index.ts       <- Graph build orchestration (file-graph, call-graph, cycles)
+  analyzer/index.ts    <- Metric orchestration (centrality, file-metrics, modules, forces, entrypoints, symbol-metrics)
   graph-loader/index.ts <- Shared parse/build/analyze/cache pipeline + progress events
-  core/index.ts        <- Shared result computation (MCP + CLI)
-  operations/index.ts  <- Analysis operation descriptors + typed input schemas
-  operations/formatters.ts <- Result-object text formatters for CLI commands
+  core/                <- Shared result computation (MCP + CLI), one module per result
+  operations/index.ts  <- Operation registry: all 26 descriptors by name, CLI command and MCP tool
+  operations/*-ops.ts  <- Descriptor groups (file, symbol, structure, quality, project) + input schemas
+  operations/*-format.ts <- Result-object text formatters per group
+  operations/run.ts    <- parseOperationInput / runOperation, independent of the registry
   duplication/index.ts <- Duplicate family detection + trace evidence
   config/index.ts      <- Config discovery + zod validation
-  rules/index.ts       <- Rules engine + registry (check command + MCP check tool)
+  rules/               <- Rules engine (engine, registry), check (filters, verdict), formats (text, CI/SARIF), rules
   map/index.ts         <- Focused codebase maps + token-bounded context packs
   drift/               <- Content drift scoring, profiles, findings, tokens, and stable evidence
   health/              <- Health score, maintainability, CRAP, coverage lookup, and risk scoring
@@ -63,7 +65,7 @@ src/
   hooks/index.ts       <- Local hook planning/install for the same CI gate
   history/index.ts     <- Local finding history under .codebase-intelligence/
   explain/index.ts     <- Rule explanation surface
-  mcp/index.ts         <- 29 MCP tools for LLM integration
+  mcp/index.ts         <- MCP server: 29 tools (26 operation tools, 2 map views, check), prompts, resources
   mcp/hints.ts         <- Operation-keyed next-step hints for MCP tool responses
   impact/index.ts      <- Symbol-level impact analysis + rename planning
   search/index.ts      <- BM25 search engine
@@ -73,8 +75,11 @@ src/
   persistence/index-dir.ts <- Canonical cache path + legacy .code-visualizer/ migration
   persistence/cache-key.ts <- Cache signature from HEAD, worktree content, CLI version, parser settings
   install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets + skill
-  server/graph-store.ts <- Global graph state (shared by CLI + MCP)
-  cli.ts               <- Entry point, CLI commands + MCP fallback
+  cli.ts               <- Bin entry: runMain(process)
+  cli/main.ts          <- Composition root: process environment, real servers, CLI_COMMANDS
+  cli/program.ts       <- Commander program over an explicit command list; Effect failures -> exit codes
+  cli/commands/        <- Command registrars by topic; commands/index.ts holds CLI_COMMANDS in --help order
+  cli/runtime.ts       <- CliEnvironment / CliRuntime and the Effect action runner
 ```
 
 ## Data Flow
@@ -97,7 +102,7 @@ analyzeGraph(builtGraph, parsedFiles)
        groups, processes, clusters
      }
 
-startMcpServer(codebaseGraph)
+startMcpServer(session: ProjectSession { graph, root, indexedHead })
   -> stdio MCP server with 29 tools, 2 prompts, 3 resources
 
 runOperation(operation, codebaseGraph, input, context)
@@ -136,6 +141,6 @@ Vertical slice through all layers:
 1. **types/index.ts** — Add field to `FileMetrics`, `ParsedFile` / `ParsedExport`, or `SymbolTypeFacts` if extracted at parse time
 2. **parser/index.ts / parser/type-facts.ts / parser/symbols.ts** — Extract raw data from AST or external source (git, filesystem)
 3. **analyzer/index.ts** — Compute derived metric, store in `fileMetrics` map
-4. **operations/index.ts / operations/formatters.ts** — Add or update the operation descriptor, input schema, text formatter, and CLI/MCP mapping
-5. **mcp/index.ts / cli.ts** — Expose via existing adapter or new command/tool
+4. **operations/*-ops.ts / operations/*-format.ts** — Add or update the operation descriptor, input schema, text formatter, and CLI/MCP mapping
+5. **mcp/ / cli/commands/** — Expose via existing adapter or new command/tool (add new registrars to `CLI_COMMANDS`)
 6. **Tests** — Cover parser extraction, analyzer computation, operation descriptor parity, and adapter output

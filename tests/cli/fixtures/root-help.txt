@@ -1,0 +1,57 @@
+Usage: codebase-intelligence [options] [command] [path]
+
+Analyze TypeScript codebases — architecture, dependencies, metrics.
+
+Arguments:
+  path                                         Path to codebase (starts MCP mode)
+
+Options:
+  -V, --version                                output the version number
+  --mcp                                        Start as MCP stdio server (backward compatibility)
+  --index                                      Persist graph index to .codebase-intelligence/
+  --force                                      Re-index even if HEAD unchanged
+  --status                                     Print index status and exit
+  --clean                                      Remove .codebase-intelligence/ and legacy .code-visualizer/ indexes and exit
+  -h, --help                                   display help for command
+
+Commands:
+  overview [options] <path>                    High-level codebase snapshot: files, functions, modules, dependencies
+  hotspots [options] <path>                    Rank files by metric (coupling, pagerank, churn, complexity, blast_radius, ...)
+  file [options] <path> <file>                 Detailed file context: exports, imports, dependents, metrics
+  search [options] <path> <query>              Keyword search across files and symbols (BM25)
+  changes [options] <path>                     Analyze git changes: affected files, symbols, risk metrics
+  dependents [options] <path> <file>           File-level blast radius: direct + transitive dependents
+  modules [options] <path>                     Module architecture: cohesion, cross-module deps, circular deps
+  forces [options] <path>                      Architectural force analysis: tension, bridges, extraction candidates
+  dead-exports [options] <path>                Find unused exports across the codebase
+  opportunities [options] <path>               Rank code quality and refactoring opportunities for AI agents
+  duplicates [options] <path>                  Detect duplicate function families (strict, mild, weak)
+  groups [options] <path>                      Top-level directory groups with aggregate metrics
+  symbol [options] <path> <name>               Function/class context: callers, callees, metrics
+  impact [options] <path> <symbol>             Symbol-level blast radius with depth-grouped impact levels
+  rename [options] <path> <oldName> <newName>  Find all references for rename planning (read-only)
+  processes [options] <path>                   Entry point execution flows through the call graph
+  map [options] <path>                         Focused codebase graph plus token-bounded context pack
+  drift [options] <path>                       Detect file, folder, side-effect, shape, and test placement drift
+  health [options] <path>                      Compute a CI-gateable health score with maintainability, CRAP, coverage, and risk hotspots
+  boundaries [options] <path>                  Evaluate architecture boundary zones and import rules
+  highways [options] <path>                    Find repeated routes that should converge on one canonical path
+  clusters [options] <path>                    Community-detected file clusters (Louvain algorithm)
+  owners [options] <path>                      Group ownership, bus-factor, and risk by owner, package, or directory
+  architecture [options] <path>                Rank extraction, seam, tension, and locality recommendations
+  workspaces [options] <path>                  Detect package workspaces, changed scopes, and cross-package cycles
+  lsp [options] <path>                         Start advisory LSP server or print a diagnostics snapshot
+  watch [options] <path>                       Keep analysis warm while editing; use --once for CI-safe snapshot
+  migrate-config [options] <path>              Generate codebase-intelligence config from supported local analyzer settings
+  hooks [options] <action> [path]              Plan or install local hooks that run the same CI gate
+  history [options] [path]                     Read local finding history stored under .codebase-intelligence/
+  explain [options] <rule>                     Explain a codebase-intelligence rule and how to act on it
+  doctor [options] [path]                      Read-only setup auditor for local, CI, MCP, and coding-agent workflows
+  ci [options] <path>                          Run one PR-friendly quality gate around check, changes, health, and architecture signals
+  init [options] [path]                        Set up AI agents to use codebase-intelligence: write per-agent instruction files (+ optional skill)
+  check [options] <path>                       Run the rules engine and gate on findings
+
+MCP mode:
+  codebase-intelligence <path>  Start MCP stdio server
+
+Try: codebase-intelligence overview ./src

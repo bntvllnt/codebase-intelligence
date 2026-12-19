@@ -1,4 +1,4 @@
-import type { CodebaseGraph, CallConfidence } from "../types/index.js";
+import type { CodebaseGraph, CallConfidence, SymbolNode } from "../types/index.js";
 
 export interface AffectedSymbol {
   file: string;
@@ -39,84 +39,98 @@ function riskForDepth(depth: number): ImpactLevel["risk"] {
   return "MAY NEED TESTING";
 }
 
+/** Deepest caller level that is still collected before the traversal stops. */
+const MAX_IMPACT_DEPTH = 21;
+
+type CallerEntry = { source: string; symbol: string; confidence: CallConfidence };
+
+function matchesSymbolQuery(sym: SymbolNode, query: string): boolean {
+  const fileStem = sym.file.slice(sym.file.lastIndexOf("/") + 1).replace(".ts", "");
+  const classQualified = `${fileStem.charAt(0).toUpperCase()}${fileStem.slice(1)}.${sym.name}`;
+  return (
+    sym.id === query ||
+    sym.name === query ||
+    `${fileStem}::${sym.name}` === query ||
+    classQualified === query
+  );
+}
+
+/** Resolve a query to the ids of the symbol nodes it names; every call-edge endpoint has a symbol node. */
+function resolveTargets(graph: CodebaseGraph, query: string): string[] {
+  return graph.symbolNodes.filter((sym) => matchesSymbolQuery(sym, query)).map((sym) => sym.id);
+}
+
+function buildReverseEdges(graph: CodebaseGraph): Map<string, CallerEntry[]> {
+  const reverseEdges = new Map<string, CallerEntry[]>();
+  for (const edge of graph.callEdges) {
+    const existing = reverseEdges.get(edge.target) ?? [];
+    existing.push({ source: edge.source, symbol: edge.callerSymbol, confidence: edge.confidence });
+    reverseEdges.set(edge.target, existing);
+  }
+  return reverseEdges;
+}
+
+/** The file part of a `file::symbol` call-graph node id (symbol names never contain `::`). */
+function fileOfNodeId(id: string): string {
+  return id.slice(0, id.lastIndexOf("::"));
+}
+
 export function impactAnalysis(graph: CodebaseGraph, symbolQuery: string): ImpactResult {
-  const targetIds: string[] = [];
-  for (const sym of graph.symbolNodes) {
-    const qualifiedName = `${sym.file.split("/").pop()?.replace(".ts", "")}::${sym.name}`;
-    const className = sym.file.split("/").pop()?.replace(".ts", "") ?? "";
-    const classQualified = `${className.charAt(0).toUpperCase()}${className.slice(1)}.${sym.name}`;
-
-    if (
-      sym.id === symbolQuery ||
-      sym.name === symbolQuery ||
-      qualifiedName === symbolQuery ||
-      classQualified === symbolQuery
-    ) {
-      targetIds.push(sym.id);
-    }
-  }
-
-  if (targetIds.length === 0) {
-    for (const edge of graph.callEdges) {
-      if (
-        edge.calleeSymbol === symbolQuery ||
-        edge.target.endsWith(`::${symbolQuery}`)
-      ) {
-        if (!targetIds.includes(edge.target)) {
-          targetIds.push(edge.target);
-        }
-      }
-    }
-  }
-
+  const targetIds = resolveTargets(graph, symbolQuery);
   if (targetIds.length === 0) {
     return { symbol: symbolQuery, levels: [], totalAffected: 0, notFound: true };
   }
 
-  const reverseEdges = new Map<string, Array<{ source: string; confidence: CallConfidence }>>();
-  for (const edge of graph.callEdges) {
-    const existing = reverseEdges.get(edge.target) ?? [];
-    existing.push({ source: edge.source, confidence: edge.confidence });
-    reverseEdges.set(edge.target, existing);
-  }
-
+  const reverseEdges = buildReverseEdges(graph);
   const visited = new Set<string>(targetIds);
   let currentFrontier = [...targetIds];
-  let depth = 0;
   const levels: ImpactLevel[] = [];
 
-  while (currentFrontier.length > 0) {
-    depth++;
+  for (let depth = 1; currentFrontier.length > 0 && depth <= MAX_IMPACT_DEPTH; depth++) {
     const nextFrontier: string[] = [];
     const affected: AffectedSymbol[] = [];
 
     for (const nodeId of currentFrontier) {
-      const callers = reverseEdges.get(nodeId) ?? [];
-      for (const caller of callers) {
+      for (const caller of reverseEdges.get(nodeId) ?? []) {
         if (visited.has(caller.source)) continue;
         visited.add(caller.source);
         nextFrontier.push(caller.source);
-
-        const sym = graph.symbolNodes.find((s) => s.id === caller.source);
-        affected.push({
-          file: sym ? sym.file : caller.source.split("::")[0],
-          symbol: sym ? sym.name : (caller.source.split("::")[1] ?? caller.source),
-          confidence: caller.confidence,
-        });
+        affected.push({ file: fileOfNodeId(caller.source), symbol: caller.symbol, confidence: caller.confidence });
       }
     }
 
     if (affected.length > 0) {
       levels.push({ depth, risk: riskForDepth(depth), affected });
     }
-
     currentFrontier = nextFrontier;
-
-    if (depth > 20) break;
   }
 
   const totalAffected = levels.reduce((sum, l) => sum + l.affected.length, 0);
   return { symbol: symbolQuery, levels, totalAffected };
+}
+
+function collectSymbolReferences(graph: CodebaseGraph, oldName: string): RenameReference[] {
+  return graph.symbolNodes
+    .filter((sym) => sym.name === oldName)
+    .map((sym) => ({ file: sym.file, symbol: sym.name, confidence: "type-resolved" }));
+}
+
+function addCallReferences(graph: CodebaseGraph, oldName: string, references: RenameReference[]): void {
+  for (const edge of graph.callEdges) {
+    if (edge.calleeSymbol !== oldName) continue;
+    const file = fileOfNodeId(edge.source);
+    if (!references.some((r) => r.file === file && r.symbol === oldName)) {
+      references.push({ file, symbol: oldName, confidence: edge.confidence });
+    }
+  }
+}
+
+function addImportReferences(graph: CodebaseGraph, oldName: string, references: RenameReference[]): void {
+  for (const edge of graph.edges) {
+    if (edge.symbols.includes(oldName) && !references.some((r) => r.file === edge.source)) {
+      references.push({ file: edge.source, symbol: oldName, confidence: "text-inferred" });
+    }
+  }
 }
 
 export function renameSymbol(
@@ -125,43 +139,9 @@ export function renameSymbol(
   newName: string,
   dryRun: boolean,
 ): RenameResult {
-  const references: RenameReference[] = [];
-
-  for (const sym of graph.symbolNodes) {
-    if (sym.name === oldName) {
-      references.push({
-        file: sym.file,
-        symbol: sym.name,
-        confidence: "type-resolved",
-      });
-    }
-  }
-
-  for (const edge of graph.callEdges) {
-    if (edge.calleeSymbol === oldName) {
-      const callerSym = graph.symbolNodes.find((s) => s.id === edge.source);
-      const file = callerSym ? callerSym.file : edge.source.split("::")[0];
-      if (!references.some((r) => r.file === file && r.symbol === oldName)) {
-        references.push({
-          file,
-          symbol: oldName,
-          confidence: edge.confidence,
-        });
-      }
-    }
-  }
-
-  for (const edge of graph.edges) {
-    if (edge.symbols.includes(oldName)) {
-      if (!references.some((r) => r.file === edge.source)) {
-        references.push({
-          file: edge.source,
-          symbol: oldName,
-          confidence: "text-inferred",
-        });
-      }
-    }
-  }
+  const references = collectSymbolReferences(graph, oldName);
+  addCallReferences(graph, oldName, references);
+  addImportReferences(graph, oldName, references);
 
   return {
     dryRun,

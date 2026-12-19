@@ -1,10 +1,9 @@
-import path from "path";
 import { parseCodebase } from "../../src/parser/index.js";
 import { buildGraph, type BuiltGraph } from "../../src/graph/index.js";
 import { analyzeGraph } from "../../src/analyzer/index.js";
 import type { ParsedFile, CodebaseGraph } from "../../src/types/index.js";
+import { getFixtureSrcPath } from "./fixture-paths.js";
 
-const FIXTURE_SRC = path.resolve(__dirname, "../fixture-codebase/src");
 
 export interface PipelineResult {
   parsedFiles: ParsedFile[];
@@ -15,18 +14,14 @@ export interface PipelineResult {
 
 let cached: PipelineResult | undefined;
 
-export function getFixtureSrcPath(): string {
-  return FIXTURE_SRC;
-}
-
 export function getFixturePipeline(): PipelineResult {
   if (cached) return cached;
 
-  const parsedFiles = parseCodebase(FIXTURE_SRC);
+  const parsedFiles = parseCodebase(getFixtureSrcPath());
   const builtGraph = buildGraph(parsedFiles);
   const codebaseGraph = analyzeGraph(builtGraph, parsedFiles);
 
-  cached = { parsedFiles, builtGraph, codebaseGraph, fixtureSrcPath: FIXTURE_SRC };
+  cached = { parsedFiles, builtGraph, codebaseGraph, fixtureSrcPath: getFixtureSrcPath() };
   return cached;
 }
 

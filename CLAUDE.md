@@ -14,7 +14,6 @@ src/
   analyzer/index.ts   <- Metrics engine (PageRank, betweenness, cohesion, tension, churn, complexity, blast radius, dead exports)
   mcp/index.ts        <- MCP stdio server (16 tools, 2 prompts, 3 resources)
   mcp/hints.ts        <- Next-step hints for MCP tool responses
-  server/graph-store.ts <- Global graph state (shared by CLI + MCP)
   impact/index.ts     <- Symbol-level impact analysis + rename planning
   search/index.ts     <- BM25 search engine
   process/index.ts    <- Entry point detection + call chain tracing
@@ -22,8 +21,8 @@ src/
   persistence/index.ts <- Graph export/import to .code-visualizer/
   install/index.ts    <- Agent adoption: managed-block engine + per-agent files + skill (init)
   config/index.ts     <- Config discovery + zod validation (codebase-intelligence.json)
-  rules/index.ts      <- Rules engine + registry (check command + MCP check tool)
-  cli.ts              <- CLI entry point (commander)
+  rules/              <- Rules engine + registry, check, formats (check command + MCP check tool)
+  cli.ts              <- Bin entry; cli/ holds the commander program, commands and Effect runtime
 docs/
   architecture.md     <- Pipeline, module map, data flow, design decisions
   data-model.md       <- All TypeScript interfaces with field descriptions

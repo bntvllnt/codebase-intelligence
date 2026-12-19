@@ -1,0 +1,54 @@
+{
+  "floor": 98,
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "tools/**/*.mjs"
+  ],
+  "exclude": [
+    {
+      "category": "tests",
+      "pattern": "**/*.test.ts",
+      "reason": "test files are the measuring instrument, not the code under measurement"
+    },
+    {
+      "category": "fixtures",
+      "pattern": "tests/fixture-codebase/**",
+      "reason": "sample project the analyzer parses as data; never executed"
+    },
+    {
+      "category": "fixtures",
+      "pattern": "tests/loc-fixtures/**",
+      "reason": "line-count inputs the analyzer parses as data; never executed"
+    }
+  ],
+  "unmeasured": [
+    {
+      "category": "generated",
+      "patterns": [
+        "dist/**",
+        "coverage/**"
+      ],
+      "reason": "build and report output, not source"
+    },
+    {
+      "category": "shell",
+      "patterns": [
+        "scripts/*.sh",
+        ".githooks/*"
+      ],
+      "reason": "Istanbul cannot measure shell; each script is exercised by a behavior suite (scripts/test-<name>.sh by default, or the suite named in `suites`), run by pnpm test:scripts or the privacy-guard workflow",
+      "suites": {
+        ".githooks/pre-push": "scripts/test-install-git-hooks.sh"
+      }
+    },
+    {
+      "category": "config",
+      "patterns": [
+        "eslint.config.js",
+        "vitest.config.ts"
+      ],
+      "reason": "tool configuration, evaluated by the tool that reads it"
+    }
+  ]
+}

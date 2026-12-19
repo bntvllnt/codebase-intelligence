@@ -42,21 +42,18 @@ function typeFactTerms(typeFacts: SymbolTypeFacts | undefined): string[] {
   ];
 }
 
-/** Build BM25 search index from a CodebaseGraph */
-export function createSearchIndex(graph: CodebaseGraph): SearchIndex {
-  const documents: SearchDocument[] = [];
+type SymbolEntry = SearchDocument["symbols"][number];
 
-  // Group symbols by file
-  const fileSymbols = new Map<string, Array<{ name: string; type: string; loc: number; typeFacts?: SymbolTypeFacts }>>();
+/** Group graph symbols by file, merging call-graph symbols and their type facts into the node symbols. */
+function groupSymbolsByFile(graph: CodebaseGraph): Map<string, SymbolEntry[]> {
+  const fileSymbols = new Map<string, SymbolEntry[]>();
   for (const node of graph.nodes) {
-    if (node.type === "file") continue;
-    const file = node.parentFile ?? node.path;
-    const existing = fileSymbols.get(file) ?? [];
+    if (node.type === "file" || node.parentFile === undefined) continue;
+    const existing = fileSymbols.get(node.parentFile) ?? [];
     existing.push({ name: node.label, type: node.type, loc: node.loc });
-    fileSymbols.set(file, existing);
+    fileSymbols.set(node.parentFile, existing);
   }
 
-  // Also add from symbolNodes (call graph symbols)
   for (const sym of graph.symbolNodes) {
     const existing = fileSymbols.get(sym.file) ?? [];
     const existingSymbol = existing.find((s) => s.name === sym.name);
@@ -67,40 +64,88 @@ export function createSearchIndex(graph: CodebaseGraph): SearchIndex {
       fileSymbols.set(sym.file, existing);
     }
   }
+  return fileSymbols;
+}
 
-  // Build documents — one per file
-  for (const node of graph.nodes) {
-    if (node.type !== "file") continue;
-    const symbols = fileSymbols.get(node.id) ?? [];
-    const terms = [
-      ...tokenize(node.id),
-      ...tokenize(node.label),
-      ...symbols.flatMap((s) => tokenize(s.name)),
-      ...symbols.flatMap((s) => typeFactTerms(s.typeFacts)),
-    ];
-    documents.push({ file: node.id, symbols, terms });
-  }
+/** One document per file: path, label, symbol names, and type-fact terms. */
+function buildDocuments(graph: CodebaseGraph): SearchDocument[] {
+  const fileSymbols = groupSymbolsByFile(graph);
+  return graph.nodes
+    .filter((node) => node.type === "file")
+    .map((node) => {
+      const symbols = fileSymbols.get(node.id) ?? [];
+      const terms = [
+        ...tokenize(node.id),
+        ...tokenize(node.label),
+        ...symbols.flatMap((s) => tokenize(s.name)),
+        ...symbols.flatMap((s) => typeFactTerms(s.typeFacts)),
+      ];
+      return { file: node.id, symbols, terms };
+    });
+}
 
-  // Compute IDF: log((N - n + 0.5) / (n + 0.5) + 1)
-  const N = documents.length;
+/** Compute IDF: log((N - n + 0.5) / (n + 0.5) + 1) */
+function computeIdf(documents: readonly SearchDocument[]): Pick<SearchIndex, "idf" | "terms"> {
   const df = new Map<string, number>();
   for (const doc of documents) {
-    const unique = new Set(doc.terms);
-    for (const term of unique) {
+    for (const term of new Set(doc.terms)) {
       df.set(term, (df.get(term) ?? 0) + 1);
     }
   }
 
   const idf = new Map<string, number>();
-  const allTerms = new Set<string>();
+  const terms = new Set<string>();
   for (const [term, count] of df) {
-    idf.set(term, Math.log((N - count + 0.5) / (count + 0.5) + 1));
-    allTerms.add(term);
+    idf.set(term, Math.log((documents.length - count + 0.5) / (count + 0.5) + 1));
+    terms.add(term);
   }
+  return { idf, terms };
+}
 
-  const avgDl = documents.reduce((sum, d) => sum + d.terms.length, 0) / Math.max(N, 1);
+/** Build BM25 search index from a CodebaseGraph */
+export function createSearchIndex(graph: CodebaseGraph): SearchIndex {
+  const documents = buildDocuments(graph);
+  const { idf, terms } = computeIdf(documents);
+  const avgDl = documents.reduce((sum, d) => sum + d.terms.length, 0) / Math.max(documents.length, 1);
+  return { documents, idf, avgDl, terms };
+}
 
-  return { documents, idf, avgDl, terms: allTerms };
+const BM25_K1 = 1.5;
+const BM25_B = 0.75;
+
+function termFrequencies(terms: readonly string[]): Map<string, number> {
+  const tf = new Map<string, number>();
+  for (const term of terms) {
+    tf.set(term, (tf.get(term) ?? 0) + 1);
+  }
+  return tf;
+}
+
+function scoreDocument(index: SearchIndex, doc: SearchDocument, queryTerms: readonly string[]): number {
+  const tf = termFrequencies(doc.terms);
+  const dl = doc.terms.length;
+  let docScore = 0;
+
+  for (const qt of queryTerms) {
+    const termIdf = index.idf.get(qt) ?? 0;
+    const termTf = tf.get(qt) ?? 0;
+    if (termTf === 0) continue;
+
+    const numerator = termTf * (BM25_K1 + 1);
+    const denominator = termTf + BM25_K1 * (1 - BM25_B + BM25_B * (dl / index.avgDl));
+    docScore += termIdf * (numerator / denominator);
+  }
+  return docScore;
+}
+
+function scoreSymbols(doc: SearchDocument, queryTerms: readonly string[]): SearchResult["symbols"] {
+  const matched = doc.symbols.map((sym) => {
+    const symTerms = [...tokenize(sym.name), ...typeFactTerms(sym.typeFacts)];
+    return { ...sym, score: queryTerms.filter((qt) => symTerms.includes(qt)).length };
+  }).filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return matched.length > 0 ? matched : doc.symbols.map((s) => ({ ...s, score: 0 }));
 }
 
 /** BM25 search. Returns results sorted by relevance, grouped by file. */
@@ -108,54 +153,29 @@ export function search(index: SearchIndex, query: string, limit = 20): SearchRes
   const queryTerms = tokenize(query);
   if (queryTerms.length === 0) return [];
 
-  const k1 = 1.5;
-  const b = 0.75;
-
   const results: SearchResult[] = [];
-
   for (const doc of index.documents) {
-    // Term frequency map for this document
-    const tf = new Map<string, number>();
-    for (const term of doc.terms) {
-      tf.set(term, (tf.get(term) ?? 0) + 1);
-    }
-
-    const dl = doc.terms.length;
-    let docScore = 0;
-
-    for (const qt of queryTerms) {
-      const termIdf = index.idf.get(qt) ?? 0;
-      const termTf = tf.get(qt) ?? 0;
-      if (termTf === 0) continue;
-
-      const numerator = termTf * (k1 + 1);
-      const denominator = termTf + k1 * (1 - b + b * (dl / index.avgDl));
-      docScore += termIdf * (numerator / denominator);
-    }
-
+    const docScore = scoreDocument(index, doc, queryTerms);
     if (docScore > 0) {
-      // Score individual symbols too
-      const symbolScores = doc.symbols.map((sym) => {
-        const symTerms = [...tokenize(sym.name), ...typeFactTerms(sym.typeFacts)];
-        let symScore = 0;
-        for (const qt of queryTerms) {
-          if (symTerms.includes(qt)) symScore += 1;
-        }
-        return { ...sym, score: symScore };
-      }).filter((s) => s.score > 0)
-        .sort((a, b_s) => b_s.score - a.score);
-
       results.push({
         file: doc.file,
         score: Math.round(docScore * 1000) / 1000,
-        symbols: symbolScores.length > 0
-          ? symbolScores
-          : doc.symbols.map((s) => ({ ...s, score: 0 })),
+        symbols: scoreSymbols(doc, queryTerms),
       });
     }
   }
 
-  return results.sort((a, b_r) => b_r.score - a.score).slice(0, limit);
+  return results.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+function prefixSimilarity(indexTerm: string, queryTerms: readonly string[]): number {
+  let best = 0;
+  for (const qt of queryTerms) {
+    if (indexTerm.startsWith(qt) || qt.startsWith(indexTerm)) {
+      best = Math.max(best, Math.min(qt.length, indexTerm.length) / Math.max(qt.length, indexTerm.length));
+    }
+  }
+  return best;
 }
 
 /** Get suggestion alternatives when search returns no results */
@@ -163,22 +183,10 @@ export function getSuggestions(index: SearchIndex, query: string, maxSuggestions
   const queryTerms = tokenize(query);
   if (queryTerms.length === 0) return [];
 
-  // Find terms in the index that are similar (prefix match or edit distance)
   const scored: Array<{ term: string; score: number }> = [];
-
   for (const indexTerm of index.terms) {
-    let bestScore = 0;
-    for (const qt of queryTerms) {
-      // Prefix match
-      if (indexTerm.startsWith(qt) || qt.startsWith(indexTerm)) {
-        const overlap = Math.min(qt.length, indexTerm.length);
-        const maxLen = Math.max(qt.length, indexTerm.length);
-        bestScore = Math.max(bestScore, overlap / maxLen);
-      }
-    }
-    if (bestScore > 0.3) {
-      scored.push({ term: indexTerm, score: bestScore });
-    }
+    const score = prefixSimilarity(indexTerm, queryTerms);
+    if (score > 0.3) scored.push({ term: indexTerm, score });
   }
 
   return scored
