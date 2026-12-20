@@ -11,6 +11,9 @@ import { maxNewSchema, minScoreSchema } from "./gates.js";
  */
 const warnedConfigFiles = new Set<string>();
 
+const PATH_EXPECTED = { error: "expected a non-empty path" };
+const TOLERANCE_EXPECTED = { error: "expected a non-negative number" };
+
 function warnDeprecatedKeys(config: z.infer<typeof configSchema>, configPath: string | null): void {
   if (config.ci?.tolerance === undefined) return;
   const key = configPath ?? "";
@@ -124,14 +127,14 @@ const configSchema = z
       })
       .strict()
       .optional(),
-    baseline: z.string({ error: "expected a non-empty path" }).min(1, { error: "expected a non-empty path" }).optional(),
+    baseline: z.string(PATH_EXPECTED).min(1, PATH_EXPECTED).optional(),
     ci: z
       .object({
         gate: z.enum(["all", "new-only"]).optional(),
         failOn: z.enum(["error", "warn", "never"]).optional(),
         maxWarnings: z.number().optional(),
         maxNew: maxNewSchema.optional(),
-        tolerance: z.number({ error: "expected a non-negative number" }).min(0, { error: "expected a non-negative number" }).optional(),
+        tolerance: z.number(TOLERANCE_EXPECTED).min(0, TOLERANCE_EXPECTED).optional(),
         base: z.string().optional(),
         minScore: minScoreSchema.optional(),
         production: z.boolean().optional(),

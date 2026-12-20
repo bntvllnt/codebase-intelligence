@@ -76,7 +76,6 @@ const INVALID_INPUTS: readonly InvalidInput[] = [
       writeRaw(dir, "locked-baseline.json", JSON.stringify({ fingerprints: [] }));
       const file = join(dir, "locked-baseline.json");
       fs.chmodSync(file, 0o000);
-      // A user who can still read a mode-000 file (root) cannot build this case: fail loudly rather than skip.
       expect(() => fs.readFileSync(file), "this case needs a user that mode 000 locks out (not root)").toThrow();
       return ["--baseline", "locked-baseline.json"];
     },

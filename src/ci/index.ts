@@ -157,7 +157,7 @@ function readFingerprints(parsed: unknown): BaselineRead {
  * Read the baseline file named by a flag or the config. A baseline that cannot be used is an error,
  * never an empty baseline: an empty one would let every known finding fail the gate again, or hide
  * that the file was never read. An empty list is valid and matches nothing.
- * @throws {ConfigError} when the file is missing, is not a file, is not JSON, has no fingerprint list, or has any invalid entry.
+ * @throws {ConfigError} when the file is missing, is not a file, is not readable, is not JSON, has no fingerprint list, or has any invalid entry.
  */
 function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): AppliedBaseline {
   const label = baseline.source === "flag" ? "--baseline" : "baseline (config)";

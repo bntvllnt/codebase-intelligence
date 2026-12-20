@@ -126,8 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`ci.tolerance` stays valid and is deprecated** (see Changed). It was documented as a
     percent growth allowance and never read; percent of what, and net or new growth, has no
     single safe meaning next to a baseline, so it still does nothing.
-  - **`--baseline <missing file>` and a config `baseline` pointing at a missing, non-JSON,
-    wrongly shaped or partly invalid file now exit 2** instead of acting like an empty
+  - **`--baseline <missing file>` and a config `baseline` pointing at a missing, unreadable,
+    non-JSON, wrongly shaped or partly invalid file now exit 2** instead of acting like an empty
     baseline, hiding an invalid entry, or crashing with exit 3. A baseline such as
     `{"fingerprints":[<real fingerprint>,123]}` used to report PASS with the finding ignored. `ci --comment <other than markdown>` and `ci --all --new-only` exit 2
     instead of being silently ignored.
