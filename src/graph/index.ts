@@ -27,6 +27,7 @@ export function buildGraph(files: ParsedFile[]): BuiltGraph {
       label: path.basename(file.relativePath),
       loc: file.loc,
       module,
+      exports: file.exports.map(({ name, type, loc, typeFacts }) => ({ name, type, loc, typeFacts })),
     };
 
     graph.addNode(file.relativePath, {

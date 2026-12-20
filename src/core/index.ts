@@ -195,9 +195,8 @@ export function computeFileContext(
 
   const nodeById = buildNodeById(graph);
   const node = nodeById.get(filePath);
-  const fileExports = graph.symbolNodes
-    .filter((symbol) => symbol.file === filePath && symbol.isExported !== false)
-    .map((symbol) => ({ name: symbol.name, type: symbol.type, loc: symbol.loc, typeFacts: symbol.typeFacts }));
+  const exported = node?.exports ?? graph.symbolNodes.filter((symbol) => symbol.file === filePath && symbol.isExported !== false);
+  const fileExports = exported.map(({ name, type, loc, typeFacts }) => ({ name, type, loc, typeFacts }));
 
   const imports = graph.edges
     .filter((e) => e.source === filePath)

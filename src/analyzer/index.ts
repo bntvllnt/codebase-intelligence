@@ -27,6 +27,7 @@ import { cloudGroup } from "../cloud-group.js";
 import { traceProcesses } from "../process/index.js";
 import { detectCommunities } from "../community/index.js";
 import { getFullProgramFileLimit } from "../parser/index.js";
+import { collectConsumedExports } from "./consumed-exports.js";
 
 export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): CodebaseGraph {
   const { graph, nodes, edges } = built;
@@ -44,27 +45,7 @@ export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): Cod
     }
   }
   const packageEntrypoints = detectPackageEntrypoints(parsedFiles);
-
-  // Build set of all consumed symbols (for dead export detection)
-  const consumedSymbols = new Map<string, Set<string>>();
-  for (const edge of edges) {
-    const existing = consumedSymbols.get(edge.target) ?? new Set<string>();
-    for (const sym of edge.symbols) existing.add(sym);
-    consumedSymbols.set(edge.target, existing);
-  }
-
-  // Also count symbols consumed via call graph (includes same-file calls)
-  for (const callEdge of built.callEdges) {
-    const sepIdx = callEdge.target.indexOf("::");
-    if (sepIdx === -1) continue;
-    const targetFile = callEdge.target.substring(0, sepIdx);
-    // Normalize: class method "AuthService.validate" → class name "AuthService"
-    const rawSymbol = callEdge.calleeSymbol;
-    const consumedName = rawSymbol.includes(".") ? rawSymbol.split(".")[0] : rawSymbol;
-    const existing = consumedSymbols.get(targetFile) ?? new Set<string>();
-    existing.add(consumedName);
-    consumedSymbols.set(targetFile, existing);
-  }
+  const consumedSymbols = collectConsumedExports(built, parsedByPath);
 
   // Core metrics
   const pageRanks = computePageRank(graph);
@@ -81,8 +62,10 @@ export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): Cod
     const btwn = betweennessScores.get(node.id) ?? 0;
 
     const parsed = parsedByPath.get(node.id);
-    const avgComplexity = parsed && parsed.exports.length > 0
-      ? parsed.exports.reduce((sum, e) => sum + e.complexity, 0) / parsed.exports.length
+    // Re-exports have zero recorded complexity because their bodies live elsewhere.
+    const localFunctions = parsed?.exports.filter((exp) => exp.type === "function" && exp.complexity > 0) ?? [];
+    const avgComplexity = localFunctions.length > 0
+      ? localFunctions.reduce((sum, exp) => sum + exp.complexity, 0) / localFunctions.length
       : 1;
     const avgCognitiveComplexity = parsed && parsed.exports.length > 0
       ? parsed.exports.reduce((sum, e) => sum + (e.cognitiveComplexity ?? e.complexity), 0) / parsed.exports.length
@@ -122,7 +105,7 @@ export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): Cod
 
   // Blast radius: BFS transitive dependents per file
   for (const node of fileNodes) {
-    const visited = new Set<string>();
+    const visited = new Set([node.id]);
     const queue = [node.id];
     while (queue.length > 0) {
       const current = queue.shift();
@@ -135,7 +118,7 @@ export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): Cod
       }
     }
     const metrics = fileMetrics.get(node.id);
-    if (metrics) metrics.blastRadius = visited.size;
+    if (metrics) metrics.blastRadius = visited.size - 1;
   }
 
   // Module metrics
@@ -180,7 +163,7 @@ export function analyzeGraph(built: BuiltGraph, parsedFiles?: ParsedFile[]): Cod
     forceAnalysis,
     stats: {
       totalFiles: fileNodes.length,
-      totalFunctions: nodes.filter((n) => n.type === "function" || n.type === "class").length,
+      totalFunctions: nodes.filter((n) => n.type === "function").length,
       totalDependencies: edges.length,
       circularDeps,
       analysisMode,
