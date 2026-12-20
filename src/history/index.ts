@@ -1,67 +1,83 @@
-import fs from "fs";
-import path from "path";
-import type { CheckResult } from "../types/index.js";
+import type { CiOptions, CiResult } from "../ci/index.js";
+import type {
+  CheckObservation,
+  CodebaseGraph,
+  FindingHistoryEntry,
+  FindingHistoryEntryV2,
+  FindingHistoryResult,
+} from "../types/index.js";
+import { compareEntries } from "./compare.js";
+import { parseHistoryEntry } from "./schema.js";
+import { buildHistoryEntry } from "./snapshot.js";
+import { appendHistoryItem, historyFilePath, readHistoryFile, type HistoryRead } from "./store.js";
 
-export interface FindingHistoryEntry {
-  timestamp: string;
-  verdict: CheckResult["verdict"];
-  summary: CheckResult["summary"];
-  fingerprints: string[];
+export interface HistoryRecordInput {
+  rootDir: string;
+  toolVersion: string;
+  graph: CodebaseGraph;
+  ci: CiResult;
+  options: CiOptions;
 }
 
-export interface FindingHistoryResult {
-  path: string;
-  entries: FindingHistoryEntry[];
-  trend: {
-    previous?: number;
-    current?: number;
-    delta?: number;
+export interface HistoryRecording {
+  /** Pass to `runCi` as `options.observe` so the recorder sees the scope the check actually applied. */
+  observe: (observation: CheckObservation) => void;
+  /** Append a schema 2 entry for the finished run, then return the updated history. */
+  record: (input: HistoryRecordInput) => FindingHistoryResult;
+}
+
+/** Opt-in recorder for `ci --history`. `record` needs `observe` to have run first (`runCi` does that). */
+export function createHistoryRecording(): HistoryRecording {
+  let observed: CheckObservation | undefined;
+  return {
+    observe: (observation) => {
+      observed = observation;
+    },
+    record: (input) => {
+      const observation = observed;
+      if (!observation) throw new Error("history recording needs runCi to be called with this recorder's observe");
+      const entry = buildHistoryEntry({ ...input, observation });
+      const { movedAside } = appendHistoryItem(historyFilePath(input.rootDir), entry);
+      const result = readFindingHistory(input.rootDir);
+      if (movedAside) result.warnings.push(`existing history was unreadable and was moved to ${movedAside}; a new history was started`);
+      return result;
+    },
   };
-  summary: string;
 }
 
-function historyPath(rootDir: string): string {
-  return path.join(rootDir, ".codebase-intelligence", "history.json");
-}
-
-function readEntries(file: string): FindingHistoryEntry[] {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-    return Array.isArray(parsed) ? parsed.filter((item): item is FindingHistoryEntry => item !== null && typeof item === "object" && "timestamp" in item) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function recordFindingHistory(rootDir: string, result: CheckResult): FindingHistoryResult {
-  const file = historyPath(rootDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const entries = readEntries(file);
-  entries.push({
-    timestamp: new Date().toISOString(),
-    verdict: result.verdict,
-    summary: result.summary,
-    fingerprints: result.findings.map((finding) => finding.fingerprint).sort(),
+function usableEntries(items: readonly unknown[]): Array<FindingHistoryEntry | FindingHistoryEntryV2> {
+  return items.flatMap((item) => {
+    const entry = parseHistoryEntry(item);
+    return entry ? [entry] : [];
   });
-  fs.writeFileSync(file, `${JSON.stringify(entries, null, 2)}\n`);
-  return readFindingHistory(rootDir);
 }
 
+/** Read `.codebase-intelligence/history.json` and compare the latest entry with the one before it. */
 export function readFindingHistory(rootDir: string): FindingHistoryResult {
-  const file = historyPath(rootDir);
-  const entries = readEntries(file);
-  const previous = entries.at(-2)?.fingerprints.length;
-  const current = entries.at(-1)?.fingerprints.length;
+  const file = historyFilePath(rootDir);
+  const warnings: string[] = [];
+  let stored: HistoryRead = { items: [], problem: null };
+  try {
+    stored = readHistoryFile(file);
+  } catch (error) {
+    warnings.push(error instanceof Error ? error.message : String(error));
+  }
+  const { items, problem } = stored;
+  const entries = usableEntries(items);
+  const skipped = items.length - entries.length;
+  if (problem !== null) warnings.push(`history file is ${problem}; it was left untouched and the next \`ci --history\` run will move it aside`);
+  if (skipped > 0) warnings.push(`${String(skipped)} stored item(s) were not readable and were ignored (left untouched in the file)`);
+  const previousEntry = entries.at(-2);
+  const latestEntry = entries.at(-1);
+  const previous = previousEntry?.fingerprints.length;
+  const current = latestEntry?.fingerprints.length;
   const delta = previous !== undefined && current !== undefined ? current - previous : undefined;
   return {
     path: file,
     entries,
     trend: { previous, current, delta },
     summary: entries.length === 0 ? "No local finding history yet." : `${String(entries.length)} run(s), latest finding count ${String(current ?? 0)}.`,
+    comparison: previousEntry && latestEntry ? compareEntries(previousEntry, latestEntry) : null,
+    warnings,
   };
-}
-
-export function formatFindingHistoryText(result: FindingHistoryResult): string {
-  const delta = result.trend.delta === undefined ? "n/a" : String(result.trend.delta);
-  return `${result.summary}\npath=${result.path}\ndelta=${delta}`;
 }

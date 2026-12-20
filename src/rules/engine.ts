@@ -50,7 +50,8 @@ export function normalizeSeverity(value: Severity | 0 | 1 | 2): Severity {
   return value;
 }
 
-function resolveSetting(
+/** Effective severity and options of one rule after applying its config setting over the rule default. */
+export function resolveSetting(
   setting: RuleSetting | undefined,
   fallback: Severity,
 ): { severity: Severity; options: Record<string, unknown> | undefined } {

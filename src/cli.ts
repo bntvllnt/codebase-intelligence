@@ -17,12 +17,13 @@ import { Command } from "commander";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
 import { startMcpServer } from "./mcp/index.js";
-import { runCi, formatCiResult, type CiFormat } from "./ci/index.js";
+import { runCi, formatCiResult, type CiFormat, type CiOptions as CiRunOptions } from "./ci/index.js";
 import { parseCountFlag, parseScoreFlag, type FlagParse } from "./cli-args.js";
 import { runDoctor, formatDoctorText, type DoctorAgent, type DoctorProfile } from "./doctor/index.js";
 import { explainRule, formatRuleExplanationText } from "./explain/index.js";
 import { installHooks, formatHooksText } from "./hooks/index.js";
-import { readFindingHistory, recordFindingHistory, formatFindingHistoryText } from "./history/index.js";
+import { formatFindingHistoryText } from "./history/format.js";
+import { createHistoryRecording, readFindingHistory } from "./history/index.js";
 import { startLspServer } from "./lsp/index.js";
 import { migrateConfig, formatConfigMigrationText } from "./migration/index.js";
 import { computeWatchSnapshot, formatWatchSnapshotText, startWatch } from "./watch/index.js";
@@ -1105,7 +1106,7 @@ program
 
 program
   .command("history")
-  .description("Read local finding history stored under .codebase-intelligence/")
+  .description("Compare the latest two recorded runs from local history under .codebase-intelligence/")
   .argument("[path]", "Repo root (default: current directory)", ".")
   .option("--json", "Output as JSON")
   .action((targetPath: string, options: HistoryOptions) => {
@@ -1231,7 +1232,8 @@ program
     try {
       const rootDir = path.resolve(targetPath);
       const { graph } = loadGraph(targetPath, forceOption(options));
-      const result = runCi(graph, rootDir, {
+      const recording = options.history ? createHistoryRecording() : undefined;
+      const ciOptions: CiRunOptions = {
         configPath: options.config,
         base: options.base,
         newOnly: options.all === true ? false : true,
@@ -1246,9 +1248,18 @@ program
         changedSince: options.changedSince,
         diffFile: options.diffFile,
         changedWorkspaces: options.changedWorkspaces,
-      });
+        observe: recording?.observe,
+      };
+      const result = runCi(graph, rootDir, ciOptions);
 
-      if (options.history) recordFindingHistory(rootDir, result.check);
+      if (recording) {
+        try {
+          const history = recording.record({ rootDir, toolVersion: pkg.version, graph, ci: result, options: ciOptions });
+          for (const warning of history.warnings) process.stderr.write(`Warning: ${warning}\n`);
+        } catch (err) {
+          process.stderr.write(`Warning: could not record history: ${err instanceof Error ? err.message : String(err)}\n`);
+        }
+      }
       const rendered = formatCiResult(result, format, options.summary);
       if (options.output) fs.writeFileSync(path.resolve(rootDir, options.output), `${rendered}\n`);
       else output(rendered);

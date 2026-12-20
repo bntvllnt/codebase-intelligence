@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import type { CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
+import type { CheckObservation, CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
 import { computeChanges } from "../core/index.js";
 import { computeHealth, type HealthResult } from "../health/index.js";
 import { runCheck } from "../rules/check.js";
@@ -35,6 +35,8 @@ export interface CiOptions {
   changedSince?: string;
   diffFile?: string;
   changedWorkspaces?: boolean;
+  /** Receives the effective config and applied scope of the check run, for local history. */
+  observe?: (observation: CheckObservation) => void;
 }
 
 export interface CiGate {
@@ -60,7 +62,8 @@ export interface CiResult {
   };
 }
 
-function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
+/** Fingerprints a baseline file lists; empty when no baseline is given or the file is missing. */
+export function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
   if (!baselinePath) return new Set<string>();
   const resolved = path.resolve(rootDir, baselinePath);
   if (!fs.existsSync(resolved)) return new Set<string>();
@@ -114,6 +117,7 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     changedSince: options.changedSince,
     diffFile: options.diffFile,
     baseline: baselineFingerprints(rootDir, options.baseline),
+    observe: options.observe,
   });
   const health = computeHealth(graph, { minScore: options.minScore ?? 0 }, { rootDir });
   const changes = computeChanges(graph, "all", rootDir);

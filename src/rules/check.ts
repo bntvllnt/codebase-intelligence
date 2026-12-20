@@ -2,7 +2,9 @@ import { execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import type {
+  CheckObservation,
   CheckResult,
+  CheckScope,
   CheckSummary,
   CheckSuppression,
   CodebaseGraph,
@@ -139,7 +141,8 @@ function toPosix(p: string): string {
   return p.split(path.sep).join("/");
 }
 
-function isTestOrDevPath(file: string): boolean {
+/** True for test, story and declaration paths that `--production` drops from the check. */
+export function isTestOrDevPath(file: string): boolean {
   const normalized = toPosix(file);
   return normalized.includes("__tests__/")
     || normalized.includes("/tests/")
@@ -183,6 +186,8 @@ function withActions(findings: Finding[]): Finding[] {
 interface CheckOptions extends ConfigOverrides {
   /** Fingerprints of known findings to drop. The verdict is computed from what remains. */
   baseline?: ReadonlySet<string>;
+  /** Called once with the effective config and the scope actually applied, after any fallback to a full check. */
+  observe?: (observation: CheckObservation) => void;
 }
 
 /**
@@ -233,18 +238,23 @@ export function runCheck(
   const engineResult = runEngineWithSuppressions(ctx, ALL_RULES, config);
   let findings = engineResult.findings;
   let suppressions = engineResult.suppressions;
+  const fellBack: CheckScope["fellBack"] = [];
+  let keptFiles: Set<string> | null = null;
 
   if (config.ci?.gate === "new-only") {
     const base = config.ci.base;
     if (!base) {
       process.stderr.write("Warning: gate 'new-only' requires a base ref (--base); running full check.\n");
+      fellBack.push("new-only");
     } else {
       const changed = changedFilesSince(resolvedRoot, base);
       if (changed === null) {
         process.stderr.write(`Warning: could not diff against '${base}'; running full check.\n`);
+        fellBack.push("new-only");
       } else {
         findings = findings.filter((f) => changed.has(toPosix(f.file)));
         suppressions = suppressions.filter((suppression) => changed.has(toPosix(suppression.file)));
+        keptFiles = changed;
       }
     }
   }
@@ -256,13 +266,18 @@ export function runCheck(
       : null;
   if (overrides?.diffFile && diffRanges === null) {
     process.stderr.write(`Warning: could not read diff file '${overrides.diffFile}'; running full check.\n`);
+    fellBack.push("diff-file");
   }
   if (overrides?.changedSince && diffRanges === null) {
     process.stderr.write(`Warning: could not diff against '${overrides.changedSince}'; running full check.\n`);
+    fellBack.push("changed-since");
   }
   if (diffRanges) {
     findings = findings.filter((f) => findingInRanges(f, diffRanges));
     suppressions = suppressions.filter((suppression) => suppressionsInRanges(suppression, diffRanges));
+    const rangedFiles = [...diffRanges.keys()];
+    const narrowedBy = keptFiles;
+    keptFiles = new Set(narrowedBy ? rangedFiles.filter((file) => narrowedBy.has(file)) : rangedFiles);
   }
 
   if (config.ci?.production === true) {
@@ -277,6 +292,18 @@ export function runCheck(
   findings = withActions(findings);
   const summary = summarize(findings, suppressions);
   const verdict = computeVerdict(summary, config);
+  overrides?.observe?.({
+    config,
+    scope: {
+      gate: config.ci?.gate === "new-only" ? "new-only" : "all",
+      base: config.ci?.gate === "new-only" ? config.ci.base ?? null : null,
+      changedSince: overrides.changedSince ?? null,
+      diffFile: overrides.diffFile !== undefined,
+      production: config.ci?.production === true,
+      fellBack,
+      files: keptFiles ? [...keptFiles].sort() : null,
+    },
+  });
   return {
     findings,
     suppressions,

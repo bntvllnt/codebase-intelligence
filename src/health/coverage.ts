@@ -1,7 +1,6 @@
 import fs from "fs";
 import path from "path";
-
-export type CoverageSource = "istanbul" | "static-tests";
+import type { CoverageSource } from "../types/index.js";
 
 export interface CoverageLookup {
   source: CoverageSource;
