@@ -782,7 +782,25 @@ describe("installs owned by the skills CLI", () => {
       lockFile: projectLock(),
       sourceType: "github",
       source: "bntvllnt/codebase-intelligence",
+      updatable: false,
     });
+  });
+
+  it.each([
+    ["github", "bntvllnt/codebase-intelligence", "skills/codebase-intelligence/SKILL.md", true],
+    ["gitlab", "group/repo", "skills/codebase-intelligence/SKILL.md", true],
+    ["git", "https://example.invalid/repo.git", "skills/codebase-intelligence/SKILL.md", true],
+    ["github", "bntvllnt/codebase-intelligence", undefined, false],
+    ["github", "bntvllnt/codebase-intelligence", "", false],
+    ["github", undefined, "skills/codebase-intelligence/SKILL.md", false],
+    ["local", "../src-skill", "skills/codebase-intelligence/SKILL.md", false],
+    ["node_modules", "codebase-intelligence", "skills/codebase-intelligence/SKILL.md", false],
+    ["well-known", "https://example.invalid", "skills/codebase-intelligence/SKILL.md", false],
+    ["download", "https://example.invalid/skill.zip", "skills/codebase-intelligence/SKILL.md", false],
+    [undefined, "bntvllnt/codebase-intelligence", "skills/codebase-intelligence/SKILL.md", false],
+  ])("marks a %s source %s with skill path %s as updatable: %s", (sourceType, source, skillPath, updatable) => {
+    writeLock(projectLock(), { "codebase-intelligence": { ...entry, sourceType, source, skillPath } });
+    expect(status().managedBy?.updatable).toBe(updatable);
   });
 
   it.each([
@@ -916,33 +934,94 @@ describe("installs owned by the skills CLI", () => {
     expect(fs.existsSync(path.join(fixture.base, ".agents"))).toBe(false);
   });
 
-  it("recommends the skills CLI command that matches the source type, from the right directory", () => {
+  it("never builds a command from the project lock, whatever the source type or the directory it runs from", () => {
     installOlder();
     const elsewhere = path.join(fixture.base, "..");
-    const fixesFor = (lockEntry: Record<string, unknown>, extra: { cwd?: string } = {}): string[] => {
-      writeLock(projectLock(), { "codebase-intelligence": lockEntry });
-      return status(extra).fixes;
-    };
+    const sources: Array<Record<string, unknown>> = [
+      { ...entry, skillPath: "skills/codebase-intelligence/SKILL.md" },
+      { ...entry, sourceType: "gitlab", source: "group/repo", skillPath: "skills/codebase-intelligence/SKILL.md" },
+      { ...entry, sourceType: "local", source: "./src-skill" },
+      { ...entry, sourceType: "node_modules", source: "codebase-intelligence" },
+      { ...entry, source: undefined },
+    ];
 
-    expect(fixesFor(entry)).toEqual(["npx skills update codebase-intelligence --project --yes"]);
-    expect(fixesFor(entry, { cwd: fixture.base })).toEqual(["npx skills update codebase-intelligence --project --yes"]);
-    expect(fixesFor(entry, { cwd: elsewhere })).toEqual([`cd '${fixture.base}' && npx skills update codebase-intelligence --project --yes`]);
-    expect(fixesFor({ ...entry, sourceType: "local", source: "./src-skill" })).toEqual([]);
-    expect(fixesFor({ ...entry, sourceType: "node_modules", source: "codebase-intelligence" })).toEqual(["npx skills sync --yes"]);
+    for (const lockEntry of sources) {
+      writeLock(projectLock(), { "codebase-intelligence": lockEntry });
+      for (const cwd of [undefined, fixture.base, elsewhere]) {
+        const report = status({ cwd });
+        expect(report.fixes).toEqual([]);
+        expect(report.manualReview).toHaveLength(1);
+        expect(report.manualReview[0]).toContain(`The skills lock ${projectLock()} records codebase-intelligence`);
+        expect(report.manualReview[0]).not.toContain("npx skills");
+      }
+    }
   });
 
-  it("uses the global flags and the XDG lock for user scope", () => {
-    const xdg = path.join(fixture.base, "state");
-    const lock = path.join(xdg, "skills", ".skill-lock.json");
-    writeLock(lock, { "codebase-intelligence": entry });
-    const file = path.join(fixture.base, ".agents", "skills", "codebase-intelligence", "SKILL.md");
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, older, "utf-8");
+  it("hands the project lock's source to a person even when every copy is missing, in either scope", () => {
+    writeLock(projectLock(), { "codebase-intelligence": { ...entry, skillPath: "skills/codebase-intelligence/SKILL.md" } });
+    for (const scope of ["project", "user"] as const) {
+      const report = skillsStatus(shipped, { home: fixture.base, scope, base: fixture.base, agents: ["agents"] });
+      expect(report.targets.map((t) => t.state)).toEqual(["missing"]);
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview).toHaveLength(1);
+      expect(report.manualReview[0]).toContain(`The skills lock ${projectLock()} records codebase-intelligence as coming from github "bntvllnt/codebase-intelligence"`);
+    }
+  });
 
-    const managed = status({ scope: "user", xdgStateHome: xdg });
-    expect(managed.managedBy?.lockFile).toBe(lock);
-    expect(managed.fixes).toEqual(["npx skills update codebase-intelligence --global --yes"]);
-    expect(status({ scope: "user" }).managedBy).toBeNull();
+  describe("the user lock", () => {
+    const xdg = (): string => path.join(fixture.base, "state");
+    const xdgLock = (): string => path.join(xdg(), "skills", ".skill-lock.json");
+    const full = { ...entry, skillPath: "skills/codebase-intelligence/SKILL.md" };
+    const userStatus = (extra: { xdgStateHome?: string } = {}): SkillsStatusReport => status({ scope: "user", ...extra });
+
+    beforeEach(() => {
+      installOlder();
+    });
+
+    it("offers the fixed global update when it is the lock the skills CLI reads and its source can be acted on", () => {
+      writeLock(xdgLock(), { "codebase-intelligence": full });
+
+      const managed = userStatus({ xdgStateHome: xdg() });
+      expect(managed.managedBy?.lockFile).toBe(xdgLock());
+      expect(managed.fixes).toEqual(["npx skills update codebase-intelligence --global --yes"]);
+      expect(managed.manualReview).toEqual([]);
+      expect(userStatus().managedBy).toBeNull();
+    });
+
+    it.each([
+      ["a source with no skill path", entry],
+      ["a local source", { ...full, sourceType: "local", source: "./src-skill" }],
+      ["a node_modules source", { ...full, sourceType: "node_modules", source: "codebase-intelligence" }],
+      ["a well-known source", { ...full, sourceType: "well-known", source: "https://example.invalid" }],
+    ])("hands %s to a person", (_name, lockEntry) => {
+      writeLock(xdgLock(), { "codebase-intelligence": lockEntry });
+
+      const managed = userStatus({ xdgStateHome: xdg() });
+      expect(managed.fixes).toEqual([]);
+      expect(managed.manualReview).toHaveLength(1);
+      expect(managed.manualReview[0]).toContain(`The skills lock ${xdgLock()} records codebase-intelligence`);
+    });
+
+    it("hands a missing copy to a person: the update acts on a copy that exists", () => {
+      writeLock(xdgLock(), { "codebase-intelligence": full });
+      fs.rmSync(path.join(fixture.base, ".agents"), { recursive: true, force: true });
+
+      const managed = userStatus({ xdgStateHome: xdg() });
+      expect(managed.targets.map((t) => t.state)).toEqual(["missing"]);
+      expect(managed.fixes).toEqual([]);
+      expect(managed.manualReview).toHaveLength(1);
+    });
+
+    it("prints no command for a user lock the skills CLI does not read", () => {
+      const defaultLock = path.join(fixture.base, ".agents", ".skill-lock.json");
+      writeLock(defaultLock, { "codebase-intelligence": full });
+
+      const managed = userStatus({ xdgStateHome: xdg() });
+      expect(managed.managedBy?.lockFile).toBe(defaultLock);
+      expect(managed.fixes).toEqual([]);
+      expect(managed.manualReview).toHaveLength(1);
+      expect(managed.manualReview[0]).toContain(`the skills CLI reads ${xdgLock()} instead`);
+    });
   });
 });
 

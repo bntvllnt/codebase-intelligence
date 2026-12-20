@@ -48,8 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Two canaries carry commit SHAs, have no order, and stay `outdated`.
   - Installs made with the Vercel `skills` CLI are detected from its lock files
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
-    reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and
-    only `upgrade --force` rewrites them.
+    reported as `managedBy`, and left alone; `status` prints the `npx skills …` command only
+    for an outdated copy the user lock owns (see below), and only `upgrade --force` rewrites them.
   - Which locks apply follows the directory of the copy, not the scope: under the home
     directory (compared by real path) every command, in either scope, reads
     `<home>/skills-lock.json`, the user lock the skills CLI reads in this environment and the
@@ -70,10 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     every write, `fixes` is empty, the problem is the first `manualReview` entry, and only
     `upgrade --force` overrides it. A valid empty map, other skills only and a missing file
     stay "not managed".
-  - No printed command is built from what a lock says. A `local` source, or a global copy that
-    must be re-added, is a `manualReview` item that shows the source as quoted data; the
-    `fixes` that remain are the fixed `npx skills update … --project|--global --yes`,
-    `npx skills install` and `npx skills sync --yes`.
+  - No printed command is built from what a lock says, and nothing is run on the strength of a
+    repository file. A project `skills-lock.json` is part of the repository, so an install it owns
+    always gets a `manualReview` item that shows the recorded source as quoted data, never
+    `npx skills update`, `install` or `sync`, even when every copy is missing and whichever scope
+    you ran in. The user lock is the person's own: when it is the lock the skills CLI reads and
+    records a `github`, `gitlab` or `git` source with a `skillPath` (`managedBy.updatable`),
+    an outdated copy gets the fixed `npx skills update codebase-intelligence --global --yes`. A
+    `local` or `node_modules` source, a `well-known` or `download` source, a source without
+    `skillPath`, a missing copy and a lock the skills CLI does not read stay a `manualReview`
+    item. An unmanaged copy keeps the ordinary `skills install|upgrade` command.
   - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
     or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
     and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its

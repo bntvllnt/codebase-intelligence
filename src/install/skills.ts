@@ -442,6 +442,16 @@ function isLink(file: string): boolean {
 }
 
 /**
+ * The source types for which the user lock may be offered `skills update
+ * --global`: the skills CLI fetches them again from a git host by name, using
+ * the `skillPath` the lock records (a `github` entry without one was not acted
+ * on when skills@1.10.1 was run by hand). Every other type (`local`,
+ * `node_modules`, `well-known`, `download`) is re-added by naming a source, so
+ * it stays a manual review.
+ */
+const UPDATABLE_SOURCE_TYPES: readonly string[] = ["github", "gitlab", "git"];
+
+/**
  * Read one skills CLI lock. Only a missing file (ENOENT) means "not managed":
  * a lock that exists but cannot be read or understood might own the install,
  * so it is reported as a problem and writes are skipped. That includes a lock
@@ -474,7 +484,11 @@ function readLock(lockFile: string): LockFacts {
   const entry = lock.skills[SKILL_NAME];
   if (entry === undefined) return unmanaged;
   if (!isRecord(entry)) return problem(`lists ${SKILL_NAME} as something other than an object`);
-  return { managedBy: { tool: "skills-cli", lockFile, sourceType: stringOrNull(entry.sourceType), source: stringOrNull(entry.source) }, lockProblem: null };
+  const sourceType = stringOrNull(entry.sourceType);
+  const source = stringOrNull(entry.source);
+  const hasSkillPath = typeof entry.skillPath === "string" && entry.skillPath !== "";
+  const updatable = sourceType !== null && UPDATABLE_SOURCE_TYPES.includes(sourceType) && source !== null && hasSkillPath;
+  return { managedBy: { tool: "skills-cli", lockFile, sourceType, source, updatable }, lockProblem: null };
 }
 
 /**
@@ -580,12 +594,6 @@ function runsAtBase(context: SkillFixContext): boolean {
   return context.scope === "user" || context.cwd === undefined || path.resolve(context.cwd) === context.base;
 }
 
-function skillsCliPrefix(context: SkillFixContext): string {
-  return runsAtBase(context) ? "" : `cd ${shellQuote(context.base)} && `;
-}
-
-type ManagedContext = SkillFixContext & { managedBy: SkillManagedBy };
-
 const LOCK_TEXT_LIMIT = 200;
 
 /**
@@ -612,22 +620,6 @@ function lockSourceReview(managedBy: SkillManagedBy): string {
   return `The skills lock ${managedBy.lockFile} records ${SKILL_NAME}${recorded}. That text comes from the lock, not from this CLI, so no command is built from it: if you trust that source, update the copy with the skills CLI yourself, then run \`skills status\` again.`;
 }
 
-/**
- * The fixed command that brings an install the skills CLI owns up to date:
- * `update` for remote sources and `sync` for a project `node_modules` source.
- * Neither takes an argument from the lock. A `local` source, or a
- * `node_modules` source in user scope, can only be re-added by naming that
- * source, so it gets no command.
- */
-function skillsCliRefresh(context: ManagedContext): string | null {
-  const prefix = skillsCliPrefix(context);
-  const { sourceType } = context.managedBy;
-  if (sourceType === "node_modules") return context.scope === "project" ? `${prefix}npx skills sync --yes` : null;
-  if (sourceType === "local") return null;
-  const flag = context.scope === "project" ? "--project" : "--global";
-  return `${prefix}npx skills update ${SKILL_NAME} ${flag} --yes`;
-}
-
 interface ManagedAdvice {
   fixes: string[];
   review: string[];
@@ -636,38 +628,39 @@ interface ManagedAdvice {
 /**
  * The user lock the skills CLI reads in this environment, when it is not the
  * one that lists the skill. A `skills ... --global` command acts on that lock
- * only, so it would act on the wrong one. The project lock is always the one a
- * `--project` command reads from the folder it is run in.
+ * only, so it would act on the wrong one.
  */
-function unseenLock(context: ManagedContext): string | null {
-  if (lockScope(context.managedBy.lockFile) === "project") return null;
+function unseenLock(context: SkillFixContext, managedBy: SkillManagedBy): string | null {
   const seen = skillsCliLockFile({ scope: "user", base: context.base, xdgStateHome: context.xdgStateHome, cwd: context.cwd });
-  return sameFile(context.managedBy.lockFile, seen) ? null : seen;
+  return sameFile(managedBy.lockFile, seen) ? null : seen;
 }
 
-function unseenLockReview(context: ManagedContext, seen: string): string {
-  return `The skills lock ${context.managedBy.lockFile} lists ${SKILL_NAME}, but with XDG_STATE_HOME set the skills CLI reads ${seen} instead, so it cannot see that lock and a skills command would act on the wrong one. No command is printed: run the skills CLI with XDG_STATE_HOME unset to update the copy, then run \`skills status\` again.`;
+function unseenLockReview(managedBy: SkillManagedBy, seen: string): string {
+  return `The skills lock ${managedBy.lockFile} lists ${SKILL_NAME}, but with XDG_STATE_HOME set the skills CLI reads ${seen} instead, so it cannot see that lock and a skills command would act on the wrong one. No command is printed: run the skills CLI with XDG_STATE_HOME unset to update the copy, then run \`skills status\` again.`;
 }
 
-function managedAdvice(targets: readonly SkillTargetStatus[], context: ManagedContext): ManagedAdvice {
+/**
+ * What to tell a person whose install the skills CLI owns. A project lock is a
+ * file of the repository, so whoever wrote the repository wrote it: nothing is
+ * run on its strength, not even a fixed command, and the source it records is
+ * shown as quoted data (this holds when every copy is missing and in either
+ * scope). The user lock is the person's own, so an outdated copy gets the fixed
+ * `npx skills update ... --global --yes` when that lock is the one the skills
+ * CLI reads and it records a source the CLI can act on (`updatable`). Anything
+ * else is handed over for review: a missing copy, a source that has to be
+ * re-added by name, and a lock the skills CLI does not read.
+ */
+function managedAdvice(targets: readonly SkillTargetStatus[], context: SkillFixContext, managedBy: SkillManagedBy): ManagedAdvice {
   const outdated = targets.some((target) => target.state === "outdated");
   const missing = targets.length > 0 && targets.every((target) => target.state === "missing");
   if (!outdated && !missing) return { fixes: [], review: [] };
 
-  const seen = unseenLock(context);
-  if (seen !== null) return { fixes: [], review: [unseenLockReview(context, seen)] };
+  const refer: ManagedAdvice = { fixes: [], review: [lockSourceReview(managedBy)] };
+  if (lockScope(managedBy.lockFile) === "project") return refer;
 
-  const refer: ManagedAdvice = { fixes: [], review: [lockSourceReview(context.managedBy)] };
-  if (outdated) {
-    const refresh = skillsCliRefresh(context);
-    return refresh === null ? refer : { fixes: [refresh], review: [] };
-  }
-  return context.scope === "project" ? { fixes: [`${skillsCliPrefix(context)}npx skills install`], review: [] } : refer;
-}
-
-/** The install is the lock owner's, so its commands use the owner's scope: `--global` for the user lock, `--project` for a project lock, whichever scope the run used. */
-function ownedBy(context: SkillFixContext, managedBy: SkillManagedBy): ManagedContext {
-  return { ...context, managedBy, scope: lockScope(managedBy.lockFile) };
+  const seen = unseenLock(context, managedBy);
+  if (seen !== null) return { fixes: [], review: [unseenLockReview(managedBy, seen)] };
+  return outdated && managedBy.updatable ? { fixes: [`npx skills update ${SKILL_NAME} --global --yes`], review: [] } : refer;
 }
 
 /** How a printed command reaches this CLI on a machine with only `npx`: the tag the package is published on. */
@@ -680,8 +673,9 @@ const SKILL_CLI = "npx codebase-intelligence@canary";
  * installs a missing copy or upgrades an outdated, unedited one; it never
  * removes, moves or replaces a link or directory. Linked and unexpected
  * entries get no command (they are never written through, see
- * `skillManualReviews`); an install owned by the skills CLI gets that tool's
- * command.
+ * `skillManualReviews`). An install owned by the skills CLI gets one fixed
+ * command only when the user lock owns it and the skills CLI can act on its
+ * source (see `managedAdvice`); a project lock never gets one.
  *
  * @param targets - Target states, before or after a write.
  * @param context - Scope, base directory, working directory and lock facts.
@@ -690,7 +684,7 @@ const SKILL_CLI = "npx codebase-intelligence@canary";
  */
 export function skillFixes(targets: readonly SkillTargetStatus[], context: SkillFixContext): string[] {
   const { managedBy } = context;
-  if (managedBy !== null) return managedAdvice(targets, ownedBy(context, managedBy)).fixes;
+  if (managedBy !== null) return managedAdvice(targets, context, managedBy).fixes;
 
   const command = (verb: "install" | "upgrade", list: readonly SkillTargetStatus[]): string => {
     const where = runsAtBase(context) ? [] : [shellQuote(context.base)];
@@ -748,7 +742,7 @@ function manualReviews(targets: readonly SkillTargetStatus[], lock: LockFacts, c
       : [
           `The skills lock ${lockProblem.lockFile} ${lockProblem.reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`,
         ];
-  const source = managedBy === null ? [] : managedAdvice(targets, ownedBy(context, managedBy)).review;
+  const source = managedBy === null ? [] : managedAdvice(targets, context, managedBy).review;
   return [...problem, ...source, ...skillManualReviews(targets)];
 }
 

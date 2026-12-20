@@ -3,7 +3,7 @@ name: codebase-intelligence
 description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
 metadata:
   version: "3.0.0-canary.0"
-  content-sha256: "0907a798faf701f14608f725c93e563dfac711cd06273d2253dcabfbf6519e96"
+  content-sha256: "b10d952e0915f0e23ae5dc7ed63df74fa6315b0c04a822eb18b5220938b02321"
 ---
 
 # Codebase Intelligence
@@ -70,8 +70,9 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
 - `manualReview` lists what the CLI never changes and a person must resolve: links (dangling or
   looping, anywhere on the path, even `.claude` itself), a skills lock file (the Vercel skills
   CLI's `skills-lock.json` or `.skill-lock.json`) that is unreadable or malformed (no `skills` map,
-  a link to a missing file, or two locks that both list this skill), and a lock source that would
-  have to be re-added, shown as quoted data. While a lock problem is listed, `fixes` is empty and
+  a link to a missing file, or two locks that both list this skill), and the source a lock records
+  when no command may be built from it (any project `skills-lock.json`, a user lock whose source
+  the skills CLI cannot act on), shown as quoted data. While a lock problem is listed, `fixes` is empty and
   writes are skipped. Show them to the user and stop: never delete, move, edit or replace a link,
   directory or lock file to clear one, never run `rm` for it, never add `--force` to get past it,
   and never build a command from a source a lock records (a repository wrote it).
@@ -86,9 +87,12 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
   for the newest.
 - Edited copies (`customized`) are kept and links (`symlink`) are never written through.
   Never pass `--force` without the user's say-so.
-- Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy` and, for a
-  remote source, its fixed update command in `fixes`; run that. A `local` source or a missing global
-  copy is a `manualReview` item instead. `upgrade` leaves such installs alone, and
+- Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy`. A project
+  `skills-lock.json` is part of the repository, so it never yields a command: show its
+  `manualReview` item to the user, and never run `npx skills update`, `install` or `sync` for it
+  (not even when every copy is missing). Only the user's own lock can yield a command, the fixed
+  `npx skills update codebase-intelligence --global --yes` in `fixes`, when `managedBy.updatable`
+  is `true`; run that. Anything else is a `manualReview` item. `upgrade` leaves such installs alone, and
   `upgrade --force` rewrites the copy and leaves its lock file stale. Under the home directory both
   `skills-lock.json` and the global lock apply to a copy, whichever `--scope` you ran with.
 - Scope is `project` by default: the repo root, or the given directory outside git. `--scope user`

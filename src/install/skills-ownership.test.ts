@@ -16,7 +16,7 @@ afterAll(() => {
 const shipped = loadShippedSkill();
 const unrelatedHome = path.join(os.tmpdir(), "ci-skills-unrelated-home");
 const older = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1");
-const entry = { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", source: "bntvllnt/codebase-intelligence", sourceType: "github" };
+const entry = { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", skillPath: "skills/codebase-intelligence/SKILL.md", source: "bntvllnt/codebase-intelligence", sourceType: "github" };
 
 /**
  * The directory a copy lives in decides who owns it, not the scope the command
@@ -116,14 +116,17 @@ describe("lock ownership follows the directory of the copy", () => {
   });
 
   describe("the user scope also answers to the project lock at HOME", () => {
-    it("protects the copy and recommends the project command from the right directory", () => {
+    it("protects the copy and hands the repair to a person, because the repository wrote that lock", () => {
       const file = copy();
       write(projectLock(), lockWith());
 
-      const report = status("user");
-      expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
-      expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
-      expect(status("user", { cwd: elsewhere }).fixes).toEqual([`cd '${home}' && npx skills update codebase-intelligence --project --yes`]);
+      for (const options of [{}, { cwd: elsewhere }]) {
+        const report = status("user", options);
+        expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
+        expect(report.fixes).toEqual([]);
+        expect(report.manualReview).toEqual([expect.stringContaining('as coming from github "bntvllnt/codebase-intelligence"')]);
+        expect(report.manualReview[0]).not.toMatch(/npx skills/);
+      }
 
       expect(upgrade("user").targets[0].action).toBe("skipped");
       expect(fs.readFileSync(file, "utf-8")).toBe(older);
@@ -300,14 +303,15 @@ describe("lock ownership follows the directory of the copy", () => {
       expect(fs.readFileSync(file, "utf-8")).toBe(older);
     });
 
-    it("manages through the project lock at HOME with XDG set, and recommends the project command", () => {
+    it("manages through the project lock at HOME with XDG set, and prints no command for it", () => {
       const file = copy();
       write(projectLock(), lockWith());
 
       for (const scope of scopes) {
         const report = status(scope, withXdg());
         expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
-        expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+        expect(report.fixes).toEqual([]);
+        expect(report.manualReview).toEqual([expect.stringContaining(`The skills lock ${projectLock()} records codebase-intelligence`)]);
         expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
       }
       expect(fs.readFileSync(file, "utf-8")).toBe(older);
@@ -539,7 +543,8 @@ describe("lock ownership follows the directory of the copy", () => {
 
       const report = status("project", { base: elsewhere, ...withXdg() });
       expect(report.managedBy).toMatchObject({ lockFile: projectLock(elsewhere) });
-      expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview).toEqual([expect.stringContaining(`The skills lock ${projectLock(elsewhere)} records codebase-intelligence`)]);
       expect(upgrade("project", { base: elsewhere, ...withXdg() }).targets[0].action).toBe("skipped");
       expect(fs.readFileSync(file, "utf-8")).toBe(older);
     });
@@ -611,27 +616,101 @@ describe("a lock source is shown as data, never run as a command", () => {
     expect(manualReview[0].length).toBeLessThan(700);
   });
 
-  it("hands a global copy that is missing to manual review, and a project one to the fixed install command", () => {
-    seed({ ...entry, sourceType: "github", source: "owner/repo" }, false);
-    expect(report("project").fixes).toEqual(["npx skills install"]);
-    expect(report("project").manualReview).toEqual([]);
-
-    fs.rmSync(path.join(base, "skills-lock.json"));
+  const seedUser = (lockEntry: Record<string, unknown>, present: boolean): void => {
     fs.mkdirSync(path.join(base, ".agents"), { recursive: true });
-    fs.writeFileSync(path.join(base, ".agents", ".skill-lock.json"), JSON.stringify({ version: 3, skills: { "codebase-intelligence": { ...entry, source: "owner/repo" } } }));
-    const user = report("user");
-    expect(user.fixes).toEqual([]);
-    expect(user.manualReview).toHaveLength(1);
-    expect(user.manualReview[0]).toContain('"owner/repo"');
+    fs.writeFileSync(path.join(base, ".agents", ".skill-lock.json"), JSON.stringify({ version: 3, skills: { "codebase-intelligence": lockEntry } }));
+    if (!present) return;
+    const file = path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, older, "utf-8");
+  };
+
+  /**
+   * `skills install`, `skills sync` and `skills update --project` act on what
+   * the repository's lock names, so a fresh clone with a hostile lock would
+   * make them fetch and install whatever it points at.
+   */
+  describe("a project lock never gets a command, because the repository wrote it", () => {
+    const rows = [
+      { name: "an outdated GitHub source, project scope", sourceType: "github", scope: "project", present: true },
+      { name: "an outdated GitHub source, user scope", sourceType: "github", scope: "user", present: true },
+      { name: "every copy missing, project scope", sourceType: "github", scope: "project", present: false },
+      { name: "every copy missing, user scope", sourceType: "github", scope: "user", present: false },
+      { name: "an outdated node_modules source", sourceType: "node_modules", scope: "project", present: true },
+      { name: "every copy missing with a local source", sourceType: "local", scope: "project", present: false },
+    ] as const;
+
+    it.each(rows)("$name: no fix, one review that shows the source as data", ({ sourceType, scope, present }) => {
+      seed({ ...entry, sourceType, source: "owner/repo" }, present);
+      const { fixes, manualReview, managedBy } = report(scope);
+      expect(managedBy).toMatchObject({ lockFile: path.join(base, "skills-lock.json"), sourceType });
+      expect(fixes).toEqual([]);
+      expect(manualReview).toHaveLength(1);
+      expect(manualReview[0]).toContain('"owner/repo"');
+      expect(manualReview[0]).not.toMatch(/npx skills|skills (install|sync|update)/);
+    });
   });
 
-  it("keeps the fixed commands that take nothing from the lock", () => {
-    seed({ ...entry, sourceType: "github", source: "owner/repo" }, true);
-    expect(report().fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
-    expect(report().manualReview).toEqual([]);
+  /**
+   * Read from skills@1.10.1 and confirmed by running `skills update
+   * codebase-intelligence --global --yes` against each entry shape: it acts on a
+   * GitHub, GitLab or git entry that records a skill path, and says it "cannot
+   * be checked automatically" for an entry with no skill path. A local,
+   * node_modules, well-known or download source is left for a person.
+   */
+  describe("a user lock gets the fixed global update only when the skills CLI can act on its entry", () => {
+    const globalUpdate = "npx skills update codebase-intelligence --global --yes";
+    const rows = [
+      { name: "a GitHub source with a skill path", lockEntry: { ...entry, source: "owner/repo" }, acts: true },
+      { name: "a GitLab source with a skill path", lockEntry: { ...entry, sourceType: "gitlab", source: "owner/repo" }, acts: true },
+      { name: "a git source with a skill path", lockEntry: { ...entry, sourceType: "git", source: "https://git.example.invalid/owner/repo.git" }, acts: true },
+      { name: "a GitHub source with no skill path", lockEntry: { ...entry, skillPath: undefined, source: "owner/repo" }, acts: false },
+      { name: "a GitHub entry with no source", lockEntry: { ...entry, source: undefined }, acts: false },
+      { name: "a local source", lockEntry: { ...entry, sourceType: "local", source: "./src-skill" }, acts: false },
+      { name: "a node_modules source", lockEntry: { ...entry, sourceType: "node_modules", source: "codebase-intelligence" }, acts: false },
+      {
+        name: "a well-known source",
+        lockEntry: { ...entry, sourceType: "well-known", source: "example.invalid", sourceBaseUrl: "https://example.invalid", wellKnownDigest: "abc" },
+        acts: false,
+      },
+      { name: "a download source", lockEntry: { ...entry, sourceType: "download", source: "example.invalid", sourceUrl: "https://example.invalid/a.zip" }, acts: false },
+      { name: "a source type this CLI does not know", lockEntry: { ...entry, sourceType: "ftp", source: "example.invalid" }, acts: false },
+      { name: "an entry with no source type", lockEntry: { ...entry, sourceType: undefined, source: "owner/repo" }, acts: false },
+    ];
 
-    seed({ ...entry, sourceType: "node_modules", source: "codebase-intelligence" }, true);
-    expect(report().fixes).toEqual(["npx skills sync --yes"]);
+    it.each(rows)("$name, outdated copy", ({ lockEntry, acts }) => {
+      seedUser(lockEntry, true);
+      const { fixes, manualReview, managedBy } = report("user");
+      expect(managedBy).toMatchObject({ lockFile: path.join(base, ".agents", ".skill-lock.json"), updatable: acts });
+      expect(fixes).toEqual(acts ? [globalUpdate] : []);
+      if (acts) {
+        expect(manualReview).toEqual([]);
+      } else {
+        expect(manualReview).toHaveLength(1);
+        expect(manualReview[0]).toContain(`The skills lock ${path.join(base, ".agents", ".skill-lock.json")} records codebase-intelligence`);
+        expect(manualReview[0]).not.toMatch(/npx skills/);
+      }
+    });
+
+    it.each(rows)("$name, every copy missing: left to a person", ({ lockEntry }) => {
+      seedUser(lockEntry, false);
+      const { fixes, manualReview } = report("user");
+      expect(fixes).toEqual([]);
+      expect(manualReview).toHaveLength(1);
+    });
+  });
+
+  it("leaves a copy no lock owns on the ordinary install and upgrade commands", () => {
+    const file = path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, older, "utf-8");
+    const outdated = skillsStatus(shipped, { scope: "project", base, home: unrelatedHome, agents: ["agents"] });
+    expect(outdated.managedBy).toBeNull();
+    expect(outdated.fixes).toEqual([`npx codebase-intelligence@canary skills upgrade --scope project --agents agents`]);
+    fs.rmSync(path.join(base, ".agents"), { recursive: true, force: true });
+    const missing = skillsStatus(shipped, { scope: "project", base, home: unrelatedHome, agents: ["agents"] });
+    expect(missing.fixes).toEqual([`npx codebase-intelligence@canary skills install --scope project --agents agents`]);
+    expect(missing.manualReview).toEqual([]);
   });
 
   it("never lets a lock source reach the commands skillFixes returns", () => {

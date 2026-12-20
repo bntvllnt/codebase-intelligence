@@ -348,7 +348,7 @@ codebase-intelligence doctor [path] [--profile local|ci|agent|mcp] [--agent code
 
 **Output:** status, checks, evidence, exact fix commands, and docs links. Doctor checks runtime, package manager, config schema, graph build, cache path, CLI help, MCP registry, CI workflow, and agent instructions, and whether the agent skill is installed and current (`agent.skill`).
 
-`agent.skill` passes when at least one target in the project or user scope is usable (`current`, `customized`, or a live symlink) and nothing is `outdated`, dangling or looping. It warns when a copy is outdated, a link is dangling or loops back on itself, or no scope has the skill. The evidence lists `scope/agent: state` for each target, a skill managed by the `skills` CLI is labelled with its lock file, and each dangling or looping link is listed as `<scope>: needs a manual review: <path> is a link that …`. The fix is the same command `skills status` prints for those targets (`npx codebase-intelligence@canary skills install|upgrade` with the real `--scope` and `--agents`, or the `npx skills …` command for a managed install); it never removes anything. No fix is offered for a state that only you can resolve, such as an edited copy or a link: when links are the only problem, the fix says to review them in the evidence yourself.
+`agent.skill` passes when at least one target in the project or user scope is usable (`current`, `customized`, or a live symlink) and nothing is `outdated`, dangling or looping. It warns when a copy is outdated, a link is dangling or loops back on itself, or no scope has the skill. The evidence lists `scope/agent: state` for each target, a skill managed by the `skills` CLI is labelled with its lock file, and each dangling or looping link is listed as `<scope>: needs a manual review: <path> is a link that …`. The fix is the same command `skills status` prints for those targets (`npx codebase-intelligence@canary skills install|upgrade` with the real `--scope` and `--agents`, or, for an install your own user lock owns, the fixed `npx skills update codebase-intelligence --global --yes`; a project `skills-lock.json` gets a manual-review line and no command); it never removes anything. No fix is offered for a state that only you can resolve, such as an edited copy or a link: when links are the only problem, the fix says to review them in the evidence yourself.
 
 ### explain
 
@@ -503,21 +503,28 @@ Setting `XDG_STATE_HOME` hides the default lock from the skills CLI, not the cop
 so the default lock is read anyway. Paths that reach the same file count once (a link, a link on
 the way, or a hard link: same device and inode). A project rooted anywhere else reads its own
 `skills-lock.json` only. When exactly one lock lists `codebase-intelligence`, `status` reports it
-as `managedBy`, `install` and `upgrade` skip it (`action: "skipped"`), and `fixes` holds the fixed
-command that tool expects: `npx skills update codebase-intelligence --project --yes` (`--global`
-when the user lock owns it), `npx skills install` for a missing project copy, or
-`npx skills sync --yes` for a project `node_modules` source. `skills add` links `.claude/skills`
-to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`. Only
-`upgrade --force` rewrites a managed copy; the lock then still describes the old content.
+as `managedBy` and `install` and `upgrade` skip it (`action: "skipped"`). `skills add` links
+`.claude/skills` to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`.
+Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content.
 `npx skills update` works from the lock, not the file, so it cannot be relied on to restore the
 copy (for a local source, skills@1.10.1 prints `No project skills to update.`).
 
-No printed command is built from what a lock says, because a repository writes its own lock. When
-bringing a copy back would mean naming the lock's source (a `local` source, a `node_modules`
-source in user scope, or a missing global copy), `fixes` stays empty and `manualReview` holds one
-sentence that shows the lock file and the source as quoted data (cut at 200 characters). The text
-output after `upgrade --force` likewise says to re-add the copy from its source with the skills
-CLI yourself.
+What `fixes` and `manualReview` then hold depends on who wrote the lock:
+
+| Lock that owns the copy | `fixes` | `manualReview` |
+| --- | --- | --- |
+| Project `skills-lock.json` (in the repository), any scope, any source, copies outdated or all missing | empty | one sentence with the lock file and the recorded source as quoted data |
+| User lock the skills CLI reads, outdated copy, `github`, `gitlab` or `git` source with a `skillPath` (`managedBy.updatable: true`) | `npx skills update codebase-intelligence --global --yes` | empty |
+| User lock the skills CLI reads, any other source (`local`, `node_modules`, `well-known`, `download`, no `skillPath`, no source), or every copy missing | empty | the same one sentence |
+| User lock the skills CLI does not read (see below) | empty | one sentence, no command |
+
+A project lock is a file of the repository, so whoever wrote the repository wrote it. Nothing is run
+on its strength: not `npx skills update`, not `npx skills install`, not `npx skills sync --yes`,
+because on a fresh clone each of them fetches and installs whatever the lock names. The user lock is
+your own file, so the one fixed command above is offered when the skills CLI can act on that
+source; it takes no argument from the lock. The recorded source is shown as quoted data (cut at
+200 characters) and no command is built from it. The text output after `upgrade --force` likewise
+says to re-add the copy from its source with the skills CLI yourself.
 
 **A user lock the skills CLI cannot see.** With `XDG_STATE_HOME` set to a folder, the skills CLI
 reads `$XDG_STATE_HOME/skills/.skill-lock.json` only. When the lock that lists
@@ -560,7 +567,7 @@ copy). The text output prints each as `Fix: <command>`.
 
 **`manualReview`.** What only a person can resolve, one sentence each (text output: `Review:
 <sentence>`), never a command: a skills lock that cannot be understood (see above, always first),
-a lock source that would have to be re-added, and a link whose destination does not exist or that
+the source a lock records when no command may be built from it (every project lock, and a user lock the skills CLI cannot act on), and a link whose destination does not exist or that
 loops back on itself. A link can sit on any level of the path, including `.claude` itself, the
 folder that holds all of Claude Code's own files. Nothing here removes, edits or replaces any of
 them, and no printed command does either. Resolve them yourself, then run `skills status` again;
@@ -600,7 +607,7 @@ an automated caller should show these to its user and stop.
 - `shipped.version` is the version marker of the shipped file; `cliVersion` is the CLI's own version (canaries carry a commit suffix).
 - `installedVersion` is the version marker found in the target, or `null` (missing, link, or a copy without markers).
 - `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink`, `symlink-loop` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination, the expected type for `unexpected-type` (`directory` for a folder on the way, `file` for `SKILL.md` itself) or the error code for `unreadable`.
-- `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
+- `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source", "updatable" }` (`sourceType` and `source` are `null` when the lock does not record them; `updatable` is `true` only for a `github`, `gitlab` or `git` source that records a `skillPath`, the entries `skills update --global` can act on).
 - `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
 - `fixes` and `manualReview` are lists of strings (see above): `fixes` holds commands to run, `manualReview` holds links only you can resolve and is never run.
 - `install` and `upgrade` add `action` (`created`, `updated`, `unchanged`, `skipped`, `failed`) and `error` to every target and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` or `newer` without `--force`, `symlink`, `blocked`, managed). `failed` means the write was attempted and the filesystem refused it (for example `EACCES`): `error` holds the message, `state` is what the target was before, and nothing was left half-written. `error` is `null` for every other action. `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`, `failed`) instead of states.

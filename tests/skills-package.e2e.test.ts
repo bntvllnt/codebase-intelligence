@@ -589,8 +589,10 @@ describe("canary publish flow", () => {
 
         const status = skillsAt(inner, "status", "--scope", "user");
         expect(status.managedBy).toMatchObject({ lockFile: projectLock(), sourceType: "github", source: "owner/repo" });
-        expect(status.fixes).toHaveLength(1);
-        expect(status.fixes[0]).toMatch(new RegExp(`^cd .+ && npx skills update ${SKILL} --project --yes$`));
+        expect(status.fixes).toEqual([]);
+        expect(status.manualReview).toHaveLength(1);
+        expect(status.manualReview[0]).toContain(`The skills lock ${projectLock()} records ${SKILL} as coming from github "owner/repo"`);
+        expect(status.manualReview[0]).not.toMatch(/npx skills/);
         expect(skillsAt(inner, "upgrade", "--scope", "user").targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
         copiesKept();
 
@@ -598,7 +600,9 @@ describe("canary publish flow", () => {
         expect(init.status, init.stderr).toBe(0);
         expect(init.stdout).toContain(`skipped   ${homeCopy(".claude")}  (managed by the skills CLI (${projectLock()}))`);
         copiesKept();
-        expect(doctorFix(project, inner)).toContain(`npx skills update ${SKILL} --project --yes`);
+        const fix = doctorFix(project, inner);
+        expect(fix).toMatch(/^Review what the evidence marks as needing a manual review/);
+        expect(fix).not.toMatch(/npx skills/);
       }, 180_000);
 
       it.each([

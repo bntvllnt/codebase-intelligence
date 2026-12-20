@@ -1435,7 +1435,9 @@ Actions:
 Safety:
   A link or unexpected file anywhere on the target path is reported and never written through.
   An install owned by the skills CLI (npx skills; its lock file lists this skill) is left to it:
-  status prints its update command, and only upgrade --force rewrites it.
+  status prints a fixed update command only when your own user lock owns it and the skills CLI can
+  act on its source (a project skills-lock.json is part of the repository, so it gets a review note
+  instead), and only upgrade --force rewrites it.
   A copy is current when its content matches this CLI's, whatever version stamp it carries.
   An untouched copy with different content is outdated, or newer when its version is provably
   higher than this CLI's (a higher x.y.z, or a release of the same x.y.z as a canary); newer

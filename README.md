@@ -255,8 +255,13 @@ That uses the [`skills`](https://github.com/vercel-labs/skills) CLI, which finds
 `~/.agents/.skill-lock.json` (global, or `$XDG_STATE_HOME/skills/.skill-lock.json` when that
 variable is set). `codebase-intelligence skills status` reads those files: a skill listed there
 is reported as managed by the `skills` CLI, its symlinks show up as `symlink`, and `install` and
-`upgrade` leave it alone and print the `skills` command to run (`npx skills update
-codebase-intelligence --project --yes`, or `--global`). The locks that apply follow the folder
+`upgrade` leave it alone. What `status` then prints depends on which lock owns the copy. A
+`skills-lock.json` lives in the repository, so whoever wrote the repository wrote it: nothing is
+run from it, and the source it records is shown as quoted data for you to review. The user lock
+(`~/.agents/.skill-lock.json`) is yours, so when it is the one the `skills` CLI reads and records a
+git source (`github`, `gitlab` or `git`) with a `skillPath`, `status` prints the fixed `npx skills
+update codebase-intelligence --global --yes`; any other source, or a lock the `skills` CLI does not
+read, is left for you to review. The locks that apply follow the folder
 the copy lives in: under your home directory `skills-lock.json`, the lock the `skills` CLI reads
 and the default `~/.agents/.skill-lock.json` are all read, whichever scope you run in and whatever
 `XDG_STATE_HOME` says (a relative `XDG_STATE_HOME` is ambiguous, so it blocks writes instead of

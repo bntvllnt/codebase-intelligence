@@ -537,6 +537,14 @@ export interface SkillManagedBy {
   lockFile: string;
   sourceType: string | null;
   source: string | null;
+  /**
+   * Whether the skills CLI can bring this install up to date by itself with
+   * `skills update --global`: the lock records a `github`, `gitlab` or `git`
+   * source and the `skillPath` it needs to fetch the skill again. A `local`,
+   * `node_modules`, `well-known` or `download` source, or an entry without a
+   * `skillPath`, is not acted on, so the install can only be re-added by hand.
+   */
+  updatable: boolean;
 }
 
 /**

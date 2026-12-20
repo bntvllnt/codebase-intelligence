@@ -55,7 +55,8 @@ const userLockText = (entry: Record<string, unknown> = userEntry, name: string =
   `${JSON.stringify({ dismissed: {}, skills: { [name]: entry }, version: 3 }, null, 2)}\n`;
 
 type Expectation =
-  | { kind: "managed"; lockFile: (d: Dirs) => string; flag: "--project" | "--global" }
+  | { kind: "managed"; lockFile: (d: Dirs) => string; flag: "--global" }
+  | { kind: "reviewed"; lockFile: (d: Dirs) => string }
   | { kind: "unseen"; lockFile: (d: Dirs) => string; seen: (d: Dirs) => string }
   | { kind: "blocked"; lockFile: (d: Dirs) => string; reason: RegExp };
 
@@ -86,7 +87,7 @@ const layouts: Layout[] = [
   {
     name: "the project lock at HOME owns it",
     seed: (d) => put(projectLock(d), projectLockText()),
-    expected: { kind: "managed", lockFile: projectLock, flag: "--project" },
+    expected: { kind: "reviewed", lockFile: projectLock },
   },
   {
     name: "the XDG lock owns it",
@@ -243,7 +244,7 @@ const layouts: Layout[] = [
       fs.mkdirSync(d.state, { recursive: true });
     },
     env: (d) => ({ XDG_STATE_HOME: d.state }),
-    expected: { kind: "managed", lockFile: projectLock, flag: "--project" },
+    expected: { kind: "reviewed", lockFile: projectLock },
   },
   {
     name: "XDG_STATE_HOME is empty, so the default lock is the one in use",
@@ -325,8 +326,18 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
       expect(json.manualReview[0]).not.toMatch(/--force|\brm\b|npx/);
       return;
     }
+    if (expected.kind === "reviewed") {
+      expect(json.managedBy).toMatchObject({ lockFile: expected.lockFile(d), updatable: true });
+      expect(json.lockProblem).toBeNull();
+      expect(json.fixes).toEqual([]);
+      expect(json.manualReview).toEqual([
+        expect.stringContaining(`The skills lock ${expected.lockFile(d)} records ${SKILL} as coming from github "bntvllnt/codebase-intelligence".`),
+      ]);
+      expect(json.manualReview.join(" ")).not.toMatch(/npx|--force|\brm\b/);
+      return;
+    }
     if (expected.kind === "managed") {
-      expect(json.managedBy).toMatchObject({ lockFile: expected.lockFile(d) });
+      expect(json.managedBy).toMatchObject({ lockFile: expected.lockFile(d), updatable: true });
       expect(json.lockProblem).toBeNull();
       expect(json.fixes).toHaveLength(1);
       expect(json.fixes[0]).toMatch(new RegExp(`npx skills update ${SKILL} ${expected.flag} --yes$`));
@@ -407,6 +418,11 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
           expect(check?.evidence).toContain(`user: managed by the skills CLI (${expected.lockFile(d)})`);
           expect(check?.fix).toContain(`npx skills update ${SKILL} ${expected.flag} --yes`);
           expect(check?.fix).not.toMatch(/skills (install|upgrade)|--scope|@canary/);
+        } else if (expected.kind === "reviewed") {
+          expect(check?.evidence).toContain(`user: managed by the skills CLI (${expected.lockFile(d)})`);
+          expect(check?.evidence).toContainEqual(expect.stringContaining(`user: needs a manual review: The skills lock ${expected.lockFile(d)} records ${SKILL} as coming from github`));
+          expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
+          expect(check?.fix).not.toMatch(/--force|skills (install|upgrade|update|sync)|\brm\b|--scope/);
         } else if (expected.kind === "unseen") {
           expect(check?.evidence).toContain(`user: managed by the skills CLI (${expected.lockFile(d)})`);
           expect(check?.evidence).toContainEqual(expect.stringContaining(`needs a manual review: The skills lock ${expected.lockFile(d)} lists ${SKILL}, but with XDG_STATE_HOME set`));
