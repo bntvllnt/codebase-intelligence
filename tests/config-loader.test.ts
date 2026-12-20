@@ -102,6 +102,29 @@ describe("config loader", () => {
     expect(() => loadConfig(dir)).toThrow(field);
   });
 
+  const SCORE_MESSAGE = "expected a number from 0 to 100";
+  const COUNT_MESSAGE = "expected a non-negative integer";
+
+  it.each([
+    ["thresholds.health.minScore", { thresholds: { health: { minScore: 150 } } }, SCORE_MESSAGE, "150"],
+    ["thresholds.health.minScore", { thresholds: { health: { minScore: -5 } } }, SCORE_MESSAGE, "-5"],
+    ["thresholds.health.minScore", { thresholds: { health: { minScore: "high" } } }, SCORE_MESSAGE, "high"],
+    ["ci.minScore", { ci: { minScore: 100.5 } }, SCORE_MESSAGE, "100.5"],
+    ["ci.maxNew", { ci: { maxNew: 1.5 } }, COUNT_MESSAGE, "1.5"],
+    ["ci.maxNew", { ci: { maxNew: -1 } }, COUNT_MESSAGE, "-1"],
+    ["ci.maxNew", { ci: { maxNew: "three" } }, COUNT_MESSAGE, "three"],
+  ])("says what %s may be, in words, and never repeats the value", (field, content, expected, rejected) => {
+    write("codebase-intelligence.json", content);
+    let message = "";
+    try {
+      loadConfig(dir);
+    } catch (error) {
+      message = error instanceof ConfigError ? error.message : "";
+    }
+    expect(message).toContain(`${field} — ${expected}`);
+    expect(message).not.toContain(rejected);
+  });
+
   it.each([0, 5])("accepts the deprecated ci.tolerance %s and keeps its value", (value) => {
     write("codebase-intelligence.json", { ci: { tolerance: value } });
     expect(loadConfig(dir).config.ci?.tolerance).toBe(value);

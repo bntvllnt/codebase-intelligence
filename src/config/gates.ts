@@ -31,24 +31,33 @@ export type GateSource =
   | "default";
 
 /** A gate value together with the place it was read from. */
-export interface ResolvedGate<TValue> {
-  value: TValue;
+export interface ResolvedGate<TGateValue> {
+  value: TGateValue;
   source: GateSource;
 }
 
 export const DEFAULT_HEALTH_MIN_SCORE = 70;
-export const DEFAULT_CI_MIN_SCORE = 0;
-export const DEFAULT_CI_BASE = "origin/main";
+const DEFAULT_CI_MIN_SCORE = 0;
+const DEFAULT_CI_BASE = "origin/main";
 
-/** A score threshold: a finite number from 0 to 100. Shared by the CLI flags and the config file. */
-export const minScoreSchema = z.number().min(0).max(100);
+const SCORE_EXPECTED = "expected a number from 0 to 100";
+const COUNT_EXPECTED = "expected a non-negative integer";
 
-/** A finding-count limit: a non-negative safe integer. Shared by the CLI flags and the config file. */
-export const maxNewSchema = z.number().int().min(0);
+/**
+ * A score threshold: a finite number from 0 to 100. Shared by the CLI flags and the config file.
+ * The messages say what is allowed and never repeat the rejected value.
+ */
+export const minScoreSchema = z.number({ error: SCORE_EXPECTED }).min(0, { error: SCORE_EXPECTED }).max(100, { error: SCORE_EXPECTED });
 
-function firstSet<TValue>(
-  ...candidates: ReadonlyArray<readonly [TValue | undefined, GateSource]>
-): ResolvedGate<TValue> | undefined {
+/**
+ * A finding-count limit: a non-negative safe integer. Shared by the CLI flags and the config file.
+ * The messages say what is allowed and never repeat the rejected value.
+ */
+export const maxNewSchema = z.number({ error: COUNT_EXPECTED }).int({ error: COUNT_EXPECTED }).min(0, { error: COUNT_EXPECTED });
+
+function firstSet<TGateValue>(
+  ...candidates: ReadonlyArray<readonly [TGateValue | undefined, GateSource]>
+): ResolvedGate<TGateValue> | undefined {
   for (const [value, source] of candidates) {
     if (value !== undefined) return { value, source };
   }
