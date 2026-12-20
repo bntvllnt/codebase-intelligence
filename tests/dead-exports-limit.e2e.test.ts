@@ -1,5 +1,6 @@
 import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -22,8 +23,8 @@ function isDeadExportsJson(value: unknown): value is DeadExportsJson {
   return typeof value === "object" && value !== null && "totalDeadExports" in value && "files" in value && "summary" in value;
 }
 
-function runCli(args: readonly string[]): { status: number | null; stdout: string } {
-  const res = spawnSync(process.execPath, [cli, "dead-exports", getFixtureSrcPath(), ...args], { cwd: repoRoot, encoding: "utf-8" });
+function runCli(args: readonly string[], target = getFixtureSrcPath()): { status: number | null; stdout: string } {
+  const res = spawnSync(process.execPath, [cli, "dead-exports", target, ...args], { cwd: repoRoot, encoding: "utf-8" });
   return { status: res.status, stdout: res.stdout };
 }
 
@@ -55,7 +56,7 @@ describe("dead-exports --limit reports the true totals and what it shows", () =>
     expect(one.totalFiles).toBe(all.files.length);
     expect(one.shownDeadExports).toBe(all.files[0].deadExports.length);
     expect(one.summary).toBe(
-      `${String(allExports)} unused exports across ${String(all.files.length)} files; showing ${String(all.files[0].deadExports.length)} in the first 1 file (raise the limit to see the rest). Consider removing to reduce API surface.`,
+      `${String(allExports)} unused exports across ${String(all.files.length)} files; showing ${String(all.files[0].deadExports.length)} in the first file (raise the limit to see the rest). Consider removing to reduce API surface.`,
     );
   });
 
@@ -81,5 +82,31 @@ describe("dead-exports --limit reports the true totals and what it shows", () =>
       shownDeadExports: one.shownDeadExports,
       summary: one.summary,
     });
+  });
+});
+
+describe("dead-exports wording", () => {
+  it("uses singular nouns for one export in one file", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbi-dead-one-"));
+    try {
+      fs.writeFileSync(path.join(dir, "used.ts"), "export const used = 1;\nexport const unused = 2;\n");
+      fs.writeFileSync(path.join(dir, "main.ts"), 'import { used } from "./used.js";\nconsole.log(used);\n');
+      const res = runCli(["--json", "--force"], dir);
+      expect(res.status).toBe(0);
+      const parsed: unknown = JSON.parse(res.stdout);
+      if (!isDeadExportsJson(parsed)) throw new Error("dead-exports --json did not return a dead-exports result");
+      expect(parsed.files.map((file) => [file.path, file.deadExports])).toEqual([["used.ts", ["unused"]]]);
+      expect(parsed.summary).toBe("1 unused export across 1 file. Consider removing to reduce API surface.");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("describes --limit as a cap on files in CLI help and the MCP schema", async () => {
+    const help = spawnSync(process.execPath, [cli, "dead-exports", "--help"], { cwd: repoRoot, encoding: "utf-8" });
+    expect(help.stdout).toContain("Max files (default: 20)");
+    const mcp = await createFixtureMcp();
+    const tool = (await mcp.listToolMetadata()).find((entry) => entry.name === "find_dead_exports");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("Max files (default: 20)");
   });
 });

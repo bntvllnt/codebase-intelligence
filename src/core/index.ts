@@ -723,12 +723,15 @@ export function computeDeadExports(
   };
 }
 
+function countNoun(count: number, singular: string, plural: string): string {
+  return `${String(count)} ${count === 1 ? singular : plural}`;
+}
+
 function deadExportsSummary(totalDead: number, totalFiles: number, shownDead: number, shownFiles: number): string {
   if (totalDead === 0) return "No dead exports found.";
-  const scope = `${String(totalDead)} unused exports across ${String(totalFiles)} files`;
-  const shown = shownFiles < totalFiles
-    ? `; showing ${String(shownDead)} in the first ${String(shownFiles)} ${shownFiles === 1 ? "file" : "files"} (raise the limit to see the rest)`
-    : "";
+  const scope = `${countNoun(totalDead, "unused export", "unused exports")} across ${countNoun(totalFiles, "file", "files")}`;
+  const firstFiles = shownFiles === 1 ? "the first file" : `the first ${String(shownFiles)} files`;
+  const shown = shownFiles < totalFiles ? `; showing ${String(shownDead)} in ${firstFiles} (raise the limit to see the rest)` : "";
   return `${scope}${shown}. Consider removing to reduce API surface.`;
 }
 
