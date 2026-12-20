@@ -1393,7 +1393,7 @@ function formatSkillsText(
     const resync = skillsCliResync({ scope: report.scope, base: report.root, cwd: environment.cwd, managedBy });
     lines.push(
       "",
-      `Note: ${managedBy.lockFile} still describes the copy the skills CLI installed, and --force modified that copy, so \`npx skills update\` will report it up to date.`,
+      `Note: ${managedBy.lockFile} still describes the copy the skills CLI installed, and --force modified that copy, so \`npx skills update\` cannot be relied on to restore it.`,
       resync === null ? "To hand it back, re-add it with the skills CLI from its original source." : `To hand it back, re-add it from its source: ${resync}`,
     );
   }

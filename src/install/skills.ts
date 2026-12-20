@@ -460,8 +460,9 @@ type ManagedContext = SkillFixContext & { managedBy: SkillManagedBy };
 /**
  * The skills CLI command that re-adds an install from the source its lock
  * records: `sync` for `node_modules` sources, `add <source>` otherwise. `add`
- * rewrites the copy and the lock together, which `update` does not do for a
- * copy that was changed by hand: it reports "up to date" and keeps the copy.
+ * rewrites the copy and the lock together. `update` works from the lock and not
+ * from the file, so for a copy that was changed by hand it can find nothing to
+ * update (skills@1.10.1 prints "No project skills to update." for a local source).
  *
  * @param context - Scope, base directory, working directory and the lock facts of the install.
  * @returns A command runnable as printed from the directory the caller runs in, or null when the lock names no source.

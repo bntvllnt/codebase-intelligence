@@ -257,9 +257,10 @@ variable is set). `codebase-intelligence skills status` reads those files: a ski
 is reported as managed by the `skills` CLI, its symlinks show up as `symlink`, and `install` and
 `upgrade` leave it alone and print the `skills` command to run (`npx skills update
 codebase-intelligence --project --yes`, or `--global`). Only `upgrade --force` rewrites a managed
-copy; the lock then still describes the old content, and `npx skills update` reports it as up to
-date, so hand it back with the `npx skills add <source> --skill codebase-intelligence --yes`
-command that `skills upgrade --force` prints.
+copy; the lock then still describes the old content, and `npx skills update` works from the lock
+and cannot be relied on to restore the copy, so hand it back with the
+`npx skills add <source> --skill codebase-intelligence --yes` command that
+`skills upgrade --force` prints.
 
 ## MCP Integration (Secondary)
 

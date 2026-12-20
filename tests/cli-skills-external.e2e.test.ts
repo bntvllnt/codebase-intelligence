@@ -172,7 +172,8 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       seedProject(older);
       const text = run(["skills", "upgrade", "--force"], project, home).stdout;
       expect(text).toMatch(/modified/i);
-      expect(text).toContain("`npx skills update` will report it up to date");
+      expect(text).toContain("so `npx skills update` cannot be relied on to restore it.");
+      expect(text).not.toContain("up to date");
       expect(text).toContain("To hand it back, re-add it from its source: npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence --yes");
       expect(text).not.toContain("npx skills update codebase-intelligence");
     });
@@ -181,6 +182,8 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       seedProject(older, localEntry);
       const text = run(["skills", "upgrade", "--force"], project, home).stdout;
       expect(text).toContain(`To hand it back, re-add it from its source: npx skills add ${path.resolve(project, "../skills-source")} --skill codebase-intelligence --yes`);
+      expect(text).toContain("so `npx skills update` cannot be relied on to restore it.");
+      expect(text).not.toContain("up to date");
     });
 
     it("names no command after a forced rewrite when the lock records no source", () => {

@@ -493,9 +493,11 @@ command that tool expects, for example `npx skills update codebase-intelligence 
 (`--global` for user scope), `npx skills add <source> --skill codebase-intelligence --yes` for a
 local source, or `npx skills sync --yes` for a `node_modules` source. `skills add` links
 `.claude/skills` to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`.
-Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content,
-and `npx skills update` reports it as up to date, so the text output also prints the `npx skills
-add <source> --skill codebase-intelligence --yes` command that hands it back.
+Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content.
+`npx skills update` works from the lock, not the file, so it cannot be relied on to restore the
+copy (for a local source, skills@1.10.1 prints `No project skills to update.`). The text output
+therefore also prints the `npx skills add <source> --skill codebase-intelligence --yes` command
+that hands it back.
 
 Only a lock file that does not exist (`ENOENT`) means "not managed". A lock that exists but
 cannot be read (for example `EACCES`), is not valid JSON, or is not the expected shape might own
