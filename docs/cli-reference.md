@@ -544,10 +544,13 @@ is empty; when both list it, it is the usual two-locks problem. The value is sho
 **Text from a repository is shown as quoted data.** A link destination, a lock's recorded source
 and the version a copy carries come from files someone else may have written, so the text output
 prints each of them as one JSON string literal, cut at 200 characters: a newline, an escape
-sequence, a bidirectional control or a line separator in it appears as `\n`, `\u001b`, `‮`
+sequence, a bidirectional control or a line separator in it appears as `\n`, `\u001b`, `\u202e`
 and cannot start a line of its own, such as a forged `Fix:` or `Review:`. `--json` keeps the value
-as it is, because a program reads it as data. Paths of your own (the folder you run in, your home
-and the lock files under it) and the fixed sentences are printed as they are.
+as it is, because a program reads it as data. Paths (the project root, the copies, the lock files)
+and the fixed sentences are printed as they are, except that on every printed line of `skills`,
+`init` and `doctor` text, a control, bidirectional or invisible character (soft hyphen,
+zero-width characters, invisible operators, tag characters) is written as `\uXXXX`: a folder
+whose name holds a newline and `Fix: …` cannot forge a line either. Ordinary paths are unchanged.
 
 Only a lock file that does not exist (`ENOENT`) means "not managed". Any lock that applies can
 stop writes: one that cannot be read (for example `EACCES`, or a directory), is not valid JSON, is
@@ -568,7 +571,10 @@ one blocks.
 ran in on a machine that has only `npx` (no global install), shell-quoted when a path needs it,
 and only listed when it would succeed: missing or outdated targets get
 `npx codebase-intelligence@canary skills install|upgrade --scope <scope> --agents <ids>` (plus the
-base path when you ran from another directory). A command only installs a missing copy or
+base path when you ran from another directory). When that base path holds a control,
+bidirectional or invisible character, which every printed line escapes, the printed command would
+name another folder, so none is listed: `manualReview` says to run `skills status` from that folder
+itself, where the command needs no path. A command only installs a missing copy or
 upgrades an unedited one; none removes, moves or replaces anything. Customized copies, live links
 and blocked entries get no command because only you can decide (`upgrade --force` for an edited
 copy). The text output prints each as `Fix: <command>`.

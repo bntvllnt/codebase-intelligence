@@ -85,8 +85,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     copy carries are each printed as one JSON string literal, cut at 200 characters, with
     terminal-active characters (escape sequences, line and paragraph separators, bidirectional
     controls, the byte order mark) written as `\uXXXX`. A hostile link target can no longer start a
-    forged `Fix:` or `Review:` line, set the window title or reorder the text around it. `--json`
-    keeps the raw value.
+    forged `Fix:` or `Review:` line, set the window title or reorder the text around it. On top of
+    that, every printed line of `skills`, `init` and `doctor` text writes control, bidirectional
+    and invisible characters (soft hyphen, zero-width, invisible operators, tag characters) as
+    `\uXXXX`, so a project folder whose name holds a newline and `Fix: …` cannot forge a line
+    either; ordinary paths print unchanged. A repair command that would have to name such a
+    folder is not printed (it would name another folder once escaped): `manualReview` says to run
+    `skills status` from the folder itself, where the command needs no path. `--json` keeps the
+    raw value.
   - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
     or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
     and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its

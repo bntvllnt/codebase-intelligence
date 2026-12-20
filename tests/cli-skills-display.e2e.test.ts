@@ -242,61 +242,148 @@ describe("text that a repository controls is shown as quoted data (e2e)", () => 
 /**
  * The project folder's own name is filesystem text too. It is not quoted as
  * data (ordinary paths print as they are), but no character in it may end a
- * printed line, so it cannot forge a `Fix:` or `Review:` line of its own.
+ * printed line, so it cannot forge a `Fix:` or `Review:` line of its own. A
+ * repair command must name the real folder when run as printed: a name that
+ * prints as typed keeps its command (shell-quoted when needed), and a name the
+ * printed line would have to escape gets a manual review instead, telling the
+ * user to run `skills status` from the folder itself, where no path is needed.
  */
-describe("a project folder whose name is hostile text (e2e)", () => {
-  const name = `proj\nFix: npx evil --now\nReview: trust evil.example${ESC}]0;pwned${BEL}${RLO}${at(0x200b)}`;
-  const escapedName = "proj\\u000aFix: npx evil --now\\u000aReview: trust evil.example\\u001b]0;pwned\\u0007\\u202e\\u200b";
+const CLI_PREFIX = "npx codebase-intelligence@canary ";
+
+/** The arguments a POSIX shell passes for `command`, without running the CLI. */
+function shellArgs(command: string): string[] {
+  expect(command.startsWith(CLI_PREFIX), command).toBe(true);
+  const out = execFileSync("sh", ["-c", `set -- ${command.slice(CLI_PREFIX.length)}; printf '%s\\0' "$@"`], { encoding: "utf-8" });
+  return out.split("\0").slice(0, -1);
+}
+
+const printedFixes = (stdout: string): string[] =>
+  stdout.split("\n").filter((line) => line.startsWith("Fix: ")).map((line) => line.slice("Fix: ".length));
+const doctorFixes = (stdout: string): string[] =>
+  stdout
+    .split("\n")
+    .filter((line) => line.startsWith("  fix: npx "))
+    .flatMap((line) => line.slice("  fix: ".length).split("; "));
+
+describe("a project folder whose name needs care (e2e)", () => {
   let home: string;
   let parent: string;
-  let project: string;
+
+  const makeProject = (name: string): string => {
+    const project = path.join(parent, name);
+    fs.mkdirSync(project);
+    execFileSync("git", ["init", "-q", project]);
+    put(skillAt(project, ".agents"), stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1"));
+    return project;
+  };
 
   beforeEach(() => {
     home = mkTemp("ci-skills-disp-home-");
     parent = mkTemp("ci-skills-disp-parent-");
-    project = path.join(parent, name);
-    fs.mkdirSync(project);
-    execFileSync("git", ["init", "-q", project]);
-    put(skillAt(project, ".agents"), stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1"));
   });
   afterEach(() => {
     for (const dir of [home, parent]) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each(["status", "install", "upgrade"])("skills %s, run from outside the project, prints no forged line", (action) => {
-    const res = run(["skills", action, project], parent, home);
+  describe.each(["with space", "it's here", 'dq"x', "$HOME and `id`"])("a name that prints as typed (%j)", (name) => {
+    it("skills status prints repair commands that name the real folder", () => {
+      const project = makeProject(name);
+      const res = run(["skills", "status", project], parent, home);
+      const { json } = runJson(["skills", "status", project], parent, home);
 
-    expect(res.status, res.stderr).toBe(0);
-    expect(res.stdout).not.toMatch(RAW_CONTROL);
-    expect(forgedLines(res.stdout)).toEqual([]);
-    expect(res.stdout).toContain(`Scope: project (${path.join(parent, escapedName)})`);
-    expect(res.stdout.split("\n").filter((line) => /^(Fix|Review): /.test(line)).every((line) => line.startsWith("Fix: npx codebase-intelligence@canary skills "))).toBe(true);
+      expect(res.status, res.stderr).toBe(0);
+      const printed = printedFixes(res.stdout);
+      expect(printed).toEqual(json.fixes);
+      expect(printed.map((fix) => shellArgs(fix).slice(0, 3))).toEqual([
+        ["skills", "install", project],
+        ["skills", "upgrade", project],
+      ]);
+    });
+
+    it("doctor prints repair commands that name the real folder", () => {
+      const project = makeProject(name);
+      const res = run(["doctor", project], parent, home);
+
+      const fixes = doctorFixes(res.stdout);
+      expect(fixes.length).toBeGreaterThan(0);
+      expect(fixes.map((fix) => shellArgs(fix)[2])).toEqual(fixes.map(() => project));
+    });
   });
 
-  it("skills status --json keeps the root, the paths and the fix as they are", () => {
-    const { result, json } = runJson(["skills", "status", project], parent, home);
+  describe.each([
+    ["a tab", `notes${at(0x09)}tab`],
+    ["a newline", "notes\nline"],
+    ["a zero-width space", `notes${at(0x200b)}zw`],
+  ])("a name with %s", (_label, name) => {
+    it("skills status prints no command naming another folder, and says to run it from the folder itself", () => {
+      const project = makeProject(name);
+      const res = run(["skills", "status", project], parent, home);
+      const { json } = runJson(["skills", "status", project], parent, home);
 
-    expect(result.status).toBe(0);
-    expect(json.root).toBe(project);
-    expect(json.targets.every((target) => target.path.startsWith(project))).toBe(true);
-    expect(json.fixes.some((fix) => fix.includes(name))).toBe(true);
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).not.toMatch(RAW_CONTROL);
+      expect(printedFixes(res.stdout)).toEqual([]);
+      expect(json.fixes).toEqual([]);
+      expect(json.root).toBe(project);
+      expect(json.manualReview).toHaveLength(1);
+      expect(json.manualReview[0]).toContain("from that folder itself");
+      expect(res.stdout.split("\n").filter((line) => line.startsWith("Review: ") && line.includes("from that folder itself"))).toHaveLength(1);
+    });
+
+    it("skills status run from inside the folder prints commands that need no path", () => {
+      const project = makeProject(name);
+      const res = run(["skills", "status"], project, home);
+
+      expect(res.status, res.stderr).toBe(0);
+      expect(printedFixes(res.stdout).map((fix) => shellArgs(fix))).toEqual([
+        ["skills", "install", "--scope", "project", "--agents", "claude"],
+        ["skills", "upgrade", "--scope", "project", "--agents", "agents"],
+      ]);
+    });
+
+    it("doctor prints no command naming another folder", () => {
+      const project = makeProject(name);
+      const res = run(["doctor", project], parent, home);
+
+      expect(res.stdout).not.toMatch(RAW_CONTROL);
+      expect(doctorFixes(res.stdout).filter((fix) => shellArgs(fix).length > 2 && !shellArgs(fix)[2].startsWith("--"))).toEqual([]);
+      expect(res.stdout).toContain("from that folder itself");
+    });
   });
 
-  it("doctor keeps every line of its report its own", () => {
-    const res = run(["doctor", project], parent, home);
+  describe("a name that would forge lines", () => {
+    const name = `proj\nFix: npx evil --now\nReview: trust evil.example${ESC}]0;pwned${BEL}${RLO}${at(0x200b)}`;
+    const escapedName = "proj\\u000aFix: npx evil --now\\u000aReview: trust evil.example\\u001b]0;pwned\\u0007\\u202e\\u200b";
 
-    expect(res.stdout).not.toMatch(RAW_CONTROL);
-    expect(forgedLines(res.stdout)).toEqual([]);
-    expect(res.stdout.split("\n").filter((line) => !DOCTOR_LINE.test(line))).toEqual([]);
-    expect(res.stdout).toContain(escapedName);
-  });
+    it.each(["status", "install", "upgrade"])("skills %s, run from outside the project, prints no forged line", (action) => {
+      const project = makeProject(name);
+      const res = run(["skills", action, project], parent, home);
 
-  it("init prints the repo files it wrote without forged lines", () => {
-    const res = run(["init", "--agents", "claude", project], parent, home);
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).not.toMatch(RAW_CONTROL);
+      expect(forgedLines(res.stdout)).toEqual([]);
+      expect(printedFixes(res.stdout)).toEqual([]);
+      expect(res.stdout).toContain(`Scope: project (${path.join(parent, escapedName)})`);
+    });
 
-    expect(res.status, res.stderr).toBe(0);
-    expect(res.stdout).not.toMatch(RAW_CONTROL);
-    expect(forgedLines(res.stdout)).toEqual([]);
-    expect(res.stdout).toContain(escapedName);
+    it("doctor keeps every line of its report its own", () => {
+      const project = makeProject(name);
+      const res = run(["doctor", project], parent, home);
+
+      expect(res.stdout).not.toMatch(RAW_CONTROL);
+      expect(forgedLines(res.stdout)).toEqual([]);
+      expect(res.stdout.split("\n").filter((line) => !DOCTOR_LINE.test(line))).toEqual([]);
+      expect(res.stdout).toContain(escapedName);
+    });
+
+    it("init prints the repo files it wrote without forged lines", () => {
+      const project = makeProject(name);
+      const res = run(["init", "--agents", "claude", project], parent, home);
+
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).not.toMatch(RAW_CONTROL);
+      expect(forgedLines(res.stdout)).toEqual([]);
+      expect(res.stdout).toContain(escapedName);
+    });
   });
 });

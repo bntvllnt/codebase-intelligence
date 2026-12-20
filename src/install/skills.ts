@@ -594,6 +594,19 @@ function runsAtBase(context: SkillFixContext): boolean {
   return context.scope === "user" || context.cwd === undefined || path.resolve(context.cwd) === context.base;
 }
 
+/**
+ * A repair command would have to name the base, and the base holds a character
+ * that every printed line escapes (see `escapeForTerminal`). The printed
+ * command would then name a different folder, so none is given: a manual
+ * review says to run `skills status` from the folder itself, where the command
+ * needs no path.
+ */
+function baseUnprintable(context: SkillFixContext): boolean {
+  return !runsAtBase(context) && escapeForTerminal(context.base) !== context.base;
+}
+
+const needsRepair = (target: SkillTargetStatus): boolean => target.state === "missing" || target.state === "outdated";
+
 const DISPLAY_TEXT_LIMIT = 200;
 
 /**
@@ -743,6 +756,7 @@ const SKILL_CLI = "npx codebase-intelligence@canary";
 export function skillFixes(targets: readonly SkillTargetStatus[], context: SkillFixContext): string[] {
   const { managedBy } = context;
   if (managedBy !== null) return managedAdvice(targets, context, managedBy).fixes;
+  if (baseUnprintable(context)) return [];
 
   const command = (verb: "install" | "upgrade", list: readonly SkillTargetStatus[]): string => {
     const where = runsAtBase(context) ? [] : [shellQuote(context.base)];
@@ -809,7 +823,13 @@ function manualReviews(targets: readonly SkillTargetStatus[], lock: LockFacts, c
           `The skills lock ${lockProblem.lockFile} ${lockProblem.reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`,
         ];
   const source = managedBy === null ? [] : managedAdvice(targets, context, managedBy).review;
-  return [...problem, ...source, ...skillManualReviews(targets)];
+  const unprintable =
+    lockProblem === null && managedBy === null && baseUnprintable(context) && targets.some(needsRepair)
+      ? [
+          `The project root ${quoteForDisplay(context.base)} has a character in its path that a printed command cannot carry as typed, so no repair command naming it is printed: run \`${SKILL_CLI} skills status\` from that folder itself, where the repair command needs no path.`,
+        ]
+      : [];
+  return [...problem, ...source, ...unprintable, ...skillManualReviews(targets)];
 }
 
 function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
