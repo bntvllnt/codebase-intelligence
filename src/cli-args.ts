@@ -13,17 +13,9 @@ const countSchema = z
   .string()
   .regex(/^\d+$/)
   .transform(Number)
-  .pipe(z.number().safe());
+  .pipe(z.number().int());
 
-function parseFlag(
-  schema: z.ZodType<number, z.ZodTypeDef, string>,
-  flag: string,
-  raw: string | undefined,
-  expectation: string,
-): FlagParse {
-  if (raw === undefined) return { ok: true, value: undefined };
-  const parsed = schema.safeParse(raw);
-  if (parsed.success) return { ok: true, value: parsed.data };
+function invalid(flag: string, expectation: string, raw: string): FlagParse {
   return { ok: false, error: `${flag} must be ${expectation} (got ${JSON.stringify(raw)})` };
 }
 
@@ -36,7 +28,9 @@ function parseFlag(
  * @example parseScoreFlag("--min-score", "72.5") // { ok: true, value: 72.5 }
  */
 export function parseScoreFlag(flag: string, raw: string | undefined): FlagParse {
-  return parseFlag(scoreSchema, flag, raw, "a number from 0 to 100");
+  if (raw === undefined) return { ok: true, value: undefined };
+  const parsed = scoreSchema.safeParse(raw);
+  return parsed.success ? { ok: true, value: parsed.data } : invalid(flag, "a number from 0 to 100", raw);
 }
 
 /**
@@ -47,5 +41,7 @@ export function parseScoreFlag(flag: string, raw: string | undefined): FlagParse
  * @example parseCountFlag("--max-new", "0") // { ok: true, value: 0 }
  */
 export function parseCountFlag(flag: string, raw: string | undefined): FlagParse {
-  return parseFlag(countSchema, flag, raw, "a non-negative integer");
+  if (raw === undefined) return { ok: true, value: undefined };
+  const parsed = countSchema.safeParse(raw);
+  return parsed.success ? { ok: true, value: parsed.data } : invalid(flag, "a non-negative integer", raw);
 }
