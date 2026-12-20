@@ -170,6 +170,12 @@ export function findConfigFile(startDir: string): string | null {
   }
 }
 
+/** A validated config and the file it came from, or null when the project has no config file. */
+export interface LoadedConfig {
+  config: CodebaseIntelligenceConfig;
+  configPath: string | null;
+}
+
 function applyOverrides(
   config: CodebaseIntelligenceConfig,
   overrides: ConfigOverrides | undefined,
@@ -190,6 +196,14 @@ function applyOverrides(
 }
 
 /**
+ * Apply flag overrides to a config that was already loaded and validated, so a command can read the
+ * config once before it does any work and still let its flags win.
+ */
+export function overrideLoadedConfig(loaded: LoadedConfig, overrides: ConfigOverrides | undefined): LoadedConfig {
+  return { config: applyOverrides(loaded.config, overrides), configPath: loaded.configPath };
+}
+
+/**
  * Load config for a project root. Discovers the file (or uses overrides.configPath),
  * parses JSON, validates with zod, and applies CLI overrides.
  * @throws {ConfigError} on missing file, invalid JSON, or schema violation.
@@ -197,7 +211,7 @@ function applyOverrides(
 export function loadConfig(
   rootDir: string,
   overrides?: ConfigOverrides,
-): { config: CodebaseIntelligenceConfig; configPath: string | null } {
+): LoadedConfig {
   const file = overrides?.configPath ? path.resolve(overrides.configPath) : findConfigFile(rootDir);
 
   let raw: unknown = {};

@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import type { CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
-import { ConfigError, loadConfig } from "../config/index.js";
+import { ConfigError, loadConfig, type LoadedConfig } from "../config/index.js";
 import {
   configNote,
   isConfigSource,
@@ -75,15 +75,34 @@ export interface CiResult {
   health: HealthResult;
   changes: ReturnType<typeof computeChanges>;
   workspaces?: WorkspacesResult;
+  /** Where the baseline came from and how many findings it dropped. This is the only baseline data in public output. */
   baseline: {
     path?: string;
     source?: GateSource;
     ignoredFindings: number;
   };
+  /**
+   * The validated baseline this run applied, for in-process callers such as the finding history
+   * recorder. Undefined when no baseline was used. `formatCiResult` leaves it out of every format.
+   */
+  appliedBaseline?: AppliedBaseline;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** A baseline file that was read and validated, with the ids it contributed. */
+interface AppliedBaseline {
+  /** The path as written in the `--baseline` flag or the `baseline` config key. */
+  path: string;
+  source: GateSource;
+  /** The file that was read: `path` resolved against the analyzed directory. */
+  file: string;
+  /** The distinct fingerprint ids. They stay in memory and are never written to an output. */
+  fingerprints: ReadonlySet<string>;
+}
+
+/** Everything a `ci` run reads from disk before it needs the graph. */
+interface CiInputs {
+  loaded: LoadedConfig;
+  baseline?: AppliedBaseline;
 }
 
 const BASELINE_FORMS = `(expected an array of fingerprints, {"fingerprints": [...]} or {"findings": [{"fingerprint": ...}]})`;
@@ -124,9 +143,11 @@ function readFingerprints(parsed: unknown): BaselineRead {
     return list.success ? { ok: true, fingerprints: list.data } : invalidEntry(list.error.issues[0]);
   }
   const noList: BaselineRead = { ok: false, problem: "has no fingerprint list" };
-  if (!isRecord(parsed)) return noList;
   const object = baselineObjectSchema.safeParse(parsed);
-  if (!object.success) return invalidEntry(object.error.issues[0]);
+  if (!object.success) {
+    const [issue] = object.error.issues;
+    return issue.path.length === 0 ? noList : invalidEntry(issue);
+  }
   const { fingerprints, findings } = object.data;
   if (fingerprints === undefined && findings === undefined) return noList;
   return { ok: true, fingerprints: [...(fingerprints ?? []), ...(findings ?? []).map((finding) => finding.fingerprint)] };
@@ -138,7 +159,7 @@ function readFingerprints(parsed: unknown): BaselineRead {
  * that the file was never read. An empty list is valid and matches nothing.
  * @throws {ConfigError} when the file is missing, is not a file, is not JSON, has no fingerprint list, or has any invalid entry.
  */
-function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): Set<string> {
+function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): AppliedBaseline {
   const label = baseline.source === "flag" ? "--baseline" : "baseline (config)";
   const resolved = path.resolve(rootDir, baseline.value);
   if (!fs.existsSync(resolved)) throw new ConfigError(`${label}: baseline file not found: ${baseline.value}`);
@@ -152,7 +173,21 @@ function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): Set<stri
   }
   const read = readFingerprints(parsed);
   if (!read.ok) throw new ConfigError(`${label}: baseline file ${read.problem}: ${baseline.value} ${BASELINE_FORMS}`);
-  return new Set(read.fingerprints);
+  return { path: baseline.value, source: baseline.source, file: resolved, fingerprints: new Set(read.fingerprints) };
+}
+
+/**
+ * Read the config and the selected baseline, so a bad one stops the command before the graph is
+ * loaded and before anything is written to the project. `runCi` accepts the result, so each file is
+ * read once per run.
+ * @param rootDir - Analyzed directory. Config discovery and a relative baseline path start here.
+ * @param options - Only `configPath` and `baseline` are read: the `--config` and `--baseline` flags.
+ * @throws {ConfigError} on an invalid config file or a baseline that cannot be used.
+ */
+export function resolveCiInputs(rootDir: string, options: Pick<CiOptions, "configPath" | "baseline">): CiInputs {
+  const loaded = loadConfig(rootDir, { configPath: options.configPath });
+  const gate = resolveBaseline(loaded.config, options.baseline);
+  return { loaded, baseline: gate ? loadBaseline(rootDir, gate) : undefined };
 }
 
 /**
@@ -174,26 +209,32 @@ function ciSummary(verdict: CiResult["verdict"], gates: readonly CiGate[], check
  * default. A baseline drops known findings before the check gate is evaluated, so the effective
  * config (ci.failOn, ci.maxWarnings) and explicit overrides still apply to what remains.
  * Numeric options must already be validated.
+ * @param inputs - The config and baseline from `resolveCiInputs`, when the caller resolved them before
+ * loading the graph. Without it they are resolved here from `options.configPath` and `options.baseline`.
  * @throws {ConfigError} on an invalid config file or a baseline that cannot be read.
  */
-export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions = {}): CiResult {
-  const { config } = loadConfig(rootDir, { configPath: options.configPath });
+export function runCi(
+  graph: CodebaseGraph,
+  rootDir: string,
+  options: CiOptions = {},
+  inputs: CiInputs = resolveCiInputs(rootDir, options),
+): CiResult {
+  const { loaded, baseline } = inputs;
+  const { config } = loaded;
   const base = resolveCiBase(config, options.base);
   const mode = resolveCiMode(config, options.newOnly === undefined ? undefined : options.newOnly ? "new-only" : "all");
   const minScore = resolveCiMinScore(config, options.minScore);
   const maxNew = resolveMaxNew(config, options.maxNew);
-  const baselineGate = resolveBaseline(config, options.baseline);
-  const baseline = baselineGate ? loadBaseline(rootDir, baselineGate) : undefined;
 
   const { baselineIgnored = 0, ...check } = runCheck(graph, rootDir, {
-    configPath: options.configPath,
+    loaded,
     failOn: options.failOn,
     gate: mode,
     base,
     production: options.production,
     changedSince: options.changedSince,
     diffFile: options.diffFile,
-    baseline,
+    baseline: baseline?.fingerprints,
   });
   const health = computeHealth(graph, { minScore: minScore.value, minScoreSource: minScore.source }, { rootDir });
   const changes = computeChanges(graph, "all", rootDir);
@@ -224,7 +265,8 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     health,
     changes,
     workspaces,
-    baseline: { path: baselineGate?.value, source: baselineGate?.source, ignoredFindings: baselineIgnored },
+    baseline: { path: baseline?.path, source: baseline?.source, ignoredFindings: baselineIgnored },
+    appliedBaseline: baseline,
   };
 }
 
@@ -264,12 +306,13 @@ function ciAnnotations(result: CiResult): string {
  * Render a CI result. Every format leads with, or carries, the overall CI verdict
  * (`result.verdict`, the same value as the exit code) and never re-states the check
  * gate's own verdict as if it were the overall one. Code Climate output is a bare
- * issue array with no verdict field, so the exit code is its only verdict.
+ * issue array with no verdict field, so the exit code is its only verdict. The JSON output leaves
+ * out `appliedBaseline`: the baseline's source and count are public, its fingerprint ids are not.
  */
 export function formatCiResult(result: CiResult, format: CiFormat = "compact", summary = false): string {
   switch (format) {
     case "json":
-      return JSON.stringify(result, null, 2);
+      return JSON.stringify(Object.fromEntries(Object.entries(result).filter(([key]) => key !== "appliedBaseline")), null, 2);
     case "sarif":
       return formatSarif(result.check, { verdict: result.verdict });
     case "markdown":

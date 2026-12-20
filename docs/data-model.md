@@ -559,6 +559,14 @@ CiResult {
   changes: ChangesResult
   workspaces?: WorkspacesResult
   baseline: { path?: string; source?: GateSource; ignoredFindings: number }
+  appliedBaseline?: AppliedBaseline   // in-process only: left out of every output format
+}
+
+AppliedBaseline {
+  path: string                        // as written in --baseline or the baseline config key
+  source: GateSource
+  file: string                        // the file that was read
+  fingerprints: ReadonlySet<string>   // distinct ids, held in memory, never printed
 }
 
 GateSource =

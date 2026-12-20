@@ -300,6 +300,7 @@ CiResult {
   changes: ChangesResult
   workspaces?: WorkspacesResult
   baseline: { path?: string; source?: GateSource; ignoredFindings: number }
+  appliedBaseline?: { path: string; source: GateSource; file: string; fingerprints: ReadonlySet<string> }   // in-process only, never in output
 }
 
 GateSource = "flag" | "config:ci.minScore" | "config:thresholds.health.minScore" | "config:ci.maxNew" | "config:baseline" | "default"

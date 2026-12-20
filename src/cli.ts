@@ -17,7 +17,7 @@ import { Command } from "commander";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
 import { startMcpServer } from "./mcp/index.js";
-import { runCi, formatCiResult, type CiFormat } from "./ci/index.js";
+import { runCi, formatCiResult, resolveCiInputs, type CiFormat } from "./ci/index.js";
 import { parseCountFlag, parseScoreFlag, type FlagParse } from "./cli-args.js";
 import { runDoctor, formatDoctorText, type DoctorAgent, type DoctorProfile } from "./doctor/index.js";
 import { explainRule, formatRuleExplanationText } from "./explain/index.js";
@@ -100,9 +100,10 @@ function validatedFlag(parsed: FlagParse): number | undefined {
  * Run a step that loads the project config and turn a ConfigError into the usage-error exit.
  * The operation runner reports any thrown error as a generic failure (exit 1), so commands whose
  * gates come from the config check it here first and exit 2 with nothing on stdout.
+ * Call it before the graph is loaded, so a usage error leaves the index, reports and history untouched.
  * @returns the loaded value, so the caller can pass the validated config on instead of reading it again.
  */
-function exitOnConfigError<T>(load: () => T): T {
+function exitOnConfigError<TLoaded>(load: () => TLoaded): TLoaded {
   try {
     return load();
   } catch (err) {
@@ -1255,25 +1256,30 @@ program
       process.exit(2);
     }
 
+    const rootDir = path.resolve(targetPath);
+    const inputs = exitOnConfigError(() => resolveCiInputs(rootDir, { configPath: options.config, baseline: options.baseline }));
+
     try {
-      const rootDir = path.resolve(targetPath);
       const { graph } = loadGraph(targetPath, forceOption(options));
-      const result = runCi(graph, rootDir, {
-        configPath: options.config,
-        base: options.base,
-        newOnly: options.all === true ? false : options.newOnly === true ? true : undefined,
-        failOn,
-        minScore,
-        maxNew,
-        baseline: options.baseline,
-        format,
-        output: options.output,
-        summary: options.summary,
-        production: options.production,
-        changedSince: options.changedSince,
-        diffFile: options.diffFile,
-        changedWorkspaces: options.changedWorkspaces,
-      });
+      const result = runCi(
+        graph,
+        rootDir,
+        {
+          base: options.base,
+          newOnly: options.all === true ? false : options.newOnly === true ? true : undefined,
+          failOn,
+          minScore,
+          maxNew,
+          format,
+          output: options.output,
+          summary: options.summary,
+          production: options.production,
+          changedSince: options.changedSince,
+          diffFile: options.diffFile,
+          changedWorkspaces: options.changedWorkspaces,
+        },
+        inputs,
+      );
 
       if (options.history) recordFindingHistory(rootDir, result.check);
       const rendered = formatCiResult(result, format, options.summary);
@@ -1281,10 +1287,6 @@ program
       else output(rendered);
       process.exitCode = result.exitCode;
     } catch (err) {
-      if (err instanceof ConfigError) {
-        process.stderr.write(`Config error: ${err.message}\n`);
-        process.exit(2);
-      }
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`Analyzer error: ${message}\n`);
       process.exit(3);
@@ -1446,35 +1448,28 @@ program
       process.exit(2);
     }
 
-    try {
-      const { graph } = loadGraph(targetPath, forceOption(options));
-      const result = runCheck(graph, path.resolve(targetPath), {
-        configPath: options.config,
-        format,
-        failOn,
-        gate,
-        base: options.base,
-        changedSince: options.changedSince,
-        diffFile: options.diffFile,
-        production: options.production,
-        quiet: options.quiet,
-        summary: options.summary,
-      });
+    const rootDir = path.resolve(targetPath);
+    const loaded = exitOnConfigError(() => loadConfig(rootDir, { configPath: options.config }));
+    const { graph } = loadGraph(targetPath, forceOption(options));
+    const result = runCheck(graph, rootDir, {
+      loaded,
+      format,
+      failOn,
+      gate,
+      base: options.base,
+      changedSince: options.changedSince,
+      diffFile: options.diffFile,
+      production: options.production,
+      quiet: options.quiet,
+      summary: options.summary,
+    });
 
-      const silent = options.quiet === true && result.verdict === "pass";
-      if (!silent) {
-        output(options.summary ? formatSummaryLine(result) : formatResult(result, format));
-      }
-
-      process.exitCode = exitCodeFor(result);
-      return;
-    } catch (err) {
-      if (err instanceof ConfigError) {
-        process.stderr.write(`Config error: ${err.message}\n`);
-        process.exit(2);
-      }
-      throw err;
+    const silent = options.quiet === true && result.verdict === "pass";
+    if (!silent) {
+      output(options.summary ? formatSummaryLine(result) : formatResult(result, format));
     }
+
+    process.exitCode = exitCodeFor(result);
   });
 
 // ── MCP fallback (backward compat) ──────────────────────────
