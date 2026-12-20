@@ -565,7 +565,9 @@ other skills only and a missing file stay "not managed", and a link to a readabl
 through. Nothing here edits, removes or repairs a lock; `upgrade --force` replaces an existing
 copy anyway. `doctor` names the lock in its evidence (the `needs a manual review` line), and its fix
 then only says to review that evidence yourself; it recommends no install or upgrade command while
-one blocks.
+one blocks. Likewise, `doctor` offers an install of missing copies only when no copy is outdated
+and no link is dangling or looping: such an install would leave the warning in place, so the fix
+is then the manual review (or the upgrade command, when one can be printed).
 
 **`fixes`.** Each command is safe and non-destructive, runnable as printed from the directory you
 ran in on a machine that has only `npx` (no global install), shell-quoted when a path needs it,

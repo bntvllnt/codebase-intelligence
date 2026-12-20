@@ -125,7 +125,9 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
 
     const fixes = [...new Set(reports.flatMap(({ report, fixesFor }) => fixesFor(report.targets.filter(needsSkillFix))))];
     const ownedBySkillsCli = reports.some(({ report }) => report.lockProblem !== null || report.managedBy !== null);
-    if (!usable && fixes.length === 0 && !ownedBySkillsCli) {
+    // Installing missing copies only helps when nothing is outdated or broken:
+    // otherwise the warning stays, and the fix is the manual review below.
+    if (!usable && !broken && fixes.length === 0 && !ownedBySkillsCli) {
       const install = reports.map(({ report, fixesFor }) => fixesFor(report.targets.filter((target) => target.state === "missing")));
       fixes.push(...(install.find((commands) => commands.length > 0) ?? []));
     }

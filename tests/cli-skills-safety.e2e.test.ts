@@ -618,7 +618,7 @@ describe("skills safety (e2e)", () => {
       fs.writeFileSync(path.join(project, "src", "index.ts"), "export const a = 1;\n");
     });
 
-    it("warns when the only skill is a dangling SKILL.md link, names it for manual review and never recommends removing it", () => {
+    it("warns when the only skill is a dangling SKILL.md link, names it for manual review and recommends neither removing it nor an install that leaves the warning", () => {
       const file = skillAt(project, ".agents");
       const gone = path.join(outside, "gone.md");
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -630,13 +630,12 @@ describe("skills safety (e2e)", () => {
       expect(check.evidence).toContain(
         `project: needs a manual review: ${file} is a link that points to ${JSON.stringify(gone)}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
       );
-      expect(check.fix).toBe(`npx codebase-intelligence@canary skills install ${project} --scope project --agents claude`);
-
-      const res = runFix(check.fix ?? "", outside, home, bin);
-      expect(res.status, `${check.fix}\n${res.stderr}`).toBe(0);
+      // Installing the missing .claude copy would leave this warning in place
+      // (the dangling link is still there), so the fix is the manual review.
+      expect(check.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
+      expect(check.fix).not.toContain("skills install");
       expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
-      expect(fs.readFileSync(skillAt(project, ".claude"), "utf-8")).toBe(shipped.content);
-      expect(skillCheck(outside).level).toBe("warn");
+      expect(fs.existsSync(skillAt(project, ".claude"))).toBe(false);
     });
 
     it("sends the user to the evidence, not to a command, when the only problems are links to review", () => {

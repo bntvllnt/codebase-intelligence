@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     folder is not printed (it would name another folder once escaped): `manualReview` says to run
     `skills status` from the folder itself, where the command needs no path. `--json` keeps the
     raw value.
+  - `doctor` offers to install missing skill copies only when no copy is outdated and no link is
+    dangling or looping. Such an install left the warning in place, so the fix is then the manual
+    review, or the upgrade command when one can be printed.
   - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
     or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
     and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its
