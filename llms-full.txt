@@ -386,7 +386,7 @@ Module architecture. Input: `{ depth?: number }`. Returns: modules with metrics,
 Architectural force analysis. Input: `{ cohesionThreshold?, tensionThreshold?, escapeThreshold? }`. Returns: cohesion verdicts, tension files, bridge files, extraction candidates.
 
 ## 7. find_dead_exports
-Unused exports. Input: `{ module?: string, limit?: number }`. Returns: files with dead exports plus confidence, `totalDeadExports` and `totalFiles` across every matching file, and `shownDeadExports` in the files returned. `limit` caps files, not exports. Package public entrypoints from `exports`, `main`, `types`, and `bin` are low confidence because external consumers may use them.
+Unused exports. Input: `{ module?: string, limit?: number }`. Returns: files with dead exports plus confidence, `totalDeadExports` and `totalFiles` across all files with unused exports in scope, and `shownDeadExports` in the files returned. `limit` caps files, not exports. Package public entrypoints from `exports`, `main`, `types`, and `bin` are low confidence because external consumers may use them.
 
 ## 8. find_opportunities
 Rank code quality and refactoring opportunities. Input: `{ limit?: number }`. Returns: ranked opportunities with priority, confidence, evidence, and suggested commands.

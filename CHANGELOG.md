@@ -37,10 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`dead-exports --limit` reports true totals.** With `--limit 1` the summary said
-  "118 unused exports across 1 files": the export count covered every file while
+  "117 unused exports across 1 files": the export count covered every file while
   the file count covered only the files shown. The summary now gives both totals
   and, when files are hidden, how many exports and files are shown. JSON and the
-  MCP `find_dead_exports` result add `totalFiles` and `shownDeadExports`.
+  MCP `find_dead_exports` result add `totalFiles` and `shownDeadExports`. `--limit`
+  is now described as "Max files" in `dead-exports --help` and the MCP schema, and the
+  summary uses singular words for one export or one file.
 - **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
   `--min-score` takes a decimal number from 0 to 100, with an optional sign and
   fraction (`72.5`, `.5` and `+90` are accepted). `--max-new` takes digits only, so
