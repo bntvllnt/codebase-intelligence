@@ -76,6 +76,7 @@ src/
   persistence/cache-key.ts <- Cache signature from HEAD, worktree content, CLI version, parser settings
   install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets + skill
   server/graph-store.ts <- Global graph state (shared by CLI + MCP)
+  bin.ts               <- Package bin: enables Node's compile cache, then loads cli.ts
   cli.ts               <- Entry point, CLI commands + MCP fallback
 ```
 
