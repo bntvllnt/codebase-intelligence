@@ -200,6 +200,18 @@ codebase-intelligence health <path> [--score] [--min-score <n>] [--json] [--forc
 
 **Output:** `score`, `minScore`, `verdict`, component scores, coverage source (`static-tests` or root-local Istanbul coverage), per-file `maintainabilityIndex`, `crapScore`, `riskScore`, evidence, hotspots, and advisory actions.
 
+In JSON, inspect `feedback.signals` alongside the verdict. The same fields appear under `health` in CI JSON and in the MCP health result.
+
+| Signal | How to respond |
+| --- | --- |
+| `threshold-disabled` | Supply the project's minimum explicitly. A zero minimum always passes. |
+| `below-minimum` | Review the highest-risk files. `feedback.scoreGap` gives the points needed to reach the first passing two-decimal score. |
+| `no-scored-files` | Check the scan root, language support and file selection before relying on the score. |
+| `static-coverage` | Generate Istanbul statement counts for the analyzed directory. All coverage values are estimates. |
+| `partial-coverage` | Inspect files with `coverageSource: "static-tests"` and check whether the coverage report includes them. |
+
+`coverage.measuredFiles` counts files with statement data, including files with zero hits. `coverage.estimatedFiles` counts static test associations and their absence. These add up to `coverage.totalFiles`. The older `coveredFiles` counter includes positive estimates. Regenerate coverage after edits, then pass `feedback.recheckArgs` to the CLI from the analyzed directory to recompute health at the same minimum.
+
 **Exit codes:** `0` when score is at least `minScore`; `1` when score is below `minScore`; `2` for invalid input.
 
 ### boundaries

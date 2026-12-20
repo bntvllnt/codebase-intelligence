@@ -20,6 +20,8 @@ export interface HealthContext {
 
 export type HealthVerdict = "pass" | "fail";
 
+type HealthSignal = "threshold-disabled" | "below-minimum" | "no-scored-files" | "static-coverage" | "partial-coverage";
+
 export interface HealthFileResult {
   file: string;
   loc: number;
@@ -58,12 +60,37 @@ export interface HealthResult {
   coverage: {
     source: CoverageSource;
     coveredFiles: number;
+    measuredFiles: number;
+    estimatedFiles: number;
     totalFiles: number;
     warning?: string;
+  };
+  feedback: {
+    scoreGap: number;
+    signals: HealthSignal[];
+    recheckArgs: string[];
   };
   files: HealthFileResult[];
   hotspots: HealthFileResult[];
   actions: Array<{ command: string; reason: string }>;
+}
+
+function healthFeedback(score: number, minScore: number, coverage: HealthResult["coverage"]): HealthResult["feedback"] {
+  const signals: HealthSignal[] = [];
+  if (minScore === 0) signals.push("threshold-disabled");
+  if (score < minScore) signals.push("below-minimum");
+  if (coverage.totalFiles === 0) signals.push("no-scored-files");
+  else if (coverage.measuredFiles === 0) signals.push("static-coverage");
+  else if (coverage.estimatedFiles > 0) signals.push("partial-coverage");
+
+  // The score changes in hundredths, even when the requested minimum is finer.
+  const roundedMinimum = roundHealthScore(minScore);
+  const passingScore = roundedMinimum < minScore ? roundedMinimum + 0.01 : roundedMinimum;
+  return {
+    scoreGap: roundHealthScore(passingScore - score),
+    signals,
+    recheckArgs: ["health", ".", "--min-score", String(minScore), "--json", "--force"],
+  };
 }
 
 function nodeMap(graph: CodebaseGraph): Map<string, GraphNode> {
@@ -179,6 +206,15 @@ export function computeHealth(
   const verdict: HealthVerdict = score >= minScore ? "pass" : "fail";
   const hotspots = sortedFiles.slice(0, 10);
   const coveredFiles = sortedFiles.filter((file) => file.coverage > 0).length;
+  const measuredFiles = sortedFiles.filter((file) => file.coverageSource === "istanbul").length;
+  const coverage = {
+    source: coverageLookup.source,
+    coveredFiles,
+    measuredFiles,
+    estimatedFiles: sortedFiles.length - measuredFiles,
+    totalFiles: sortedFiles.length,
+    warning: coverageLookup.warning,
+  };
 
   return {
     score,
@@ -186,12 +222,8 @@ export function computeHealth(
     verdict,
     summary: healthSummary(hotspots, score, minScore, verdict),
     components,
-    coverage: {
-      source: coverageLookup.source,
-      coveredFiles,
-      totalFiles: sortedFiles.length,
-      warning: coverageLookup.warning,
-    },
+    coverage,
+    feedback: healthFeedback(score, minScore, coverage),
     files: sortedFiles,
     hotspots,
     actions: hotspots.slice(0, 3).map((file) => ({
