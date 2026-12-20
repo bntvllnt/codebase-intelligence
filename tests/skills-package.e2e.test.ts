@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { loadShippedSkill } from "../src/install/skills.js";
+import { loadShippedSkill, stampSkill } from "../src/install/skills.js";
 import { snapshotRealHome, type HomeSnapshot } from "./helpers/home-guard.js";
+import type { SkillsJson } from "./helpers/skills-cli.js";
 
 /**
  * Real tarball test. `pnpm pack` builds the tarball npm would publish; it is
@@ -22,14 +23,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
 const repoSkill = fs.readFileSync(path.join(repoRoot, "skills", "codebase-intelligence", "SKILL.md"), "utf-8");
 const pkg: { version: string } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf-8"));
-
-interface SkillsJson {
-  scope: string;
-  root: string;
-  shipped: { version: string; source: string };
-  targets: Array<{ agent: string; path: string; state: string; installedVersion: string | null; action?: string }>;
-  summary: Record<string, number>;
-}
 
 let work: string;
 let packageDir: string;
@@ -129,8 +122,8 @@ describe("packed tarball", () => {
     expect(fs.readFileSync(target(".claude"), "utf-8")).toBe(repoSkill);
   });
 
-  it("upgrade replaces an older-version copy, keeps an edited copy and leaves a symlink alone", () => {
-    const olderVersion = repoSkill.replace(`version: "${pkg.version}"`, 'version: "0.0.1"');
+  it("upgrade replaces an older copy, keeps an edited copy and leaves a symlink alone", () => {
+    const olderVersion = stampSkill(repoSkill.replace("## Rules", "## Older Rules"), "0.0.1");
     put(target(".agents"), olderVersion);
     expect(skills("status", "--agents", "agents").json.targets[0]).toMatchObject({ state: "outdated", installedVersion: "0.0.1" });
 
@@ -287,39 +280,136 @@ describe("canary publish flow", () => {
     expect(packed.shippedVersion).not.toBe(packed.cliVersion);
   }, 180_000);
 
-  it("a copy installed by one canary is outdated under another, in both directions, and upgrade aligns it", () => {
+  describe("a release-stamped CLI and the committed skill", () => {
     const sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
-    const packed = runCanaryJob(stepScript("Stamp the canary"), sha);
-    const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-canary-proj-")));
-    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-canary-home-")));
-    try {
-      const cliOf = (dir: string): string => path.join(dir, "dist", "cli.js");
-      const runWith = (cli: string, ...args: string[]): SkillsJson => {
-        const res = spawnSync("node", [cli, "skills", ...args, "--json"], {
-          cwd: project,
-          env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "" },
-          encoding: "utf-8",
-        });
-        expect(res.status, res.stderr).toBe(0);
-        return JSON.parse(res.stdout);
-      };
+    let release: Packed;
+    let project: string;
+    let home: string;
 
-      const newer = cliOf(packed.packageDir);
-      const committed = cliOf(repoRoot);
-
-      runWith(newer, "install", "--agents", "agents");
-      expect(runWith(newer, "status", "--agents", "agents").targets[0]).toMatchObject({ state: "current" });
-
-      const backwards = runWith(committed, "status", "--agents", "agents").targets[0];
-      expect(backwards).toMatchObject({ state: "outdated", installedVersion: packed.packageVersion });
-      expect(runWith(committed, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
-
-      const forwards = runWith(newer, "status", "--agents", "agents").targets[0];
-      expect(forwards).toMatchObject({ state: "outdated", installedVersion: pkg.version });
-      expect(runWith(newer, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
-    } finally {
+    beforeAll(() => {
+      release = runCanaryJob(stepScript("Stamp the canary"), sha);
+    }, 180_000);
+    beforeEach(() => {
+      project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-canary-proj-")));
+      home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-canary-home-")));
+      execFileSync("git", ["init", "-q", project]);
+      fs.writeFileSync(path.join(project, "tsconfig.json"), "{}\n");
+      fs.mkdirSync(path.join(project, "src"));
+      fs.writeFileSync(path.join(project, "src", "index.ts"), "export const answer = 42;\n");
+    });
+    afterEach(() => {
       fs.rmSync(project, { recursive: true, force: true });
       fs.rmSync(home, { recursive: true, force: true });
-    }
-  }, 180_000);
+    });
+
+    const cliOf = (dir: string): string => path.join(dir, "dist", "cli.js");
+    const exec = (cli: string, args: string[]): { status: number | null; stdout: string; stderr: string } =>
+      spawnSync("node", [cli, ...args], {
+        cwd: project,
+        env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "" },
+        encoding: "utf-8",
+      });
+    const skillsJson = (cli: string, ...args: string[]): SkillsJson => {
+      const res = exec(cli, ["skills", ...args, "--json"]);
+      expect(res.status, res.stderr).toBe(0);
+      return JSON.parse(res.stdout);
+    };
+    const agentsCopy = (): string => path.join(project, ".agents", "skills", "codebase-intelligence", "SKILL.md");
+
+    it("same content under a different version stamp is current both ways, and upgrade leaves it alone", () => {
+      const newer = cliOf(release.packageDir);
+      const committed = cliOf(repoRoot);
+      expect(release.packageVersion).not.toBe(pkg.version);
+
+      skillsJson(newer, "install", "--agents", "agents");
+      expect(skillsJson(newer, "status", "--agents", "agents").targets[0]).toMatchObject({ state: "current" });
+      const backwards = skillsJson(committed, "status", "--agents", "agents").targets[0];
+      expect(backwards).toMatchObject({ state: "current", installedVersion: release.packageVersion });
+      const stampedBytes = fs.readFileSync(agentsCopy(), "utf-8");
+      const stampedMtime = fs.statSync(agentsCopy()).mtimeMs;
+      expect(skillsJson(committed, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "unchanged", state: "current" });
+      expect(fs.readFileSync(agentsCopy(), "utf-8")).toBe(stampedBytes);
+      expect(fs.statSync(agentsCopy()).mtimeMs).toBe(stampedMtime);
+
+      fs.writeFileSync(agentsCopy(), repoSkill);
+      const forwards = skillsJson(newer, "status", "--agents", "agents").targets[0];
+      expect(forwards).toMatchObject({ state: "current", installedVersion: pkg.version });
+      expect(skillsJson(newer, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "unchanged", state: "current" });
+      expect(fs.readFileSync(agentsCopy(), "utf-8")).toBe(repoSkill);
+    }, 180_000);
+
+    it("a copy whose content differs is outdated under either CLI, and upgrade aligns it", () => {
+      const newer = cliOf(release.packageDir);
+      const committed = cliOf(repoRoot);
+      const differentContent = (version: string): string => stampSkill(repoSkill.replace("## Rules", "## Older Rules"), version);
+
+      fs.mkdirSync(path.dirname(agentsCopy()), { recursive: true });
+      fs.writeFileSync(agentsCopy(), differentContent("0.9.0"));
+      expect(skillsJson(newer, "status", "--agents", "agents").targets[0]).toMatchObject({ state: "outdated", installedVersion: "0.9.0" });
+      expect(skillsJson(newer, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
+      expect(loadShippedSkill(agentsCopy()).version).toBe(release.packageVersion);
+
+      fs.writeFileSync(agentsCopy(), differentContent(release.packageVersion));
+      expect(skillsJson(committed, "status", "--agents", "agents").targets[0]).toMatchObject({ state: "outdated", installedVersion: release.packageVersion });
+      expect(skillsJson(committed, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
+      expect(fs.readFileSync(agentsCopy(), "utf-8")).toBe(repoSkill);
+    }, 180_000);
+
+    describe("installed by the skills CLI from the committed repo source", () => {
+      const SKILL = "codebase-intelligence";
+
+      /** The files `skills add <repo> --skill codebase-intelligence --agent codex claude-code --yes` leaves in a project. */
+      const addFromRepoSource = (content: string): void => {
+        fs.rmSync(path.join(project, ".agents"), { recursive: true, force: true });
+        fs.rmSync(path.join(project, ".claude"), { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(agentsCopy()), { recursive: true });
+        fs.writeFileSync(agentsCopy(), content);
+        fs.mkdirSync(path.join(project, ".claude", "skills"), { recursive: true });
+        fs.symlinkSync(path.join("..", "..", ".agents", "skills", SKILL), path.join(project, ".claude", "skills", SKILL), "dir");
+        const entry = { computedHash: "4d1ae930e14eaa8342b96456499786ba6d98cd318147f087cb26c7fc847d6cfe", source: path.relative(project, repoRoot), sourceType: "local" };
+        fs.writeFileSync(path.join(project, "skills-lock.json"), `${JSON.stringify({ skills: { [SKILL]: entry }, version: 2 }, null, 2)}\n`);
+      };
+      const doctorSkill = (): { level: string; evidence: string[]; fix?: string } => {
+        const res = exec(cliOf(release.packageDir), ["doctor", ".", "--json"]);
+        const parsed: { checks: Array<{ id: string; level: string; evidence: string[]; fix?: string }> } = JSON.parse(res.stdout);
+        const check = parsed.checks.find((c) => c.id === "agent.skill");
+        if (!check) throw new Error(`agent.skill check missing: ${res.stdout}`);
+        return check;
+      };
+
+      it("is current, with nothing to fix and a passing doctor, and stays so after the skills CLI adds it again", () => {
+        const statusAfter = (): SkillsJson => skillsJson(cliOf(release.packageDir), "status");
+        for (const attempt of ["first add", "second add"]) {
+          addFromRepoSource(repoSkill);
+          const json = statusAfter();
+          expect(json.shipped.version, attempt).toBe(release.packageVersion);
+          expect(json.targets.map((t) => [t.agent, t.state, t.installedVersion]), attempt).toEqual([
+            ["agents", "current", pkg.version],
+            ["claude", "symlink", null],
+          ]);
+          expect(json.managedBy, attempt).toMatchObject({ sourceType: "local" });
+          expect(json.fixes, attempt).toEqual([]);
+          expect(doctorSkill().level, attempt).toBe("pass");
+        }
+      }, 180_000);
+
+      it("still reports a genuine content change, with the skills CLI command to run", () => {
+        addFromRepoSource(stampSkill(repoSkill.replace("## Rules", "## Older Rules"), "0.9.0"));
+        const json = skillsJson(cliOf(release.packageDir), "status");
+        expect(json.targets[0]).toMatchObject({ agent: "agents", state: "outdated", installedVersion: "0.9.0" });
+        expect(json.fixes).toHaveLength(1);
+        expect(json.fixes[0]).toContain("npx skills add");
+        expect(doctorSkill().level).toBe("warn");
+      }, 180_000);
+
+      it("keeps a user-edited copy as it is", () => {
+        const edited = `${repoSkill}\nTeam rule: ask before refactoring.\n`;
+        addFromRepoSource(edited);
+        const json = skillsJson(cliOf(release.packageDir), "status");
+        expect(json.targets[0]).toMatchObject({ state: "customized" });
+        expect(skillsJson(cliOf(release.packageDir), "upgrade").targets[0]).toMatchObject({ action: "skipped", state: "customized" });
+        expect(fs.readFileSync(agentsCopy(), "utf-8")).toBe(edited);
+      }, 180_000);
+    });
+  });
 });

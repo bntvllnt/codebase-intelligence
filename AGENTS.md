@@ -58,7 +58,7 @@ codebase-intelligence skills install         # .agents/skills + .claude/skills (
 codebase-intelligence skills upgrade         # replace outdated, unedited copies (--force for edited)
 ```
 
-Check `skills status` for staleness before relying on the skill; it prints a `Fix:` command that works as printed. "Outdated" means the copy differs from the CLI you run, not that it is older. On the canary channel use `npx codebase-intelligence@canary skills upgrade`, then recheck with `doctor` and `health --min-score <project floor> --json`. Installs made with the Vercel `skills` CLI (`npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence`) are recognised from its lock file and left to it: status prints `npx skills update codebase-intelligence --project --yes`, and only `upgrade --force` rewrites them.
+Check `skills status` for staleness before relying on the skill; it prints a `Fix:` command that works as printed. "Outdated" means the copy's content differs from the CLI you run, not that it is older; the same content under another version stamp is current. On the canary channel use `npx codebase-intelligence@canary skills upgrade`, then recheck with `doctor` and `health --min-score <project floor> --json`. Installs made with the Vercel `skills` CLI (`npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence`) are recognised from its lock file and left to it: status prints `npx skills update codebase-intelligence --project --yes`, and only `upgrade --force` rewrites them.
 
 ### Tool Selection
 

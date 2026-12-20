@@ -22,6 +22,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
 const pkg: { version: string } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf-8"));
 const legacy = fs.readFileSync(path.join(repoRoot, "tests", "skill-fixtures", "legacy-SKILL.md"), "utf-8");
+const withOlderBody = (content: string, version: string): string => stampSkill(content.replace("## Rules", "## Older Rules"), version);
 
 let homeBefore: HomeSnapshot;
 beforeAll(() => {
@@ -77,8 +78,10 @@ describe("the shipped skill file", () => {
   });
 
   it("states the version rule, skills CLI coexistence and the user-scope agent paths", () => {
-    expect(shipped.content).toContain('differs from the CLI you run", not "older"');
-    expect(shipped.content).toContain("have no order");
+    const text = shipped.content.replace(/\s+/g, " ");
+    expect(text).toContain('the content differs from this CLI\'s", not "older"');
+    expect(text).toContain("same content under another stamp");
+    expect(text).toContain("have no order");
     expect(shipped.content).toContain("managedBy");
     expect(shipped.content).toContain("npx skills add -g");
     expect(shipped.content).toContain("~/.agents/skills");
@@ -147,8 +150,8 @@ describe("guards and repo discovery", () => {
 
 describe("skills engine", () => {
   const shipped = loadShippedSkill();
-  const older = shipped.content.replace(`version: "${shipped.version}"`, 'version: "0.0.1"');
-  const olderRelease = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.9.0");
+  const older = withOlderBody(shipped.content, "0.0.1");
+  const olderRelease = withOlderBody(shipped.content, "0.9.0");
   const customized = `${shipped.content}\nTeam rule: ask before refactoring.\n`;
 
   let base: string;
@@ -362,7 +365,7 @@ function listTree(dir: string): string[] {
   return out;
 }
 
-describe("version rule for canaries", () => {
+describe("content rule across version stamps", () => {
   const current = loadShippedSkill();
   let fixture: Fixture;
 
@@ -388,34 +391,28 @@ describe("version rule for canaries", () => {
   const upgradeWith = (cli: ShippedSkill): string =>
     applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false }).targets[0].action;
 
-  it.each([
-    [current.version, "current"],
-    ["3.0.0-canary.aaaaaaa", "outdated"],
-    ["3.0.0-canary.zzzzzzz", "outdated"],
-    ["99.0.0", "outdated"],
-    ["0.0.1", "outdated"],
-  ])("a copy with the shipped body and version %s is %s", (version, expected) => {
-    install(stampSkill(current.content, version));
-    expect(stateWith(current)).toBe(expected);
-  });
+  it.each([current.version, "3.0.0-canary.aaaaaaa", "3.0.0-canary.zzzzzzz", "99.0.0", "0.0.1"])(
+    "a copy with the shipped content under version %s is current",
+    (version) => {
+      install(stampSkill(current.content, version));
+      expect(stateWith(current)).toBe("current");
+    },
+  );
 
-  it("is outdated in both directions between two canaries with the same body, and upgrade aligns with the CLI that ran", () => {
+  it("is current both ways between two canaries with the same content, and upgrade leaves the file alone", () => {
     const a = canary("aaaaaaa");
     const b = canary("zzzzzzz");
     install(a.content);
+    const mtime = fs.statSync(skillFile()).mtimeMs;
     expect(stateWith(a)).toBe("current");
-    expect(stateWith(b)).toBe("outdated");
-
-    expect(upgradeWith(b)).toBe("updated");
-    expect(fs.readFileSync(skillFile(), "utf-8")).toBe(b.content);
     expect(stateWith(b)).toBe("current");
-    expect(stateWith(a)).toBe("outdated");
 
-    expect(upgradeWith(a)).toBe("updated");
+    expect(upgradeWith(b)).toBe("unchanged");
     expect(fs.readFileSync(skillFile(), "utf-8")).toBe(a.content);
+    expect(fs.statSync(skillFile()).mtimeMs).toBe(mtime);
   });
 
-  it("is outdated in both directions when the body also differs, and still customized once edited", () => {
+  it("is outdated in both directions when the content differs, and still customized once edited", () => {
     const a = canary("aaaaaaa", (text) => text.replace("## Rules", "## Rules (a)"));
     const b = canary("bbbbbbb", (text) => text.replace("## Rules", "## Rules (b)"));
     install(a.content);
@@ -549,7 +546,7 @@ describe("agent selection and write safety", () => {
   it("replaces a file through a temp file in the same directory, leaves nothing behind and keeps its permissions", () => {
     writeAll(["claude"]);
     const file = skillFile("claude");
-    fs.writeFileSync(file, stampSkill(shipped.content, "0.0.1"), "utf-8");
+    fs.writeFileSync(file, withOlderBody(shipped.content, "0.0.1"), "utf-8");
     fs.chmodSync(file, 0o600);
 
     const report = applySkills(shipped, { scope: "project", base: fixture.base, agents: ["claude"], create: false, update: true, force: false });
@@ -562,7 +559,7 @@ describe("agent selection and write safety", () => {
 
 describe("installs owned by the skills CLI", () => {
   const shipped = loadShippedSkill();
-  const older = stampSkill(shipped.content, "0.0.1");
+  const older = withOlderBody(shipped.content, "0.0.1");
   const entry = { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", source: "bntvllnt/codebase-intelligence", sourceType: "github" };
   let fixture: Fixture;
 

@@ -436,7 +436,7 @@ the other `init` agents have no skill directory and are rejected.
 |---|---|
 | `missing` | No `SKILL.md` at the target. |
 | `current` | Matches the shipped skill. |
-| `outdated` | An unedited copy whose version marker differs from the shipped one, in either direction, or an unedited copy written by an earlier release. Safe to replace. |
+| `outdated` | An unedited copy whose content differs from the shipped one, in either direction, or an unedited copy written by an earlier release. Safe to replace. |
 | `customized` | Edited, or not recognisable as an untouched copy of any release. Replaced only by `upgrade --force`. |
 | `symlink` | A link on the path: the `codebase-intelligence` directory, its `SKILL.md`, or a parent directory (`.agents`, `.claude`, `skills`). Never followed or replaced, with or without `--force`; the link target is not touched. A link whose destination is gone is reported as `dangling-symlink`. |
 | `blocked` | A non-directory is in the way, or the file cannot be read. Left alone. |
@@ -453,13 +453,15 @@ not version order:
 | Installed copy | State |
 |---|---|
 | Identical bytes | `current` |
-| Same body hash and same `metadata.version` | `current` |
-| Its own marker matches its content (an untouched release), but the version differs from the shipped one, lower or higher | `outdated` |
+| Same body hash as the shipped skill, under any `metadata.version` (a repo checkout, a canary, a release) | `current` |
+| Its own marker matches its content (an untouched copy), but the body differs from the shipped one, older or newer | `outdated` |
 | Unmarked text written by earlier releases (known hash) | `outdated` |
 | Marker present, but the content no longer hashes to it | `customized` |
 
-Canary versions are `3.0.0-canary.<sha>`, and commit hashes have no order, so `upgrade` aligns
-the copy with the CLI you run: a stable CLI replaces an untouched canary copy, and the canary CLI
+The version stamp alone never makes a copy outdated: the skills CLI can install the repository's
+file (stamped `3.0.0-canary.0`) and a published CLI (stamped `3.0.0-canary.<sha>`) still reports
+it `current`. Canary versions have no order, so when the body does differ `upgrade` aligns the
+copy with the CLI you run: a stable CLI replaces an untouched canary copy, and the canary CLI
 replaces an untouched stable one. After editing `SKILL.md` or bumping the version, run
 `pnpm skill:stamp`; the publish workflow stamps the canary version the same way.
 

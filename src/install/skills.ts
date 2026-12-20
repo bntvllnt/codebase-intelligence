@@ -26,19 +26,23 @@ import type {
 // directory (repo root or home), the working directory and `XDG_STATE_HOME`,
 // so tests and `init` stay isolated.
 //
-// Version rule. "Outdated" is not "installed version < shipped version":
-// canary versions are `3.0.0-canary.<sha>`, and SHAs have no order. The
-// frontmatter carries two markers under `metadata`:
+// Version rule. "Outdated" is about content, not about version order:
+// canary versions are `3.0.0-canary.<sha>`, SHAs have no order, and the copy
+// the Vercel `skills` CLI installs from the repo always carries the committed
+// stamp while a release carries its own. The frontmatter carries two markers
+// under `metadata`:
 //   version         kept equal to package.json by a test and by the publish job
 //   content-sha256  hash of the file with these two lines removed
-// An untouched copy is one whose recomputed hash equals its own marker (or the
-// hash of the pre-marker legacy text). Against the file this CLI ships:
-//   - same bytes, or same body and same version  -> current
-//   - any other untouched copy                   -> outdated, whether its
-//     version is lower, higher or unrelated; `upgrade` aligns the install with
-//     the CLI you run (run `npx codebase-intelligence@canary skills upgrade`
-//     for the newest)
-//   - a hash mismatch means someone edited it    -> customized, never
+// The hash ignores both markers, so two copies with the same hash have the
+// same content whatever version they were stamped with. An untouched copy is
+// one whose recomputed hash equals its own marker (or the hash of the
+// pre-marker legacy text). Against the file this CLI ships:
+//   - same bytes, or same canonical hash          -> current, under any stamp
+//   - any other untouched copy                    -> outdated, whether it is
+//     an older or a newer release; `upgrade` aligns the install with the CLI
+//     you run (run `npx codebase-intelligence@canary skills upgrade` for the
+//     newest)
+//   - a hash mismatch means someone edited it     -> customized, never
 //     overwritten without `--force`
 //
 // Write safety. Every path from the base to SKILL.md is checked with lstat
@@ -238,9 +242,7 @@ function classifyContent(
   if (content === shipped.content) return { state: "current", version: shipped.version };
 
   const facts = readSkillFacts(content);
-  if (facts.canonicalSha256 === shipped.sha256) {
-    return { state: facts.version === shipped.version ? "current" : "outdated", version: facts.version };
-  }
+  if (facts.canonicalSha256 === shipped.sha256) return { state: "current", version: facts.version };
   const untouched = facts.embeddedSha256 === facts.canonicalSha256 || LEGACY_SKILL_SHA256.includes(facts.canonicalSha256);
   return { state: untouched ? "outdated" : "customized", version: facts.version };
 }

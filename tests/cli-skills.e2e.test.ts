@@ -66,7 +66,8 @@ describe("skills command (e2e)", () => {
         "User scope writes only ~/.agents/skills (Codex) and ~/.claude/skills (Claude Code)",
         "npx skills add -g",
         "An install owned by the skills CLI",
-        "A copy is outdated when its version differs from this CLI's, in either direction",
+        "A copy is current when its content matches this CLI's, whatever version stamp it carries.",
+        "An untouched copy with different content is outdated, in either direction.",
         "codebase-intelligence skills upgrade --scope user --agents claude",
       ]) {
         expect(stdout).toContain(text);

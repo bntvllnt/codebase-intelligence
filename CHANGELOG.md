@@ -37,9 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     you give is the project root, so a non-Git directory is never silently written to the
     home directory. User scope writes only `~/.agents/skills` (Codex) and `~/.claude/skills`
     (Claude Code).
-  - "Outdated" means the copy's version marker differs from the CLI you run, in either
-    direction, so a stable and a canary build can each align an untouched copy. Edited copies
-    stay `customized`; copies written by earlier releases are recognised and upgraded.
+  - "Outdated" means an untouched copy's content differs from the CLI you run, in either
+    direction, so a stable and a canary build can each align an untouched copy. The same
+    content under another version stamp is `current`, so a copy the Vercel `skills` CLI
+    installed from the repository is not flagged by a release build. Edited copies stay
+    `customized`; copies written by earlier releases are recognised and upgraded.
   - Installs made with the Vercel `skills` CLI are detected from its lock files
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
     reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and

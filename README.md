@@ -225,9 +225,11 @@ codebase-intelligence skills install --scope user --agents claude    # ~/.claude
 - `status` never changes anything and exits `0`; each non-current copy comes with a `Fix:` command
   that works as printed. `--json` returns the stable machine shape
   ([docs/cli-reference.md](docs/cli-reference.md#skills)).
-- **Outdated means "differs from the CLI you run", not "older".** The check compares content and
-  the `metadata.version` marker, not version order, so a canary and a stable build can each
-  upgrade the other copy. `upgrade` aligns the copy with the CLI you run.
+- **Outdated means "the content differs from this CLI's", not "older".** The check compares
+  content, not version stamps: a copy with the same content under another stamp (a repo
+  checkout, a canary, a release) is `current`. An untouched copy with different content is
+  `outdated` in either direction, so a canary and a stable build can each upgrade the other.
+  `upgrade` aligns it with the CLI you run.
 - `upgrade` keeps files you edited unless you pass `--force`. It never writes through a symlink
   or a symlinked parent directory; those are reported and skipped.
 - `codebase-intelligence doctor` warns when the skill is outdated, dangling or installed nowhere.

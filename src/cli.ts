@@ -1422,7 +1422,8 @@ Safety:
   A link or unexpected file anywhere on the target path is reported and never written through.
   An install owned by the skills CLI (npx skills; its lock file lists this skill) is left to it:
   status prints its update command, and only upgrade --force rewrites it.
-  A copy is outdated when its version differs from this CLI's, in either direction.
+  A copy is current when its content matches this CLI's, whatever version stamp it carries.
+  An untouched copy with different content is outdated, in either direction.
 
 Examples:
   codebase-intelligence skills status --json
