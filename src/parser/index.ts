@@ -20,6 +20,7 @@ import {
   extractSymbols,
   extractSymbolsSyntax,
   getExportType,
+  getOverloadImplementation,
 } from "./symbols.js";
 import { getVariableFunction } from "./callable.js";
 
@@ -351,16 +352,18 @@ function extractExports(sourceFile: ts.SourceFile, checker: ts.TypeChecker): Par
     const isLocal = declSourceFile.fileName === sourceFile.fileName;
 
     const exportType = getExportType(decl);
-    const { loc } = nodeLocation(declSourceFile, decl);
+    const implementation = isLocal ? getOverloadImplementation(decl) : decl;
+    const { loc } = nodeLocation(declSourceFile, implementation);
 
     exports.push({
       name: exportName,
       type: exportType,
       loc: isLocal ? loc : 1,
       isDefault: exportName === "default",
-      complexity: isLocal ? computeComplexity(decl) : 0,
-      cognitiveComplexity: isLocal ? computeCognitiveComplexity(decl) : 0,
+      complexity: isLocal ? computeComplexity(implementation) : 0,
+      cognitiveComplexity: isLocal ? computeCognitiveComplexity(implementation) : 0,
       typeFacts: declarationTypeFactsFromChecker(exportName, decl, checker),
+      isReExportedByStar: !exportSymbol.declarations?.some((declaration) => declaration.getSourceFile() === sourceFile),
     });
   }
 
@@ -379,14 +382,15 @@ function extractExportsSyntax(sourceFile: ts.SourceFile): ParsedExport[] {
     if (seen.has(name)) return;
     seen.add(name);
 
-    const { loc } = nodeLocation(sourceFile, node);
+    const implementation = getOverloadImplementation(node);
+    const { loc } = nodeLocation(sourceFile, implementation);
     exports.push({
       name,
       type,
       loc,
       isDefault,
-      complexity: computeComplexity(node),
-      cognitiveComplexity: computeCognitiveComplexity(node),
+      complexity: computeComplexity(implementation),
+      cognitiveComplexity: computeCognitiveComplexity(implementation),
       typeFacts: canHaveDeclarationTypeFacts(node) ? declarationTypeFactsFromSyntax(name, node) : undefined,
     });
   }
@@ -456,16 +460,19 @@ function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): Parsed
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       const isTypeOnly = node.importClause?.isTypeOnly ?? false;
       const symbols: string[] = [];
+      const importedSymbols: string[] = [];
 
       if (node.importClause) {
         if (node.importClause.name) {
           symbols.push("default");
+          importedSymbols.push("default");
         }
         const bindings = node.importClause.namedBindings;
         if (bindings) {
           if (ts.isNamedImports(bindings)) {
             for (const element of bindings.elements) {
               symbols.push(element.name.text);
+              importedSymbols.push((element.propertyName ?? element.name).text);
             }
           } else if (ts.isNamespaceImport(bindings)) {
             symbols.push(`* as ${bindings.name.text}`);
@@ -473,7 +480,7 @@ function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): Parsed
         }
       }
 
-      imports.push({ from, resolvedFrom: "", symbols, isTypeOnly });
+      imports.push({ from, resolvedFrom: "", symbols, importedSymbols, isTypeOnly });
       return;
     }
 
@@ -486,16 +493,19 @@ function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): Parsed
 
       const isTypeOnly = node.isTypeOnly;
       const symbols: string[] = [];
+      const importedSymbols: string[] = [];
+      const isStarReExport = !node.exportClause;
 
       if (node.exportClause && ts.isNamedExports(node.exportClause)) {
         for (const element of node.exportClause.elements) {
           symbols.push(element.name.text);
+          importedSymbols.push((element.propertyName ?? element.name).text);
         }
       } else if (!node.exportClause) {
         symbols.push("*");
       }
 
-      imports.push({ from, resolvedFrom: "", symbols, isTypeOnly });
+      imports.push({ from, resolvedFrom: "", symbols, importedSymbols, isTypeOnly, isStarReExport });
     }
   });
 

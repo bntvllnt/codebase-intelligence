@@ -24,6 +24,7 @@ ParsedExport {
   isDefault: boolean
   complexity: number      // Cyclomatic complexity (branch count, min 1)
   cognitiveComplexity?: number // Nesting-aware cognitive complexity
+  isReExportedByStar?: boolean // Resolved through an export * declaration
   typeFacts?: SymbolTypeFacts
   duplication?: SymbolDuplicationFacts
 }
@@ -51,7 +52,9 @@ SymbolDuplicationFacts {
 ParsedImport {
   from: string            // Raw import path
   resolvedFrom: string    // Resolved relative path (after .js->.ts mapping)
-  symbols: string[]       // Imported names (["default"] for default import)
+  symbols: string[]       // Display labels for graph edges
+  importedSymbols?: string[] // Original names in the source module
+  isStarReExport?: boolean // export * from "…"
   isTypeOnly: boolean     // import type { X }
 }
 ```

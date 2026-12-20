@@ -54,7 +54,9 @@ describe("computation accuracy", () => {
       export const wrapped = ((((value: boolean) => value ? one() : 0) satisfies (value: boolean) => number) as (value: boolean) => number)!;
       export function overloaded(value: true): 1;
       export function overloaded(value: false): 0;
-      export function overloaded(value: boolean): number { return value ? 1 : 0; }
+      export function overloaded(value: boolean): number {
+        return value ? 1 : 0;
+      }
     `);
     write("types.ts", `type RetryInput = string;
       interface Defaults {}
@@ -73,6 +75,20 @@ describe("computation accuracy", () => {
       export type StateOrDefault<S> = S extends [infer U] ? U : U;
     `);
     write(churnFile, "export const count = 1;\n");
+    write("origin.ts", `
+      export const used = 1;
+      export const unused = 2;
+      export const shadowed = 3;
+      export const renamed = 4;
+      export const publicName = 5;
+      export const localName = 6;
+    `);
+    write("middle.ts", `export * from "./origin.js"; export * from "./cycle.js"; export const shadowed = 10;`);
+    write("cycle.ts", `export * from "./middle.js";`);
+    write("entry.ts", `export * from "./cycle.js"; export { renamed as publicName } from "./middle.js";`);
+    write("consumer.ts", `import { used as localName, shadowed, publicName } from "./entry.js";
+      export const result = localName + shadowed + publicName;
+    `);
     git("init");
     fs.mkdirSync(path.join(repo, ".git", "empty-hooks"));
     git("add", "-A");
@@ -152,6 +168,41 @@ describe("computation accuracy", () => {
     const file = parseCodebase(source).find((candidate) => candidate.relativePath === "callables.ts");
     expect(file?.exports).toContainEqual(expect.objectContaining({ name: "overloaded", complexity: 2 }));
     expect(fileContext("callables.ts").metrics.cyclomaticComplexity).toBe(2);
+  });
+
+  it.each(["full-program", "ast-only"])("uses implementation metrics with the overload signature in %s mode", (mode) => {
+    vi.stubEnv("CBI_FULL_PROGRAM_FILE_LIMIT", mode === "ast-only" ? "1" : "100");
+    try {
+      const current = loadCodebaseGraph({ targetPath: source, cliVersion: "test", force: true }).graph;
+      const context = computeFileContext(current, "callables.ts");
+      expect(current.stats.analysisMode).toBe(mode);
+      expect(context).toMatchObject({
+        exports: expect.arrayContaining([expect.objectContaining({ name: "overloaded", loc: 3 })]),
+        metrics: { cognitiveComplexity: 1 },
+      });
+      expect(current.symbolNodes.find(({ id }) => id === "callables.ts::overloaded")).toMatchObject({
+        loc: 3,
+        complexity: 2,
+        cognitiveComplexity: 1,
+        typeFacts: { parameters: [{ name: "value", type: "true" }], returnType: "1" },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(["full-program", "ast-only"])("follows used original names through wildcard barrels in %s mode", (mode) => {
+    vi.stubEnv("CBI_FULL_PROGRAM_FILE_LIMIT", mode === "ast-only" ? "1" : "100");
+    try {
+      const current = loadCodebaseGraph({ targetPath: source, cliVersion: "test", force: true }).graph;
+      expect(current.stats.analysisMode).toBe(mode);
+      expect(current.fileMetrics.get("origin.ts")?.deadExports.slice().sort()).toEqual(["localName", "publicName", "shadowed", "unused"]);
+      expect(current.edges).toContainEqual(expect.objectContaining({
+        source: "consumer.ts", target: "entry.ts", symbols: ["localName", "shadowed", "publicName"],
+      }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("counts commits for scanned files relative to the requested subdirectory", () => {

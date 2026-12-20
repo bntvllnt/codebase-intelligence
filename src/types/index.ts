@@ -53,6 +53,7 @@ export interface ParsedExport {
   isDefault: boolean;
   complexity: number;
   cognitiveComplexity?: number;
+  isReExportedByStar?: boolean;
   typeFacts?: SymbolTypeFacts;
   duplication?: SymbolDuplicationFacts;
 }
@@ -65,6 +66,8 @@ export interface ParsedImport {
   from: string;
   resolvedFrom: string;
   symbols: string[];
+  importedSymbols?: string[];
+  isStarReExport?: boolean;
   isTypeOnly: boolean;
 }
 
