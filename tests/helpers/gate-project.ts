@@ -9,11 +9,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { z } from "zod";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const repoRoot = path.resolve(here, "..", "..");
-export const cliPath = path.join(repoRoot, "dist", "cli.js");
+const repoRoot = path.resolve(here, "..", "..");
+const cliPath = path.join(repoRoot, "dist", "cli.js");
 const pexec = promisify(execFile);
 
-export interface RunResult {
+interface RunResult {
   status: number;
   stdout: string;
   stderr: string;
@@ -53,7 +53,7 @@ const FILES: Record<string, string> = {
 };
 
 /** Only `no-comments` is on, so the fixture has exactly five warnings and no errors. */
-export const GATE_RULES = {
+const GATE_RULES = {
   "no-circular-deps": "off",
   "no-dead-exports": "off",
   "no-dead-files": "off",
@@ -66,7 +66,7 @@ export const GATE_RULES = {
   "no-comments": "warn",
 };
 
-export interface ProjectOptions {
+interface ProjectOptions {
   /** Add a second commit that introduces `src/d.ts` with one more comment finding. */
   changeCommit?: boolean;
   /** Write an Istanbul `coverage/coverage-final.json` that measures every source file. */
@@ -163,7 +163,7 @@ export function makeUnusedDependencyProject(config: Record<string, unknown> = {}
 
 const verdictSchema = z.enum(["pass", "warn", "fail"]);
 
-export const ciJsonSchema = z.object({
+const ciJsonSchema = z.object({
   verdict: z.enum(["pass", "fail"]),
   exitCode: z.number(),
   base: z.string(),
@@ -195,9 +195,9 @@ export const ciJsonSchema = z.object({
     ignoredFindings: z.number(),
   }),
 });
-export type CiJson = z.infer<typeof ciJsonSchema>;
+type CiJson = z.infer<typeof ciJsonSchema>;
 
-export const healthJsonSchema = z.object({
+const healthJsonSchema = z.object({
   score: z.number(),
   minScore: z.number(),
   minScoreSource: z.string().optional(),
@@ -205,7 +205,7 @@ export const healthJsonSchema = z.object({
   summary: z.string(),
   coverage: z.object({ source: z.string() }),
 });
-export type HealthJson = z.infer<typeof healthJsonSchema>;
+type HealthJson = z.infer<typeof healthJsonSchema>;
 
 /** Run `ci --json` and parse the result, keeping the exit status next to it. */
 export async function ciJson(dir: string, args: readonly string[]): Promise<{ status: number; ci: CiJson }> {
@@ -219,12 +219,12 @@ export async function healthJson(dir: string, args: readonly string[]): Promise<
   return { status: result.status, health: healthJsonSchema.parse(JSON.parse(result.stdout)) };
 }
 
-export interface ToolCall {
+interface ToolCall {
   isError: boolean;
   text: string;
 }
 
-export interface HealthSession {
+interface HealthSession {
   calls: ToolCall[];
   /** Everything the MCP server process wrote to stderr, read until the process ended. */
   stderr: string;
