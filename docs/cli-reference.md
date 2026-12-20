@@ -328,7 +328,7 @@ codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on e
 
 **Exit codes:** `0` pass, `1` gate failed, `2` invalid config/args, `3` analyzer error.
 
-**Numeric flags:** `--min-score <n>` takes a decimal number from 0 to 100: digits with an optional leading sign and fraction, such as `72.5`, `.5` or `+90`. `--max-new <n>` takes digits only, such as `0` or `12` (at most 2^53−1), so a sign such as `+1` is rejected. Both flags reject anything else (`typo`, `-1`, `101`, `1e2`, `0x10`, `50%`, `Infinity`, `NaN`, an empty value) and exit `2` before analysis. `health --min-score` follows the same rule as `ci --min-score`.
+**Numeric flags:** `--min-score <n>` takes a decimal number from 0 to 100: digits with an optional leading sign and fraction, such as `72.5`, `.5` or `+90`. `--max-new <n>` takes digits only, such as `0` or `12` (at most 2^53−1), so a sign such as `+1` is rejected. Both flags reject anything else (`typo`, `-1`, `1e2`, `0x10`, `50%`, `Infinity`, `NaN`, an empty value), as does a `--min-score` above 100 such as `101`, and exit `2` before analysis. A large `--max-new` such as `101` is a valid limit. `health --min-score` follows the same rule as `ci --min-score`.
 
 **Verdict:** the overall verdict is `fail` when any gate (`check`, `health`, `max-new`) fails, otherwise `pass`. The exit code, the JSON `verdict`, and every output format report that same value. The `check` gate's own `warn` verdict stays in `gates` and `check.verdict`.
 

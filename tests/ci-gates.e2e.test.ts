@@ -22,7 +22,7 @@ const verdictSchema = z.enum(["pass", "warn", "fail"]);
 const ciSchema = z.object({
   verdict: z.enum(["pass", "fail"]),
   exitCode: z.number(),
-  gates: z.array(z.object({ name: z.string(), verdict: verdictSchema })),
+  gates: z.array(z.object({ name: z.string(), verdict: verdictSchema, summary: z.string() })),
   check: z.object({
     verdict: verdictSchema,
     summary: z.object({ error: z.number(), warn: z.number() }),
@@ -174,6 +174,29 @@ describe("ci numeric flags are validated at the CLI boundary", () => {
     const zero = await ciJson(dir, ["--max-new", "0"]);
     expect(zero.status).toBe(1);
     expect(zero.ci.verdict).toBe("fail");
+  });
+
+  it("accepts a --max-new above 100, since only --min-score is capped at 100", async () => {
+    const result = await ciJson(dir, ["--max-new", "101"]);
+    expect(result.status).toBe(0);
+    expect(result.ci.gates.find((gate) => gate.name === "max-new")?.verdict).toBe("pass");
+  });
+
+  it("states the max-new count and limit without claiming a comparison that may be false", async () => {
+    const limit = findingCount - 1;
+    const expected = `${String(findingCount)} finding(s), limit ${String(limit)}`;
+    const failing = await ciJson(dir, ["--max-new", String(limit)]);
+    expect(failing.ci.gates.find((gate) => gate.name === "max-new")?.summary).toBe(expected);
+    for (const format of ["markdown", "pr-comment-github", "pr-comment-gitlab"]) {
+      const rendered = await run(["ci", dir, "--all", "--force", "--max-new", String(limit), "--format", format]);
+      expect(rendered.status).toBe(1);
+      expect(rendered.stdout).toContain(`| max-new | fail | ${expected} |`);
+      expect(rendered.stdout).not.toContain("<=");
+    }
+    const passing = await ciJson(dir, ["--max-new", String(findingCount)]);
+    expect(passing.ci.gates.find((gate) => gate.name === "max-new")?.summary).toBe(
+      `${String(findingCount)} finding(s), limit ${String(findingCount)}`,
+    );
   });
 
   it("accepts fractional and boundary score thresholds on ci", async () => {

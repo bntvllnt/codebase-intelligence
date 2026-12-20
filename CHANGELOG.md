@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were accepted. An empty `health --min-score ""` no longer silently disables the
   threshold. The overall `ci` verdict is now derived from the gates in one place,
   so it can never be PASS while a gate is FAIL.
+- **The `ci` max-new gate summary no longer states a false comparison.** It read
+  `189 finding(s) <= 101 allowed` even when the gate failed; it now reads
+  `189 finding(s), limit 101` in JSON and in the markdown and PR-comment tables.
 - **`ci --baseline` no longer drops the effective config gates.** The baseline is
   applied inside the check run, before the verdict is computed, so `ci.failOn` and
   `ci.maxWarnings` from the config (and explicit `--fail-on`) still apply to the

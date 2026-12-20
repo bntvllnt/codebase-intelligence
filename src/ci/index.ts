@@ -126,7 +126,7 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     gates.push({
       name: "max-new",
       verdict: check.findings.length <= options.maxNew ? "pass" : "fail",
-      summary: `${String(check.findings.length)} finding(s) <= ${String(options.maxNew)} allowed`,
+      summary: `${String(check.findings.length)} finding(s), limit ${String(options.maxNew)}`,
     });
   }
   const verdict = overallVerdict(gates);
