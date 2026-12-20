@@ -433,8 +433,8 @@ the other `init` agents have no skill directory and are rejected.
 | Action | What it does |
 |---|---|
 | `status` | Read-only. Reports one state per target, plus the exact fix command. Exits `0` unless the input is invalid (`2`). |
-| `install` | Writes missing targets. Idempotent: a second run reports `unchanged` and leaves the files byte-identical. Never changes an existing file. |
-| `upgrade` | Replaces `outdated` targets. `customized` and `newer` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. |
+| `install` | Writes missing targets. Idempotent: a second run reports `unchanged` and leaves the files byte-identical. Never changes an existing file. Exits `1` when a write fails, after reporting every target. |
+| `upgrade` | Replaces `outdated` targets. `customized` and `newer` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. Exits `1` when a write fails, after reporting every target. |
 
 | State | Meaning |
 |---|---|
@@ -546,8 +546,9 @@ customized copies, live links and blocked entries get no command because only yo
 - `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
 - `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
 - `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
-- `install` and `upgrade` add `action` to every target (`created`, `updated`, `unchanged`, `skipped`) and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` or `newer` without `--force`, `symlink`, `blocked`, managed). `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`) instead of states.
-- Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading or writing prints `Error: <message>` and exits `1`.
+- `install` and `upgrade` add `action` (`created`, `updated`, `unchanged`, `skipped`, `failed`) and `error` to every target and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` or `newer` without `--force`, `symlink`, `blocked`, managed). `failed` means the write was attempted and the filesystem refused it (for example `EACCES`): `error` holds the message, `state` is what the target was before, and nothing was left half-written. `error` is `null` for every other action. `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`, `failed`) instead of states.
+- Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading prints `Error: <message>` and exits `1`.
+- A write that fails does not stop the run: every target is attempted and reported, `--json` still prints the whole object, the text output shows the `failed` row with its error, and the exit code is `1` with `Error: <n> target(s) could not be written.` on stderr. Targets that did succeed stay written; run the same command again after fixing the cause (it only touches what is still missing or outdated).
 
 ```bash
 codebase-intelligence skills status --json

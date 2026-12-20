@@ -495,7 +495,7 @@ export interface CheckResult {
 export type SkillAgentId = "agents" | "claude";
 export type SkillScope = "project" | "user";
 export type SkillState = "missing" | "current" | "outdated" | "newer" | "customized" | "symlink" | "blocked";
-export type SkillAction = "created" | "updated" | "unchanged" | "skipped";
+export type SkillAction = "created" | "updated" | "unchanged" | "skipped" | "failed";
 
 export interface ShippedSkill {
   version: string;
@@ -556,6 +556,8 @@ export interface SkillTargetStatus {
 
 export interface SkillTargetResult extends SkillTargetStatus {
   action: SkillAction;
+  /** Why the write failed (the filesystem error message); `null` unless `action` is `failed`. */
+  error: string | null;
 }
 
 export interface SkillsStatusReport {

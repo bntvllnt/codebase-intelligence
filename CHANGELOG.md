@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     only `upgrade --force` rewrites them. A lock that exists but cannot be read or parsed
     fails closed: only a missing lock means "not managed", so `install` and `upgrade` skip
     every write, `status` reports `lockProblem`, and `upgrade --force` overrides it.
+  - A write that fails (a read-only `.claude` folder, a full disk) no longer aborts `skills
+    install|upgrade` with no output: every target is attempted and reported, the failed one as
+    `action: "failed"` with its `error`, `--json` still prints the object, and the exit code is 1.
   - `skills status --json` gains `managedBy`, `fixes[]` and a per-target `entry`. Every
     recommended fix (`status`, `doctor`) is a command that runs as printed for the real scope,
     agents and path.

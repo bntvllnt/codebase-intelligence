@@ -307,5 +307,6 @@ export function installGlobalSkill(homeDir: string, xdgStateHome?: string): Inst
     force: false,
   });
   const [target] = report.targets;
+  if (target.action === "failed") throw new Error(target.error ?? `could not write ${target.path}`);
   return { path: target.path, action: target.action === "skipped" ? "unchanged" : target.action };
 }

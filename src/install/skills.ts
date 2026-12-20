@@ -429,7 +429,7 @@ function countStates(targets: readonly SkillTargetStatus[]): Record<SkillState, 
 }
 
 function countActions(targets: readonly SkillTargetResult[]): Record<SkillAction, number> {
-  const counts: Record<SkillAction, number> = { created: 0, updated: 0, unchanged: 0, skipped: 0 };
+  const counts: Record<SkillAction, number> = { created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0 };
   for (const target of targets) counts[target.action] += 1;
   return counts;
 }
@@ -600,6 +600,7 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
     installedVersion: state === "current" && action !== "unchanged" ? shipped.version : item.installedVersion,
     entry: state === "current" ? null : item.entry,
     action,
+    error: null,
   });
 
   const write = (action: "created" | "updated"): SkillTargetResult => {
@@ -627,11 +628,24 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
 }
 
 /**
+ * Apply one target, turning a filesystem error into a `failed` result so one
+ * unwritable target neither hides the others nor loses their results.
+ */
+function applyTargetReporting(shipped: ShippedSkill, item: TargetInspection, options: SkillsApplyOptions, lock: LockFacts): SkillTargetResult {
+  try {
+    return applyTarget(shipped, item, options, lock);
+  } catch (err) {
+    return { ...targetStatus(item), action: "failed", error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
  * Apply the requested writes to every selected target. Only the
  * `<skills dir>/codebase-intelligence/SKILL.md` files are written; links and
  * unexpected entries anywhere on the path are reported and left alone, installs
  * owned by the skills CLI are left to it unless `force` is set, and the shipped
- * bytes are copied unchanged.
+ * bytes are copied unchanged. A target whose write fails is reported as
+ * `failed` with the error and the remaining targets are still applied.
  *
  * @param shipped - The skill shipped in the package.
  * @param options - Targets plus which kinds of write are allowed.
@@ -639,7 +653,7 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
  */
 export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions): SkillsApplyReport {
   const lock = readLock(options);
-  const targets = inspectAll(shipped, options).map((item) => applyTarget(shipped, item, options, lock));
+  const targets = inspectAll(shipped, options).map((item) => applyTargetReporting(shipped, item, options, lock));
   return {
     scope: options.scope,
     root: options.base,

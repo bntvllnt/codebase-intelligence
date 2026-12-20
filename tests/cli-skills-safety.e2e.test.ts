@@ -242,7 +242,7 @@ describe("skills safety (e2e)", () => {
       const { result, json } = runJson(["skills", "upgrade", "--agents", "agents,agents"], project, home);
       expect(result.status).toBe(0);
       expect(json.targets).toHaveLength(1);
-      expect(json.summary).toEqual({ created: 0, updated: 1, unchanged: 0, skipped: 0 });
+      expect(json.summary).toEqual({ created: 0, updated: 1, unchanged: 0, skipped: 0, failed: 0 });
     });
 
     it("never shows a stack trace for invalid input", () => {
@@ -258,6 +258,70 @@ describe("skills safety (e2e)", () => {
         expect(stderr).not.toMatch(STACK_FRAME);
         expect(stderr).not.toContain("Fatal");
       }
+    });
+  });
+
+  describe("a write that fails", () => {
+    const asRoot = process.getuid?.() === 0;
+    const claudeDir = (): string => path.join(project, ".claude");
+    const lockDir = (): void => {
+      fs.mkdirSync(claudeDir());
+      fs.chmodSync(claudeDir(), 0o555);
+    };
+    afterEach(() => {
+      if (fs.existsSync(claudeDir())) fs.chmodSync(claudeDir(), 0o755);
+    });
+
+    (asRoot ? it.skip : it)("--json still prints one result per target, names the failure, and exits 1", () => {
+      lockDir();
+      const result = run(["skills", "install", project, "--json"], project, home);
+      expect(result.status).toBe(1);
+      const json = JSON.parse(result.stdout) as {
+        targets: Array<{ agent: string; action: string; state: string; error: string | null }>;
+        summary: Record<string, number>;
+      };
+      const byAgent = Object.fromEntries(json.targets.map((t) => [t.agent, t]));
+      expect(byAgent.agents).toMatchObject({ action: "created", state: "current", error: null });
+      expect(byAgent.claude).toMatchObject({ action: "failed", state: "missing" });
+      expect(byAgent.claude.error).toMatch(/EACCES/);
+      expect(json.summary).toEqual({ created: 1, updated: 0, unchanged: 0, skipped: 0, failed: 1 });
+      expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(shipped.content);
+      expect(fs.existsSync(skillAt(project, ".claude"))).toBe(false);
+      expect(result.stderr).toMatch(/^Error: 1 target could not be written/);
+      expect(result.stderr).not.toMatch(STACK_FRAME);
+    });
+
+    (asRoot ? it.skip : it)("text output lists the failed target with its error and exits 1", () => {
+      lockDir();
+      const { status, stdout, stderr } = run(["skills", "install", project], project, home);
+      expect(status).toBe(1);
+      expect(stdout).toMatch(new RegExp(`created\\s+agents\\s+${skillAt(project, ".agents")}`));
+      expect(stdout).toMatch(new RegExp(`failed\\s+claude\\s+${skillAt(project, ".claude")}\\s+\\(EACCES`));
+      expect(stderr).toMatch(/^Error: 1 target could not be written/);
+    });
+
+    (asRoot ? it.skip : it)("upgrade reports a failed replacement and keeps the old copy", () => {
+      put(skillAt(project, ".claude"), older);
+      const folder = path.dirname(skillAt(project, ".claude"));
+      fs.chmodSync(folder, 0o555);
+      try {
+        const { result, json } = runJson(["skills", "upgrade", project], project, home);
+        expect(result.status).toBe(1);
+        expect(json.targets.map((t) => [t.agent, t.action])).toEqual([
+          ["agents", "unchanged"],
+          ["claude", "failed"],
+        ]);
+        expect(fs.readFileSync(skillAt(project, ".claude"), "utf-8")).toBe(older);
+      } finally {
+        fs.chmodSync(folder, 0o755);
+      }
+    });
+
+    it("exits 0 and reports no failure when every write succeeds", () => {
+      const { result, json } = runJson(["skills", "install", project], project, home);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(json.summary).toMatchObject({ created: 2, failed: 0 });
     });
   });
 

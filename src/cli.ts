@@ -74,6 +74,7 @@ import type {
   SkillScope,
   SkillsApplyReport,
   SkillsStatusReport,
+  SkillTargetResult,
   SkillTargetStatus,
 } from "./types/index.js";
 
@@ -1356,7 +1357,8 @@ function skillEntryNote(entry: SkillEntry): string {
   }
 }
 
-function skillNote(target: SkillTargetStatus, shippedVersion: string): string {
+function skillNote(target: SkillTargetStatus | SkillTargetResult, shippedVersion: string): string {
+  if ("error" in target && target.error !== null) return `  (${target.error})`;
   if (target.entry !== null) return `  (${skillEntryNote(target.entry)})`;
   switch (target.state) {
     case "outdated":
@@ -1368,6 +1370,10 @@ function skillNote(target: SkillTargetStatus, shippedVersion: string): string {
     default:
       return "";
   }
+}
+
+function countFailedTargets(report: SkillsStatusReport | SkillsApplyReport): number {
+  return report.targets.filter((target) => "error" in target && target.error !== null).length;
 }
 
 function formatSkillsText(
@@ -1463,6 +1469,7 @@ Examples:
     const { scope, base } = resolveSkillsBase(path.resolve(targetPath), options.scope);
     const environment = { cwd: process.cwd(), xdgStateHome: process.env.XDG_STATE_HOME };
 
+    let failed = 0;
     try {
       const shipped = loadShippedSkill();
       const common = { scope, base, agents, ...environment };
@@ -1473,8 +1480,13 @@ Examples:
 
       if (options.json) outputJson({ cliVersion: pkg.version, command: action, ...report });
       else for (const line of formatSkillsText(action, report, environment)) output(line);
+      failed = countFailedTargets(report);
     } catch (err) {
       process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
+    if (failed > 0) {
+      process.stderr.write(`Error: ${String(failed)} ${failed === 1 ? "target" : "targets"} could not be written.\n`);
       process.exit(1);
     }
   });

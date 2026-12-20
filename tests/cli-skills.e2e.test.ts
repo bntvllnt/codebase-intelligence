@@ -199,7 +199,7 @@ describe("skills command (e2e)", () => {
         ["agents", "created", "current", shipped.version],
         ["claude", "created", "current", shipped.version],
       ]);
-      expect(first.json.summary).toEqual({ created: 2, updated: 0, unchanged: 0, skipped: 0 });
+      expect(first.json.summary).toEqual({ created: 2, updated: 0, unchanged: 0, skipped: 0, failed: 0 });
       for (const agent of [".agents", ".claude"] as const) {
         expect(fs.readFileSync(projectSkill(agent), "utf-8")).toBe(shipped.content);
       }
@@ -207,7 +207,7 @@ describe("skills command (e2e)", () => {
       const before = [".agents", ".claude"].map((agent) => fs.statSync(projectSkill(agent as ".agents")).mtimeMs);
       const second = runJson(["skills", "install"], project, home);
       expect(second.result.status).toBe(0);
-      expect(second.json.summary).toEqual({ created: 0, updated: 0, unchanged: 2, skipped: 0 });
+      expect(second.json.summary).toEqual({ created: 0, updated: 0, unchanged: 2, skipped: 0, failed: 0 });
       expect(second.json.targets.every((t) => t.state === "current")).toBe(true);
       expect([".agents", ".claude"].map((agent) => fs.statSync(projectSkill(agent as ".agents")).mtimeMs)).toEqual(before);
       for (const agent of [".agents", ".claude"] as const) {
@@ -276,7 +276,7 @@ describe("skills command (e2e)", () => {
 
     it("does not create missing skills", () => {
       const { json } = runJson(["skills", "upgrade"], project, home);
-      expect(json.summary).toEqual({ created: 0, updated: 0, unchanged: 2, skipped: 0 });
+      expect(json.summary).toEqual({ created: 0, updated: 0, unchanged: 2, skipped: 0, failed: 0 });
       expect(fs.existsSync(path.join(project, ".agents"))).toBe(false);
     });
 
