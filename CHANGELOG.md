@@ -49,9 +49,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Installs made with the Vercel `skills` CLI are detected from its lock files
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
     reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and
-    only `upgrade --force` rewrites them. A lock that exists but cannot be read or parsed
-    fails closed: only a missing lock means "not managed", so `install` and `upgrade` skip
-    every write, `status` reports `lockProblem`, and `upgrade --force` overrides it.
+    only `upgrade --force` rewrites them.
+  - Which lock applies follows the directory of the copy, not the scope: under the home
+    directory (compared by real path) every command, in either scope, reads both
+    `<home>/skills-lock.json` and the user lock (home or XDG), so a project rooted at `HOME` and
+    the global install protect each other's copies in `status`, `install`, `upgrade`,
+    `init --skill` and `doctor`. A project rooted elsewhere reads its own lock only.
+  - Locks fail closed: only a missing lock means "not managed". A lock that cannot be read, is
+    not valid JSON or a JSON object, has no `skills` map (`{"version":2}`, `{}`), is a link to a
+    file that does not exist, or lists the skill as something other than an object, and two
+    locks that both list the skill, are reported as `lockProblem`; `install` and `upgrade` skip
+    every write, `fixes` is empty, the problem is the first `manualReview` entry, and only
+    `upgrade --force` overrides it. A valid empty map, other skills only and a missing file
+    stay "not managed".
+  - No printed command is built from what a lock says. A `local` source, or a global copy that
+    must be re-added, is a `manualReview` item that shows the source as quoted data; the
+    `fixes` that remain are the fixed `npx skills update … --project|--global --yes`,
+    `npx skills install` and `npx skills sync --yes`.
   - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
     or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
     and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its

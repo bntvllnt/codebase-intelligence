@@ -493,24 +493,41 @@ still replace each other's committed copy; two on different release versions can
 **Installs owned by the `skills` CLI.** [`skills`](https://github.com/vercel-labs/skills)
 (`npx skills add`) records what it installs in `<repo>/skills-lock.json` (project) or
 `~/.agents/.skill-lock.json` (global; `$XDG_STATE_HOME/skills/.skill-lock.json` when that
-variable is set and non-empty). When the lock lists `codebase-intelligence`, `status` reports it
-as `managedBy`, `install` and `upgrade` skip it (`action: "skipped"`), and `fixes` holds the
-command that tool expects, for example `npx skills update codebase-intelligence --project --yes`
-(`--global` for user scope), `npx skills add <source> --skill codebase-intelligence --yes` for a
-local source, or `npx skills sync --yes` for a `node_modules` source. `skills add` links
-`.claude/skills` to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`.
-Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content.
+variable is set and non-empty). Which lock applies follows the directory a copy lives in, not the
+scope you ran with: `~/.agents/skills` is the global install and also the project install of a
+project rooted at the home directory (compared by real path), so there every command reads both
+`<home>/skills-lock.json` and the user lock, whichever scope it ran in (`status`, `install`,
+`upgrade`, `init --skill` and `doctor`). A project rooted anywhere else reads its own
+`skills-lock.json` only. When exactly one lock lists `codebase-intelligence`, `status` reports it
+as `managedBy`, `install` and `upgrade` skip it (`action: "skipped"`), and `fixes` holds the fixed
+command that tool expects: `npx skills update codebase-intelligence --project --yes` (`--global`
+when the user lock owns it), `npx skills install` for a missing project copy, or
+`npx skills sync --yes` for a project `node_modules` source. `skills add` links `.claude/skills`
+to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`. Only
+`upgrade --force` rewrites a managed copy; the lock then still describes the old content.
 `npx skills update` works from the lock, not the file, so it cannot be relied on to restore the
-copy (for a local source, skills@1.10.1 prints `No project skills to update.`). The text output
-therefore also prints the `npx skills add <source> --skill codebase-intelligence --yes` command
-that hands it back.
+copy (for a local source, skills@1.10.1 prints `No project skills to update.`).
 
-Only a lock file that does not exist (`ENOENT`) means "not managed". A lock that exists but
-cannot be read (for example `EACCES`), is not valid JSON, or is not the expected shape might own
-the install, so it is reported as `lockProblem: { lockFile, reason }` (`null` otherwise), the text
-output prints a `Lock:` line, `install` and `upgrade` skip every write (`action: "skipped"`), and
-`fixes` is empty because a printed command would be skipped too. Repair or remove the file;
-`upgrade --force` replaces an existing copy anyway. `doctor` names the file in its evidence and fix.
+No printed command is built from what a lock says, because a repository writes its own lock. When
+bringing a copy back would mean naming the lock's source (a `local` source, a `node_modules`
+source in user scope, or a missing global copy), `fixes` stays empty and `manualReview` holds one
+sentence that shows the lock file and the source as quoted data (cut at 200 characters). The text
+output after `upgrade --force` likewise says to re-add the copy from its source with the skills
+CLI yourself.
+
+Only a lock file that does not exist (`ENOENT`) means "not managed". Any lock that applies can
+stop writes: one that cannot be read (for example `EACCES`, or a directory), is not valid JSON, is
+not a JSON object, has no `skills` map or a `skills` value that is not an object, lists the skill
+as something other than an object, or is a link whose destination does not exist; and two locks
+that both list `codebase-intelligence`, with the same source or not, because it is then unclear
+which one owns the install. The first such lock is reported as `lockProblem: { lockFile, reason }`
+(`null` otherwise), `install` and `upgrade` skip every write (`action: "skipped"`), `fixes` is
+empty because a printed command would be skipped too, and the problem is the first entry of
+`manualReview` (text output: `Review: …`). A valid empty map (`"skills": {}`), a map that lists
+other skills only and a missing file stay "not managed", and a link to a readable lock is read
+through. Nothing here edits, removes or repairs a lock; `upgrade --force` replaces an existing
+copy anyway. `doctor` names the lock in its evidence and fix, and recommends no install or upgrade
+command while one blocks.
 
 **`fixes`.** Each command is safe and non-destructive, runnable as printed from the directory you
 ran in on a machine that has only `npx` (no global install), shell-quoted when a path needs it,
@@ -521,12 +538,13 @@ upgrades an unedited one; none removes, moves or replaces anything. Customized c
 and blocked entries get no command because only you can decide (`upgrade --force` for an edited
 copy). The text output prints each as `Fix: <command>`.
 
-**`manualReview`.** A link whose destination does not exist, or that loops back on itself, can
-sit on any level of the path, including `.claude` itself, the folder that holds all of Claude
-Code's own files. Nothing here removes or replaces one, and no printed command does either, so
-each is listed as a sentence naming the path and what is wrong with it (text output: `Review:
-<sentence>`), never as a command. Repair or replace the link yourself, then run `skills status`
-again; an automated caller should show these to its user and stop.
+**`manualReview`.** What only a person can resolve, one sentence each (text output: `Review:
+<sentence>`), never a command: a skills lock that cannot be understood (see above, always first),
+a lock source that would have to be re-added, and a link whose destination does not exist or that
+loops back on itself. A link can sit on any level of the path, including `.claude` itself, the
+folder that holds all of Claude Code's own files. Nothing here removes, edits or replaces any of
+them, and no printed command does either. Resolve them yourself, then run `skills status` again;
+an automated caller should show these to its user and stop.
 
 **JSON (`--json`)** — stable keys, in this order:
 
