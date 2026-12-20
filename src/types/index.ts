@@ -516,10 +516,11 @@ export interface ShippedSkillInfo {
  * - symlink: a link that leads to a real SKILL.md (left to its owner)
  * - symlink-without-skill: a link to something that exists but holds no skill
  * - dangling-symlink: a link whose destination does not exist
+ * - symlink-loop: a link that leads back to itself (a link to itself, or links that point at each other)
  * - unexpected-type: a path that is neither a regular file nor a directory
  * - unreadable: lstat failed (permissions, I/O); `detail` is the error code
  */
-export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-symlink" | "unexpected-type" | "unreadable";
+export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-symlink" | "symlink-loop" | "unexpected-type" | "unreadable";
 
 export interface SkillEntry {
   path: string;
@@ -576,8 +577,10 @@ export interface SkillsStatusReport {
   summary: Record<SkillState, number>;
   managedBy: SkillManagedBy | null;
   lockProblem: SkillLockProblem | null;
-  /** Commands that repair what is repairable, each runnable exactly as printed. */
+  /** Safe, non-destructive commands that repair what is repairable, each runnable exactly as printed. */
   fixes: string[];
+  /** Links the CLI never changes and a person must resolve (dangling or looping); never a command. */
+  manualReview: string[];
 }
 
 export interface SkillsApplyReport {
@@ -589,4 +592,5 @@ export interface SkillsApplyReport {
   managedBy: SkillManagedBy | null;
   lockProblem: SkillLockProblem | null;
   fixes: string[];
+  manualReview: string[];
 }

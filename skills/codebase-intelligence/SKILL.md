@@ -3,7 +3,7 @@ name: codebase-intelligence
 description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
 metadata:
   version: "3.0.0-canary.0"
-  content-sha256: "b21121bb0684c4d38c0a876f77063ea8dbfbd81ad16169e19954972111007a8d"
+  content-sha256: "75579dd961438c2ccbbda5d8edbd0cb9a62b0a30b709d4e71504cd3e31219ea2"
 ---
 
 # Codebase Intelligence
@@ -61,10 +61,16 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
 ## Keep this skill current
 
 - `codebase-intelligence skills status --json` shows each target as `missing`, `current`,
-  `outdated`, `newer`, `customized`, `symlink`, or `blocked`, plus `managedBy` and `fixes`. `fixes`
-  are commands that work as printed from where you ran status: run them, do not invent paths.
-- `outdated`: `codebase-intelligence skills upgrade`, or without a global install
-  `npx codebase-intelligence@canary skills upgrade`. `missing`: `skills install`.
+  `outdated`, `newer`, `customized`, `symlink`, or `blocked`, plus `managedBy`, `fixes` and
+  `manualReview`.
+- `fixes` are safe, non-destructive commands that work as printed from where you ran status, on
+  a machine with only `npx` (`npx codebase-intelligence@canary skills …`): run them, do not invent
+  paths. They only install a missing copy or upgrade an unedited one.
+- `manualReview` lists links (dangling or looping, anywhere on the path, even `.claude` itself)
+  that the CLI never changes. Show them to the user and stop: never delete, move or replace a
+  link or directory to clear one, never run `rm` for it, and never add `--force` to get past it.
+- `outdated`: `npx codebase-intelligence@canary skills upgrade` (`codebase-intelligence skills
+  upgrade` with a global install). `missing`: `skills install`.
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
   content, not version stamps: a copy with the same content under another stamp (a repo
   checkout, a canary, a release) is `current`. An untouched copy with different content is

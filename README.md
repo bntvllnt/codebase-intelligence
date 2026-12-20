@@ -238,7 +238,7 @@ codebase-intelligence skills install --scope user --agents claude    # ~/.claude
   or a symlinked parent directory; those are reported and skipped.
 - `codebase-intelligence doctor` warns when the skill is outdated, dangling or installed nowhere.
 - Already ran `init --skill`? Same engine and same file. Update that copy with
-  `codebase-intelligence skills upgrade --scope user --agents claude`.
+  `npx codebase-intelligence@canary skills upgrade --scope user --agents claude`.
 - On the canary channel use `npx codebase-intelligence@canary skills upgrade`.
 
 ### Using the `skills` CLI instead

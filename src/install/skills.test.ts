@@ -69,6 +69,15 @@ describe("the shipped skill file", () => {
     expect(shipped.content).not.toContain("@latest");
   });
 
+  it("separates commands to run as printed from links the user must review", () => {
+    const text = shipped.content.replace(/\s+/g, " ");
+    expect(text).toContain("`fixes` are safe, non-destructive commands");
+    expect(text).toContain("`npx codebase-intelligence@canary skills …`");
+    expect(text).toContain("`manualReview` lists links");
+    expect(text).toContain("never delete, move or replace a link or directory to clear one, never run `rm` for it");
+    expect(text).not.toMatch(/(^|[;&|]\s*)rm\s+-/);
+  });
+
   it("triggers on health, check and CI work and on its own install and upgrade", () => {
     const description = /^description: (.+)$/m.exec(shipped.content)?.[1] ?? "";
     for (const word of ["health", "check", "doctor", "CI", "--min-score", "skills status", "skills install", "skills upgrade"]) {
@@ -860,28 +869,142 @@ describe("recommended commands", () => {
     skillsStatus(shipped, { scope: "project", base, ...extra }).fixes;
 
   it("installs what is missing, naming the path only when run from elsewhere, and quotes it", () => {
-    expect(fixes()).toEqual(["codebase-intelligence skills install --scope project --agents agents,claude"]);
-    expect(fixes({ cwd: base })).toEqual(["codebase-intelligence skills install --scope project --agents agents,claude"]);
-    expect(fixes({ cwd: os.tmpdir() })).toEqual([`codebase-intelligence skills install '${base}' --scope project --agents agents,claude`]);
-    expect(fixes({ scope: "user", cwd: os.tmpdir() })).toEqual(["codebase-intelligence skills install --scope user --agents agents,claude"]);
+    expect(fixes()).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents agents,claude"]);
+    expect(fixes({ cwd: base })).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents agents,claude"]);
+    expect(fixes({ cwd: os.tmpdir() })).toEqual([`npx codebase-intelligence@canary skills install '${base}' --scope project --agents agents,claude`]);
+    expect(fixes({ scope: "user", cwd: os.tmpdir() })).toEqual(["npx codebase-intelligence@canary skills install --scope user --agents agents,claude"]);
   });
 
   it("targets only the selected agents that need work", () => {
     applySkills(shipped, { scope: "project", base, agents: ["agents"], create: true, update: false, force: false });
-    expect(fixes()).toEqual(["codebase-intelligence skills install --scope project --agents claude"]);
+    expect(fixes()).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents claude"]);
     expect(fixes({ agents: ["agents"] })).toEqual([]);
   });
 
-  it("removes a dangling link before installing and names no command for other links", () => {
+  it("names no command for a dangling or other link, and never one that removes it", () => {
     const dir = path.join(base, ".agents", "skills", "codebase-intelligence");
     fs.mkdirSync(dir, { recursive: true });
     fs.symlinkSync(path.join(base, "gone.md"), path.join(dir, "SKILL.md"));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-fixes-out-"));
     try {
       fs.symlinkSync(outside, path.join(base, ".claude"), "dir");
-      expect(fixes()).toEqual([`rm '${path.join(dir, "SKILL.md")}' && codebase-intelligence skills install --scope project --agents agents`]);
+      const report = skillsStatus(shipped, { scope: "project", base });
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview).toEqual([
+        `${path.join(dir, "SKILL.md")} is a link that points to ${path.join(base, "gone.md")}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+      ]);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  interface DanglingCase {
+    name: string;
+    agent: SkillAgentId;
+    link: string[];
+    build: () => void;
+    kind: "dangling-symlink" | "symlink-loop";
+    detail: string;
+    sentence: string;
+  }
+
+  const gone = (): string => path.join(base, "gone");
+  const danglingCases: DanglingCase[] = [
+    {
+      name: "the SKILL.md link",
+      agent: "agents",
+      link: [".agents", "skills", "codebase-intelligence", "SKILL.md"],
+      build: () => {
+        fs.mkdirSync(path.join(base, ".agents", "skills", "codebase-intelligence"), { recursive: true });
+        fs.symlinkSync(gone(), path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md"));
+      },
+      kind: "dangling-symlink",
+      detail: "gone",
+      sentence: "points to <gone>, which does not exist",
+    },
+    {
+      name: "the codebase-intelligence directory link",
+      agent: "agents",
+      link: [".agents", "skills", "codebase-intelligence"],
+      build: () => {
+        fs.mkdirSync(path.join(base, ".agents", "skills"), { recursive: true });
+        fs.symlinkSync(gone(), path.join(base, ".agents", "skills", "codebase-intelligence"), "dir");
+      },
+      kind: "dangling-symlink",
+      detail: "gone",
+      sentence: "points to <gone>, which does not exist",
+    },
+    {
+      name: "a parent: .claude, the folder that holds all of Claude Code's own files",
+      agent: "claude",
+      link: [".claude"],
+      build: () => {
+        fs.symlinkSync(gone(), path.join(base, ".claude"), "dir");
+      },
+      kind: "dangling-symlink",
+      detail: "gone",
+      sentence: "points to <gone>, which does not exist",
+    },
+    {
+      name: "a parent that links to itself",
+      agent: "claude",
+      link: [".claude"],
+      build: () => {
+        fs.symlinkSync(".claude", path.join(base, ".claude"), "dir");
+      },
+      kind: "symlink-loop",
+      detail: ".claude",
+      sentence: "loops back on itself (.claude)",
+    },
+    {
+      name: "two parents that link to each other",
+      agent: "agents",
+      link: [".agents"],
+      build: () => {
+        fs.symlinkSync(".agents-b", path.join(base, ".agents"), "dir");
+        fs.symlinkSync(".agents", path.join(base, ".agents-b"), "dir");
+      },
+      kind: "symlink-loop",
+      detail: ".agents-b",
+      sentence: "loops back on itself (.agents-b)",
+    },
+  ];
+
+  it.each(danglingCases)("hands a dangling or looping link to manual review, never to rm: $name", ({ agent, link, build, kind, detail, sentence }) => {
+    build();
+    const entryPath = path.join(base, ...link);
+    const expectedDetail = detail === "gone" ? gone() : detail;
+
+    const status = skillsStatus(shipped, { scope: "project", base, agents: [agent] });
+    expect(status.targets[0]).toMatchObject({ state: "symlink", entry: { path: entryPath, kind, detail: expectedDetail } });
+    expect(status.fixes).toEqual([]);
+    expect(status.manualReview).toEqual([
+      `${entryPath} is a link that ${sentence.replace("<gone>", gone())}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+    ]);
+
+    const applied = applySkills(shipped, { scope: "project", base, agents: [agent], create: true, update: true, force: true });
+    expect(applied.targets[0].action).toBe("skipped");
+    expect(applied.fixes).toEqual([]);
+    expect(applied.manualReview).toEqual(status.manualReview);
+    expect(fs.lstatSync(entryPath).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(gone())).toBe(false);
+  });
+
+  it("every command it prints runs the pinned package through npx and none removes anything", () => {
+    fs.mkdirSync(path.join(base, ".agents", "skills", "codebase-intelligence"), { recursive: true });
+    fs.writeFileSync(path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md"), withOlderBody(shipped.content, "0.0.1"), "utf-8");
+    fs.symlinkSync(".claude", path.join(base, ".claude"), "dir");
+
+    const printed = [
+      ...fixes(),
+      ...fixes({ cwd: os.tmpdir() }),
+      ...fixes({ scope: "user", cwd: os.tmpdir() }),
+      ...skillsStatus(shipped, { scope: "project", base, agents: ["claude"] }).manualReview,
+    ];
+    expect(fixes().length).toBeGreaterThan(0);
+    for (const fix of fixes({ cwd: os.tmpdir() })) {
+      expect(fix).toMatch(/^npx codebase-intelligence@canary skills (install|upgrade) /);
+    }
+    for (const line of printed) expect(line).not.toMatch(/(^|[\s;&|])rm(\s|$)/);
   });
 });

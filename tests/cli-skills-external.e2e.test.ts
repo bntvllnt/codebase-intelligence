@@ -89,7 +89,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       seedProject(older);
       const { result, json } = runJson(["skills", "status"], project, home);
       expect(result.status).toBe(0);
-      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes"]);
+      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes", "manualReview"]);
       expect(json.managedBy).toEqual({ tool: "skills-cli", lockFile: lockPath(), sourceType: "github", source: "bntvllnt/codebase-intelligence" });
       expect(json.targets.map((t) => [t.agent, t.state])).toEqual([
         ["agents", "outdated"],
@@ -114,7 +114,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       expect(text).toContain("managed by the skills CLI");
       expect(text).toContain("skills-lock.json");
       expect(text).toContain("Fix: npx skills update codebase-intelligence --project --yes");
-      expect(text).not.toContain("Fix: codebase-intelligence skills upgrade");
+      expect(text).not.toContain("Fix: npx codebase-intelligence@canary skills upgrade");
     });
 
     it("upgrade does not rewrite the managed copy, and the lock is untouched", () => {

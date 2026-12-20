@@ -1385,8 +1385,9 @@ function formatSkillsText(
     const label = "action" in target ? target.action : target.state;
     lines.push(`  ${label.padEnd(10)} ${target.agent.padEnd(7)} ${target.path}${skillNote(target, report.shipped.version)}`);
   }
-  if (report.fixes.length > 0) lines.push("");
+  if (report.fixes.length > 0 || report.manualReview.length > 0) lines.push("");
   for (const fix of report.fixes) lines.push(`Fix: ${fix}`);
+  for (const review of report.manualReview) lines.push(`Review: ${review}`);
 
   const rewritten = report.targets.some((target) => "action" in target && target.action === "updated");
   if (managedBy !== null && rewritten) {

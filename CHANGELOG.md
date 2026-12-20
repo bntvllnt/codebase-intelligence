@@ -59,9 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A write that fails (a read-only `.claude` folder, a full disk) no longer aborts `skills
     install|upgrade` with no output: every target is attempted and reported, the failed one as
     `action: "failed"` with its `error`, `--json` still prints the object, and the exit code is 1.
-  - `skills status --json` gains `managedBy`, `fixes[]` and a per-target `entry`. Every
-    recommended fix (`status`, `doctor`) is a command that runs as printed for the real scope,
-    agents and path.
+  - `skills status --json` gains `managedBy`, `fixes[]`, `manualReview[]` and a per-target
+    `entry`. Every recommended fix (`status`, `doctor`) is a safe, non-destructive command that
+    runs as printed for the real scope, agents and path on a machine with only `npx`
+    (`npx codebase-intelligence@canary skills install|upgrade …`). No fix removes anything: a
+    dangling link, or one that loops back on itself (new entry kind `symlink-loop`), anywhere on
+    the path, including `.claude`, is listed in `manualReview` and in `doctor`'s evidence for a
+    person to resolve, and `SKILL.md` tells agents to show them to the user and stop.
   - The canary publish flow stamps the skill with the canary version, and the package-contents
     check fails when `SKILL.md` is missing. The generated agent block now points to
     `npx codebase-intelligence@canary`.

@@ -124,6 +124,17 @@ describe("skills safety (e2e)", () => {
         },
       },
       {
+        name: ".claude is a link to itself",
+        agentDir: ".claude",
+        agent: "claude",
+        link: [".claude"],
+        kind: "symlink-loop",
+        build: () => {
+          fs.symlinkSync(".claude", path.join(project, ".claude"), "dir");
+          return outside;
+        },
+      },
+      {
         name: ".agents is a link to a directory that holds an outdated skill",
         agentDir: ".agents",
         agent: "agents",
@@ -422,7 +433,7 @@ describe("skills safety (e2e)", () => {
     const fixesOf = (...args: string[]): string[] => runJson(["skills", "status", ...args], project, home).json.fixes;
 
     it("recommends nothing when every target is current, edited or a live link", () => {
-      expect(fixesOf()).toEqual(["codebase-intelligence skills install --scope project --agents agents,claude"]);
+      expect(fixesOf()).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents agents,claude"]);
       run(["skills", "install"], project, home);
       expect(fixesOf()).toEqual([]);
 
@@ -434,10 +445,10 @@ describe("skills safety (e2e)", () => {
     it("targets only the agents that need it, in the scope and path asked for", () => {
       run(["skills", "install"], project, home);
       put(skillAt(project, ".claude"), older);
-      expect(fixesOf()).toEqual(["codebase-intelligence skills upgrade --scope project --agents claude"]);
+      expect(fixesOf()).toEqual(["npx codebase-intelligence@canary skills upgrade --scope project --agents claude"]);
 
       const fromElsewhere = runJson(["skills", "status", project], outside, home).json.fixes;
-      expect(fromElsewhere).toEqual([`codebase-intelligence skills upgrade ${project} --scope project --agents claude`]);
+      expect(fromElsewhere).toEqual([`npx codebase-intelligence@canary skills upgrade ${project} --scope project --agents claude`]);
     });
 
     it("repairs a project from another directory without touching anything else", () => {
@@ -461,7 +472,7 @@ describe("skills safety (e2e)", () => {
 
     it("targets user scope without a path", () => {
       const { fixes } = runJson(["skills", "status", "--scope", "user", project], outside, home).json;
-      expect(fixes).toEqual(["codebase-intelligence skills install --scope user --agents agents,claude"]);
+      expect(fixes).toEqual(["npx codebase-intelligence@canary skills install --scope user --agents agents,claude"]);
       const res = runFix(fixes[0], outside, home, bin);
       expect(res.status).toBe(0);
       expect(fs.readFileSync(skillAt(home, ".claude"), "utf-8")).toBe(shipped.content);
@@ -485,30 +496,78 @@ describe("skills safety (e2e)", () => {
       expect(text).not.toContain("Fix:");
     });
 
-    it("recommends removing a dangling link first, and that works", () => {
+    it("hands a dangling link to manual review: no printed command removes it, and the link stays", () => {
       const file = skillAt(project, ".agents");
+      const gone = path.join(outside, "gone.md");
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.symlinkSync(path.join(outside, "gone.md"), file);
+      fs.symlinkSync(gone, file);
       const outsideBefore = snapshotTree(outside);
 
-      const { fixes } = runJson(["skills", "status", project], outside, home).json;
-      expect(fixes).toHaveLength(1);
-      expect(fixes[0]).toMatch(/^rm /);
-      expect(fixes[0]).toContain(file);
-      const res = runFix(fixes[0], outside, home, bin);
-      expect(res.status, `${fixes[0]}\n${res.stderr}`).toBe(0);
+      const { json } = runJson(["skills", "status", project], outside, home);
+      expect(json.targets[0]).toMatchObject({ state: "symlink", entry: { path: file, kind: "dangling-symlink" } });
+      expect(json.fixes).toEqual([`npx codebase-intelligence@canary skills install ${project} --scope project --agents claude`]);
+      expect(json.manualReview).toEqual([
+        `${file} is a link that points to ${gone}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+      ]);
+      for (const printed of [...json.fixes, ...json.manualReview]) expect(printed).not.toMatch(/(^|[\s;&|])rm(\s|$)/);
 
-      expect(fs.lstatSync(file).isSymbolicLink()).toBe(false);
-      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+      const text = run(["skills", "status", project], outside, home).stdout;
+      expect(text).toContain(`Review: ${json.manualReview[0]}`);
+      expect(text).not.toMatch(/Fix: .*\brm\b/);
+
+      for (const fix of json.fixes) {
+        const res = runFix(fix, outside, home, bin);
+        expect(res.status, `${fix}\n${res.stderr}`).toBe(0);
+      }
+      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(file)).toBe(gone);
       expect(fs.readFileSync(skillAt(project, ".claude"), "utf-8")).toBe(shipped.content);
       expect(snapshotTree(outside)).toEqual(outsideBefore);
+    });
+
+    describe("a dangling or looping parent is never deleted, by a command or by a suggestion", () => {
+      const parents: Array<{ name: string; kind: string; build: (link: string) => void }> = [
+        { name: "a dangling .claude", kind: "dangling-symlink", build: (link) => fs.symlinkSync(path.join(outside, "missing"), link, "dir") },
+        { name: "a .claude that links to itself", kind: "symlink-loop", build: (link) => fs.symlinkSync(".claude", link, "dir") },
+      ];
+
+      it.each(parents)("$name", ({ kind, build }) => {
+        const claude = path.join(project, ".claude");
+        build(claude);
+        const detail = fs.readlinkSync(claude);
+        const outsideBefore = snapshotTree(outside);
+
+        const status = runJson(["skills", "status", project], outside, home).json;
+        const claudeTarget = status.targets.find((t) => t.agent === "claude");
+        expect(claudeTarget).toMatchObject({ state: "symlink", entry: { path: claude, kind, detail } });
+        expect(status.manualReview).toHaveLength(1);
+        expect(status.manualReview[0]).toContain(claude);
+        expect(status.manualReview[0]).not.toContain("does not exist; left alone");
+
+        const printed = [...status.fixes, ...status.manualReview];
+        for (const mode of [["status"], ["install"], ["upgrade", "--force"]]) {
+          const { result, json } = runJson(["skills", ...mode, project], outside, home);
+          expect(result.status, `${mode.join(" ")}: ${result.stderr}`).toBe(0);
+          printed.push(...json.fixes, ...json.manualReview);
+        }
+        for (const line of printed) {
+          expect(line).not.toMatch(/(^|[\s;&|])rm(\s|$)/);
+          expect(line).not.toMatch(/--force/);
+        }
+        expect(status.fixes.every((fix) => !fix.includes(claude))).toBe(true);
+
+        for (const fix of status.fixes) expect(runFix(fix, outside, home, bin).status).toBe(0);
+        expect(fs.lstatSync(claude).isSymbolicLink()).toBe(true);
+        expect(fs.readlinkSync(claude)).toBe(detail);
+        expect(snapshotTree(outside)).toEqual(outsideBefore);
+      });
     });
 
     it("prints the same commands in text output", () => {
       put(skillAt(project, ".claude"), older);
       const text = run(["skills", "status"], project, home).stdout;
-      expect(text).toContain("Fix: codebase-intelligence skills upgrade --scope project --agents claude");
-      expect(text).toContain("Fix: codebase-intelligence skills install --scope project --agents agents");
+      expect(text).toContain("Fix: npx codebase-intelligence@canary skills upgrade --scope project --agents claude");
+      expect(text).toContain("Fix: npx codebase-intelligence@canary skills install --scope project --agents agents");
     });
   });
 
@@ -530,20 +589,39 @@ describe("skills safety (e2e)", () => {
       fs.writeFileSync(path.join(project, "src", "index.ts"), "export const a = 1;\n");
     });
 
-    it("warns when the only skill is a dangling SKILL.md link, with a fix that works", () => {
+    it("warns when the only skill is a dangling SKILL.md link, names it for manual review and never recommends removing it", () => {
       const file = skillAt(project, ".agents");
+      const gone = path.join(outside, "gone.md");
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.symlinkSync(path.join(outside, "gone.md"), file);
+      fs.symlinkSync(gone, file);
 
       const check = skillCheck(outside);
       expect(check.level).toBe("warn");
       expect(check.evidence).toContain("project/agents: symlink (dangling-symlink)");
-      expect(check.fix).toBeDefined();
+      expect(check.evidence).toContain(
+        `project: needs a manual review: ${file} is a link that points to ${gone}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+      );
+      expect(check.fix).toBe(`npx codebase-intelligence@canary skills install ${project} --scope project --agents claude`);
 
       const res = runFix(check.fix ?? "", outside, home, bin);
       expect(res.status, `${check.fix}\n${res.stderr}`).toBe(0);
-      expect(skillCheck(outside).level).toBe("pass");
-      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(skillAt(project, ".claude"), "utf-8")).toBe(shipped.content);
+      expect(skillCheck(outside).level).toBe("warn");
+    });
+
+    it("sends the user to the evidence, not to a command, when the only problems are links to review", () => {
+      put(skillAt(home, ".claude"), shipped.content);
+      fs.symlinkSync(path.join(outside, "missing-a"), path.join(project, ".agents"), "dir");
+      fs.symlinkSync(".claude", path.join(project, ".claude"), "dir");
+
+      const check = skillCheck(outside);
+      expect(check.level).toBe("warn");
+      expect(check.evidence).toContain("project/agents: symlink (dangling-symlink)");
+      expect(check.evidence).toContain("project/claude: symlink (symlink-loop)");
+      expect(check.evidence.filter((line) => line.startsWith("project: needs a manual review: "))).toHaveLength(2);
+      expect(check.fix).toMatch(/^Review the linked or unexpected paths in the evidence yourself/);
+      expect(check.fix).not.toMatch(/\brm\b/);
     });
 
     it("warns when a linked parent leads nowhere", () => {
@@ -564,7 +642,7 @@ describe("skills safety (e2e)", () => {
 
     it("gives a path-qualified fix when run from another directory", () => {
       const check = skillCheck(outside);
-      expect(check.fix).toBe(`codebase-intelligence skills install ${project} --scope project --agents agents,claude`);
+      expect(check.fix).toBe(`npx codebase-intelligence@canary skills install ${project} --scope project --agents agents,claude`);
       const res = runFix(check.fix ?? "", outside, home, bin);
       expect(res.status).toBe(0);
       expect(skillCheck(outside).level).toBe("pass");
@@ -576,7 +654,7 @@ describe("skills safety (e2e)", () => {
       put(skillAt(project, ".claude"), older);
       const check = skillCheck(project);
       expect(check.level).toBe("warn");
-      expect(check.fix).toBe("codebase-intelligence skills upgrade --scope project --agents claude");
+      expect(check.fix).toBe("npx codebase-intelligence@canary skills upgrade --scope project --agents claude");
     });
   });
 
@@ -587,7 +665,7 @@ describe("skills safety (e2e)", () => {
 
       const status = runJson(["skills", "status", "--scope", "user", "--agents", "claude"], project, home).json;
       expect(status.targets[0]).toMatchObject({ state: "outdated", installedVersion: null });
-      expect(status.fixes).toEqual(["codebase-intelligence skills upgrade --scope user --agents claude"]);
+      expect(status.fixes).toEqual(["npx codebase-intelligence@canary skills upgrade --scope user --agents claude"]);
 
       const res = runFix(status.fixes[0], project, home, bin);
       expect(res.status, res.stderr).toBe(0);

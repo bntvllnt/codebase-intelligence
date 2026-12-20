@@ -79,7 +79,7 @@ describe("skills command (e2e)", () => {
     it("reports every target missing, exits 0, and has a stable JSON shape", () => {
       const { result, json } = runJson(["skills", "status"], project, home);
       expect(result.status).toBe(0);
-      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes"]);
+      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes", "manualReview"]);
       expect(json.cliVersion).toBe(pkg.version);
       expect(json.command).toBe("status");
       expect(json.scope).toBe("project");
@@ -93,7 +93,7 @@ describe("skills command (e2e)", () => {
       ]);
       expect(json.summary).toEqual({ missing: 2, current: 0, outdated: 0, newer: 0, customized: 0, symlink: 0, blocked: 0 });
       expect(json.managedBy).toBeNull();
-      expect(json.fixes).toEqual(["codebase-intelligence skills install --scope project --agents agents,claude"]);
+      expect(json.fixes).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents agents,claude"]);
     });
 
     it("reports each state per target and still exits 0", () => {
@@ -114,8 +114,8 @@ describe("skills command (e2e)", () => {
       expect(stdout).toContain("Codebase Intelligence — skills status");
       expect(stdout).toContain("outdated");
       expect(stdout).toContain("installed 0.0.1");
-      expect(stdout).toContain("Fix: codebase-intelligence skills upgrade --scope project --agents agents");
-      expect(stdout).toContain("Fix: codebase-intelligence skills install --scope project --agents claude");
+      expect(stdout).toContain("Fix: npx codebase-intelligence@canary skills upgrade --scope project --agents agents");
+      expect(stdout).toContain("Fix: npx codebase-intelligence@canary skills install --scope project --agents claude");
     });
 
     it("walks up from a subdirectory to the repo root", () => {
@@ -387,7 +387,7 @@ describe("skills command (e2e)", () => {
     it("warns with an install fix when the skill is nowhere", () => {
       const check = skillCheck();
       expect(check.level).toBe("warn");
-      expect(check.fix).toBe("codebase-intelligence skills install --scope project --agents agents,claude");
+      expect(check.fix).toBe("npx codebase-intelligence@canary skills install --scope project --agents agents,claude");
       expect(check.docs).toBe("docs/cli-reference.md#skills");
       expect(check.evidence).toContain("project/agents: missing");
       expect(check.evidence).toContain("user/claude: missing");
@@ -404,7 +404,7 @@ describe("skills command (e2e)", () => {
       const check = skillCheck();
       expect(check.level).toBe("warn");
       expect(check.fix).toBe(
-        "codebase-intelligence skills upgrade --scope project --agents claude; codebase-intelligence skills upgrade --scope user --agents agents",
+        "npx codebase-intelligence@canary skills upgrade --scope project --agents claude; npx codebase-intelligence@canary skills upgrade --scope user --agents agents",
       );
       expect(check.evidence).toContain("project/claude: outdated (0.0.1)");
 

@@ -342,7 +342,7 @@ codebase-intelligence doctor [path] [--profile local|ci|agent|mcp] [--agent code
 
 **Output:** status, checks, evidence, exact fix commands, and docs links. Doctor checks runtime, package manager, config schema, graph build, cache path, CLI help, MCP registry, CI workflow, and agent instructions, and whether the agent skill is installed and current (`agent.skill`).
 
-`agent.skill` passes when at least one target in the project or user scope is usable (`current`, `customized`, or a live symlink) and nothing is `outdated` or a dangling link. It warns when a copy is outdated, a link is dangling, or no scope has the skill. The evidence lists `scope/agent: state` for each target, and a skill managed by the `skills` CLI is labelled with its lock file. The fix is the same command `skills status` prints for those targets (`skills install`/`skills upgrade` with the real `--scope` and `--agents`, an `rm` for a dangling link first, or the `npx skills …` command for a managed install); no fix is offered for a state that only you can resolve, such as an edited copy.
+`agent.skill` passes when at least one target in the project or user scope is usable (`current`, `customized`, or a live symlink) and nothing is `outdated`, dangling or looping. It warns when a copy is outdated, a link is dangling or loops back on itself, or no scope has the skill. The evidence lists `scope/agent: state` for each target, a skill managed by the `skills` CLI is labelled with its lock file, and each dangling or looping link is listed as `<scope>: needs a manual review: <path> is a link that …`. The fix is the same command `skills status` prints for those targets (`npx codebase-intelligence@canary skills install|upgrade` with the real `--scope` and `--agents`, or the `npx skills …` command for a managed install); it never removes anything. No fix is offered for a state that only you can resolve, such as an edited copy or a link: when links are the only problem, the fix says to review them in the evidence yourself.
 
 ### explain
 
@@ -400,7 +400,7 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 
 **Output:** per-file actions (created / updated / unchanged), optional `.gitignore` action, skill install status, and cache facts in JSON mode.
 
-`--skill` uses the same engine as `skills` for the user-scope Claude copy (`~/.claude/skills/codebase-intelligence/SKILL.md`): it creates a missing skill and replaces an unedited outdated copy, but leaves an edited copy, a copy newer than this CLI, a symlink (including a symlinked parent directory), an install owned by the `skills` CLI and a `skills` lock that cannot be read alone. Those are reported as `skipped` with the reason, for example `skipped   <path>  (edited locally)`, and `--json` carries `skill: { "path", "action": "skipped", "reason" }`. `unchanged` means the copy already matches. A write the filesystem refuses is `failed` with its error as `reason`: `init` still prints its report and exits `1` with `Error: the global skill could not be written.` on stderr. `reason` is absent for `created`, `updated` and `unchanged`. To update that copy later, run `codebase-intelligence skills upgrade --scope user --agents claude`.
+`--skill` uses the same engine as `skills` for the user-scope Claude copy (`~/.claude/skills/codebase-intelligence/SKILL.md`): it creates a missing skill and replaces an unedited outdated copy, but leaves an edited copy, a copy newer than this CLI, a symlink (including a symlinked parent directory), an install owned by the `skills` CLI and a `skills` lock that cannot be read alone. Those are reported as `skipped` with the reason, for example `skipped   <path>  (edited locally)`, and `--json` carries `skill: { "path", "action": "skipped", "reason" }`. `unchanged` means the copy already matches. A write the filesystem refuses is `failed` with its error as `reason`: `init` still prints its report and exits `1` with `Error: the global skill could not be written.` on stderr. `reason` is absent for `created`, `updated` and `unchanged`. To update that copy later, run `npx codebase-intelligence@canary skills upgrade --scope user --agents claude`.
 
 ### skills
 
@@ -443,7 +443,7 @@ the other `init` agents have no skill directory and are rejected.
 | `outdated` | An unedited copy whose content differs from the shipped one and is older or cannot be ordered against it, or an unedited copy written by an earlier release. Safe to replace. |
 | `newer` | An unedited copy whose content differs and whose version is provably higher than this CLI's. Left alone (no doctor warning, no fix); `upgrade --force` replaces it, which downgrades it. |
 | `customized` | Edited, or not recognisable as an untouched copy of any release. Replaced only by `upgrade --force`. |
-| `symlink` | A link on the path: the `codebase-intelligence` directory, its `SKILL.md`, or a parent directory (`.agents`, `.claude`, `skills`). Never followed or replaced, with or without `--force`; the link target is not touched. A link whose destination is gone is reported as `dangling-symlink`. |
+| `symlink` | A link on the path: the `codebase-intelligence` directory, its `SKILL.md`, or a parent directory (`.agents`, `.claude`, `skills`). Never followed or replaced, with or without `--force`; the link target is not touched. A link whose destination is gone is reported as `dangling-symlink`, and one that leads back to itself (a link to its own name, or two links pointing at each other) as `symlink-loop`. Both are listed in `manualReview`. |
 | `blocked` | A non-directory is in the way, or the file cannot be read. Left alone. |
 
 Every directory on the way to `SKILL.md` is checked with `lstat` before anything is written, so
@@ -506,12 +506,21 @@ output prints a `Lock:` line, `install` and `upgrade` skip every write (`action:
 `fixes` is empty because a printed command would be skipped too. Repair or remove the file;
 `upgrade --force` replaces an existing copy anyway. `doctor` names the file in its evidence and fix.
 
-**`fixes`.** Each command is runnable as printed from the directory you ran in, shell-quoted when
-a path needs it, and is only listed when it would succeed: missing or outdated targets get
-`codebase-intelligence skills install|upgrade --scope <scope> --agents <ids>` (plus the base path
-when you ran from another directory), dangling links get an `rm` of the link first, and
-customized copies, live links and blocked entries get no command because only you can decide
-(`upgrade --force` for an edited copy). The text output prints each as `Fix: <command>`.
+**`fixes`.** Each command is safe and non-destructive, runnable as printed from the directory you
+ran in on a machine that has only `npx` (no global install), shell-quoted when a path needs it,
+and only listed when it would succeed: missing or outdated targets get
+`npx codebase-intelligence@canary skills install|upgrade --scope <scope> --agents <ids>` (plus the
+base path when you ran from another directory). A command only installs a missing copy or
+upgrades an unedited one; none removes, moves or replaces anything. Customized copies, live links
+and blocked entries get no command because only you can decide (`upgrade --force` for an edited
+copy). The text output prints each as `Fix: <command>`.
+
+**`manualReview`.** A link whose destination does not exist, or that loops back on itself, can
+sit on any level of the path, including `.claude` itself, the folder that holds all of Claude
+Code's own files. Nothing here removes or replaces one, and no printed command does either, so
+each is listed as a sentence naming the path and what is wrong with it (text output: `Review:
+<sentence>`), never as a command. Repair or replace the link yourself, then run `skills status`
+again; an automated caller should show these to its user and stop.
 
 **JSON (`--json`)** — stable keys, in this order:
 
@@ -538,16 +547,18 @@ customized copies, live links and blocked entries get no command because only yo
   "summary": { "missing": 1, "current": 0, "outdated": 0, "newer": 0, "customized": 0, "symlink": 0, "blocked": 0 },
   "managedBy": null,
   "lockProblem": null,
-  "fixes": ["codebase-intelligence skills install --scope project --agents agents"]
+  "fixes": ["npx codebase-intelligence@canary skills install --scope project --agents agents"],
+  "manualReview": []
 }
 ```
 
 - `command` is `status`, `install`, or `upgrade`. `root` is the project root or the home directory (user).
 - `shipped.version` is the version marker of the shipped file; `cliVersion` is the CLI's own version (canaries carry a commit suffix).
 - `installedVersion` is the version marker found in the target, or `null` (missing, link, or a copy without markers).
-- `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
+- `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink`, `symlink-loop` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
 - `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
 - `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
+- `fixes` and `manualReview` are lists of strings (see above): `fixes` holds commands to run, `manualReview` holds links only you can resolve and is never run.
 - `install` and `upgrade` add `action` (`created`, `updated`, `unchanged`, `skipped`, `failed`) and `error` to every target and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` or `newer` without `--force`, `symlink`, `blocked`, managed). `failed` means the write was attempted and the filesystem refused it (for example `EACCES`): `error` holds the message, `state` is what the target was before, and nothing was left half-written. `error` is `null` for every other action. `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`, `failed`) instead of states.
 - Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading prints `Error: <message>` and exits `1`.
 - A write that fails does not stop the run: every target is attempted and reported, `--json` still prints the whole object, the text output shows the `failed` row with its error, and the exit code is `1` with `Error: <n> target(s) could not be written.` on stderr. Targets that did succeed stay written; run the same command again after fixing the cause (it only touches what is still missing or outdated).

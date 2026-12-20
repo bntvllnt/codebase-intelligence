@@ -84,7 +84,7 @@ function isUsableSkill(target: SkillTargetStatus): boolean {
 }
 
 function needsSkillFix(target: SkillTargetStatus): boolean {
-  return target.state === "outdated" || target.entry?.kind === "dangling-symlink";
+  return target.state === "outdated" || target.entry?.kind === "dangling-symlink" || target.entry?.kind === "symlink-loop";
 }
 
 function skillEvidence(scope: SkillScope, target: SkillTargetStatus): string {
@@ -131,6 +131,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
       ...report.targets.map((target) => skillEvidence(scope, target)),
       ...(report.managedBy === null ? [] : [`${scope}: managed by the skills CLI (${report.managedBy.lockFile})`]),
       ...(report.lockProblem === null ? [] : [`${scope}: skills lock ${report.lockProblem.lockFile} ${report.lockProblem.reason}`]),
+      ...report.manualReview.map((review) => `${scope}: needs a manual review: ${review}`),
     ]);
 
     if (usable && !broken) return check("agent.skill", "pass", title, evidence, undefined, docs);
@@ -145,7 +146,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const fix =
       allFixes.length > 0
         ? allFixes.join("; ")
-        : "Replace the linked or unexpected paths in the evidence (they are never written through), then run `codebase-intelligence skills status`.";
+        : "Review the linked or unexpected paths in the evidence yourself (they are never written through or removed), then run `npx codebase-intelligence@canary skills status`.";
     return check("agent.skill", "warn", title, evidence, fix, docs);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

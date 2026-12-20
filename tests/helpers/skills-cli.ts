@@ -54,6 +54,7 @@ export interface SkillsJson {
   managedBy: { tool: string; lockFile: string; sourceType: string | null; source: string | null } | null;
   lockProblem: { lockFile: string; reason: string } | null;
   fixes: string[];
+  manualReview: string[];
 }
 
 export function run(args: readonly string[], cwd: string, home: string, env: Record<string, string> = {}): RunResult {
@@ -111,13 +112,20 @@ export function snapshotTree(dir: string): Record<string, string> {
 }
 
 /**
- * Run a recommended fix command exactly as printed, with `codebase-intelligence`
- * resolving to the built CLI. Proves a recommendation works and writes only
+ * Run a recommended fix command exactly as printed on a machine that has only
+ * `npx`: `npx codebase-intelligence@canary …` resolves to the built CLI, a bare
+ * `codebase-intelligence` (a global install) and `rm` both fail loudly. Proves a
+ * recommendation works without a global binary, removes nothing, and writes only
  * where it says.
  */
 export function runFix(fix: string, cwd: string, home: string, binDir: string): RunResult {
-  const shim = path.join(binDir, "codebase-intelligence");
-  fs.writeFileSync(shim, `#!/bin/sh\nexec node "${cli}" "$@"\n`, { mode: 0o755 });
+  const shim = (name: string, body: string): void => fs.writeFileSync(path.join(binDir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  shim("codebase-intelligence", 'echo "a fix used a global codebase-intelligence binary; it must run through npx" >&2\nexit 97');
+  shim("rm", 'echo "a fix ran rm; fixes must never remove anything" >&2\nexit 95');
+  shim(
+    "npx",
+    `if [ "$1" != "codebase-intelligence@canary" ]; then echo "unexpected npx package: $1" >&2; exit 96; fi\nshift\nexec node "${cli}" "$@"`,
+  );
   const res = spawnSync("bash", ["-c", fix], {
     cwd,
     env: { ...process.env, XDG_STATE_HOME: "", HOME: home, USERPROFILE: home, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` },

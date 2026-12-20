@@ -280,8 +280,18 @@ function classifyContent(
   return { state: isProvablyNewer(facts.version, shipped.version) ? "newer" : "outdated", version: facts.version };
 }
 
+function isLinkLoop(link: string): boolean {
+  try {
+    fs.statSync(link);
+    return false;
+  } catch (err) {
+    return errorCode(err) === "ELOOP";
+  }
+}
+
 function linkKind(link: string, file: string): SkillEntryKind {
   if (statOrNull(file)?.isFile() === true) return "symlink";
+  if (isLinkLoop(link)) return "symlink-loop";
   return statOrNull(link) === null ? "dangling-symlink" : "symlink-without-skill";
 }
 
@@ -503,11 +513,18 @@ function managedFixes(targets: readonly SkillTargetStatus[], context: ManagedCon
   return [];
 }
 
+/** How a printed command reaches this CLI on a machine with only `npx`: the tag the package is published on. */
+const SKILL_CLI = "npx codebase-intelligence@canary";
+
 /**
- * Commands that repair what can be repaired, each runnable exactly as printed
- * from the directory the caller runs in. Linked and unexpected entries get no
- * command (they are never written through); a dangling link gets an `rm` of
- * the link first; an install owned by the skills CLI gets that tool's command.
+ * Safe, non-destructive commands that repair what can be repaired, each
+ * runnable exactly as printed from the directory the caller runs in and from a
+ * machine that has only `npx` (no global install). A command only ever
+ * installs a missing copy or upgrades an outdated, unedited one; it never
+ * removes, moves or replaces a link or directory. Linked and unexpected
+ * entries get no command (they are never written through, see
+ * `skillManualReviews`); an install owned by the skills CLI gets that tool's
+ * command.
  *
  * @param targets - Target states, before or after a write.
  * @param context - Scope, base directory, working directory and lock facts.
@@ -520,20 +537,39 @@ export function skillFixes(targets: readonly SkillTargetStatus[], context: Skill
 
   const command = (verb: "install" | "upgrade", list: readonly SkillTargetStatus[]): string => {
     const where = runsAtBase(context) ? [] : [shellQuote(context.base)];
-    return ["codebase-intelligence", "skills", verb, ...where, "--scope", context.scope, "--agents", list.map((target) => target.agent).join(",")].join(" ");
+    return [SKILL_CLI, "skills", verb, ...where, "--scope", context.scope, "--agents", list.map((target) => target.agent).join(",")].join(" ");
   };
 
-  const dangling = targets.flatMap((target) => (target.entry?.kind === "dangling-symlink" ? [shellQuote(target.entry.path)] : []));
-  const toInstall = targets.filter((target) => target.state === "missing" || target.entry?.kind === "dangling-symlink");
+  const toInstall = targets.filter((target) => target.state === "missing");
   const toUpgrade = targets.filter((target) => target.state === "outdated");
 
   const fixes: string[] = [];
-  if (toInstall.length > 0) {
-    const removal = dangling.length > 0 ? `rm ${dangling.join(" ")} && ` : "";
-    fixes.push(`${removal}${command("install", toInstall)}`);
-  }
+  if (toInstall.length > 0) fixes.push(command("install", toInstall));
   if (toUpgrade.length > 0) fixes.push(command("upgrade", toUpgrade));
   return fixes;
+}
+
+function reviewSentence(entry: SkillEntry, how: string): string {
+  return `${entry.path} is a link that ${how}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`;
+}
+
+/**
+ * Links that stop a target from working and that only a person should
+ * resolve: a link whose destination does not exist, and a link that loops back
+ * on itself. They can sit on any level of the path, including the folder that
+ * holds all of an agent's own files (`.claude`), so no command ever removes or
+ * replaces one; each is described by its path and what is wrong with it.
+ *
+ * @param targets - Target states, before or after a write.
+ * @returns One sentence per dangling or looping link, never a command.
+ * @example skillManualReviews(report.targets)
+ */
+function skillManualReviews(targets: readonly SkillTargetStatus[]): string[] {
+  return targets.flatMap(({ entry }) => {
+    if (entry?.kind === "dangling-symlink") return [reviewSentence(entry, `points to ${entry.detail ?? "an unknown path"}, which does not exist`)];
+    if (entry?.kind === "symlink-loop") return [reviewSentence(entry, `loops back on itself (${entry.detail ?? "an unknown path"})`)];
+    return [];
+  });
 }
 
 function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
@@ -567,6 +603,7 @@ export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): Ski
     managedBy,
     lockProblem,
     fixes: repairs(targets, fixContext(options, managedBy), lockProblem),
+    manualReview: skillManualReviews(targets),
   };
 }
 
@@ -644,6 +681,8 @@ export function describeSkillEntry(entry: SkillEntry): string {
       return `${entry.path} links to ${destination}, which has no skill; left alone`;
     case "dangling-symlink":
       return `${entry.path} links to ${destination}, which does not exist; left alone`;
+    case "symlink-loop":
+      return `${entry.path} is a link that loops back on itself (${destination}); left alone`;
     case "unexpected-type":
       return `${entry.path} is not a regular file or directory; left alone`;
     case "unreadable":
@@ -707,6 +746,7 @@ export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions):
     managedBy: lock.managedBy,
     lockProblem: lock.lockProblem,
     fixes: repairs(targets, fixContext(options, lock.managedBy), lock.lockProblem),
+    manualReview: skillManualReviews(targets),
   };
 }
 
