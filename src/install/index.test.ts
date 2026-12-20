@@ -16,7 +16,7 @@ import {
   DEFAULT_AGENTS,
   DEFAULT_MARKERS,
 } from "./index.js";
-import { loadShippedSkill } from "./skills.js";
+import { loadShippedSkill, stampSkill } from "./skills.js";
 
 describe("upsertManagedBlock", () => {
   it("wraps the block with markers for empty input", () => {
@@ -207,6 +207,80 @@ describe("installGlobalSkill", () => {
 
     const second = installGlobalSkill(home);
     expect(second.action).toBe("unchanged");
+  });
+
+  describe("reports why nothing was written", () => {
+    const shipped = loadShippedSkill();
+    const skillPath = (): string => path.join(home, ".claude", "skills", "codebase-intelligence", "SKILL.md");
+    const put = (content: string): void => {
+      fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
+      fs.writeFileSync(skillPath(), content, "utf-8");
+    };
+    const withBody = (version: string): string => stampSkill(shipped.content.replace("## Rules", "## Other Rules"), version);
+    const lockFile = (): string => path.join(home, ".agents", ".skill-lock.json");
+    const writeLock = (content: string): void => {
+      fs.mkdirSync(path.dirname(lockFile()), { recursive: true });
+      fs.writeFileSync(lockFile(), content, "utf-8");
+    };
+
+    it("an edited copy is skipped, with the reason, and kept", () => {
+      const edited = `${shipped.content}\nTeam rule.\n`;
+      put(edited);
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "skipped", reason: "edited locally" });
+      expect(fs.readFileSync(skillPath(), "utf-8")).toBe(edited);
+    });
+
+    it("a copy with a higher version is skipped as newer", () => {
+      put(withBody("99.0.0"));
+      const result = installGlobalSkill(home);
+      expect(result).toMatchObject({ path: skillPath(), action: "skipped" });
+      expect(result.reason).toBe(`version 99.0.0 is newer than this CLI's ${shipped.version}`);
+    });
+
+    it("a link on the path is skipped and named", () => {
+      const elsewhere = path.join(home, "elsewhere");
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, path.join(home, ".claude"), "dir");
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`${path.join(home, ".claude")} links to ${elsewhere}, which has no skill; left alone`);
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+    });
+
+    it("an install owned by the skills CLI is skipped and names the lock", () => {
+      put(withBody("0.0.1"));
+      writeLock(JSON.stringify({ version: 3, skills: { "codebase-intelligence": { source: "bntvllnt/codebase-intelligence", sourceType: "github" } } }));
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`managed by the skills CLI (${lockFile()})`);
+    });
+
+    it("a lock that cannot be understood is skipped and says so", () => {
+      put(withBody("0.0.1"));
+      writeLock("{ not json");
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`the skills lock ${lockFile()} is not valid JSON`);
+    });
+
+    it("leaves no reason on an action that happened", () => {
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "created" });
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "unchanged" });
+      put(withBody("0.0.1"));
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "updated" });
+    });
+
+    (process.getuid?.() === 0 ? it.skip : it)("a write the filesystem refuses is reported as failed instead of thrown", () => {
+      fs.mkdirSync(path.join(home, ".claude"));
+      fs.chmodSync(path.join(home, ".claude"), 0o555);
+      try {
+        const result = installGlobalSkill(home);
+        expect(result).toMatchObject({ path: skillPath(), action: "failed" });
+        expect(result.reason).toMatch(/EACCES/);
+      } finally {
+        fs.chmodSync(path.join(home, ".claude"), 0o755);
+      }
+    });
   });
 });
 

@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     only `upgrade --force` rewrites them. A lock that exists but cannot be read or parsed
     fails closed: only a missing lock means "not managed", so `install` and `upgrade` skip
     every write, `status` reports `lockProblem`, and `upgrade --force` overrides it.
+  - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
+    or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
+    and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its
+    error as the reason, and exits 1.
   - A write that fails (a read-only `.claude` folder, a full disk) no longer aborts `skills
     install|upgrade` with no output: every target is attempted and reported, the failed one as
     `action: "failed"` with its `error`, `--json` still prints the object, and the exit code is 1.

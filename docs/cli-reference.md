@@ -400,7 +400,7 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 
 **Output:** per-file actions (created / updated / unchanged), optional `.gitignore` action, skill install status, and cache facts in JSON mode.
 
-`--skill` uses the same engine as `skills` for the user-scope Claude copy (`~/.claude/skills/codebase-intelligence/SKILL.md`): it creates a missing skill and replaces an unedited outdated copy, but leaves an edited copy, a symlink (including a symlinked parent directory) and an install owned by the `skills` CLI alone (reported as `unchanged`). To update that copy later, run `codebase-intelligence skills upgrade --scope user --agents claude`.
+`--skill` uses the same engine as `skills` for the user-scope Claude copy (`~/.claude/skills/codebase-intelligence/SKILL.md`): it creates a missing skill and replaces an unedited outdated copy, but leaves an edited copy, a copy newer than this CLI, a symlink (including a symlinked parent directory), an install owned by the `skills` CLI and a `skills` lock that cannot be read alone. Those are reported as `skipped` with the reason, for example `skipped   <path>  (edited locally)`, and `--json` carries `skill: { "path", "action": "skipped", "reason" }`. `unchanged` means the copy already matches. A write the filesystem refuses is `failed` with its error as `reason`: `init` still prints its report and exits `1` with `Error: the global skill could not be written.` on stderr. `reason` is absent for `created`, `updated` and `unchanged`. To update that copy later, run `codebase-intelligence skills upgrade --scope user --agents claude`.
 
 ### skills
 

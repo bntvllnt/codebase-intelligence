@@ -560,6 +560,14 @@ export interface SkillTargetResult extends SkillTargetStatus {
   error: string | null;
 }
 
+/** What `init --skill` did with the user-scope Claude skill. */
+export interface GlobalSkillResult {
+  path: string;
+  action: SkillAction;
+  /** Why the skill was `skipped` or `failed`; absent for every other action. */
+  reason?: string;
+}
+
 export interface SkillsStatusReport {
   scope: SkillScope;
   root: string;

@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { applySkills, loadShippedSkill } from "./skills.js";
+import type { GlobalSkillResult } from "../types/index.js";
+import { applySkills, describeNotWritten, loadShippedSkill } from "./skills.js";
 
 // ── Managed-block engine ────────────────────────────────────
 //
@@ -289,14 +290,16 @@ export function installGitignoreEntry(repoRoot: string): InstallResult {
  * Install the portable skill into the per-user Claude skills directory.
  *
  * Creates a missing skill and replaces an untouched older copy. A customized
- * copy, a link anywhere on the path, or an install owned by the Vercel skills
- * CLI is left alone and reported as `unchanged`.
+ * or newer copy, a link anywhere on the path, an install owned by the Vercel
+ * skills CLI, or a skills lock that cannot be read is left alone and reported
+ * as `skipped` with the reason. A write the filesystem refuses is reported as
+ * `failed` with its error rather than thrown.
  *
  * @param homeDir - Home directory to install under (injected, never read from the environment).
  * @param xdgStateHome - `XDG_STATE_HOME` as the caller sees it, used to find the skills CLI lock.
- * @returns File path and what happened to it.
+ * @returns File path, what happened to it, and why when it was skipped or failed.
  */
-export function installGlobalSkill(homeDir: string, xdgStateHome?: string): InstallResult {
+export function installGlobalSkill(homeDir: string, xdgStateHome?: string): GlobalSkillResult {
   const report = applySkills(loadShippedSkill(), {
     scope: "user",
     base: homeDir,
@@ -307,6 +310,6 @@ export function installGlobalSkill(homeDir: string, xdgStateHome?: string): Inst
     force: false,
   });
   const [target] = report.targets;
-  if (target.action === "failed") throw new Error(target.error ?? `could not write ${target.path}`);
-  return { path: target.path, action: target.action === "skipped" ? "unchanged" : target.action };
+  const reason = describeNotWritten(report, target);
+  return reason === null ? { path: target.path, action: target.action } : { path: target.path, action: target.action, reason };
 }

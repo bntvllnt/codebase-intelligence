@@ -192,7 +192,7 @@ describe("skills safety (e2e)", () => {
       const { status, stdout, stderr } = run(["init", "--agents", "", "--skill", project], project, home);
       expect(status).toBe(0);
       expect(stderr).not.toMatch(STACK_FRAME);
-      expect(stdout).toContain(`unchanged ${skillAt(home, ".claude")}`);
+      expect(stdout).toContain(`skipped   ${skillAt(home, ".claude")}  (${path.join(home, ".claude")} links to ${outside}, which has no skill; left alone)`);
       expect(snapshotTree(outside)).toEqual(before);
       expect(fs.lstatSync(path.join(home, ".claude")).isSymbolicLink()).toBe(true);
     });

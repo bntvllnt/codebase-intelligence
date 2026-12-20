@@ -628,6 +628,49 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
 }
 
 /**
+ * Describe the link or unexpected entry that makes a target `symlink` or
+ * `blocked`, as one phrase naming the path and what was found there.
+ *
+ * @param entry - The offending entry from a target's status.
+ * @returns A phrase such as `<path> links to <dest>, which does not exist; left alone`.
+ */
+export function describeSkillEntry(entry: SkillEntry): string {
+  const destination = entry.detail ?? "an unknown path";
+  switch (entry.kind) {
+    case "symlink":
+      return `${entry.path} links to ${destination}; left alone`;
+    case "symlink-without-skill":
+      return `${entry.path} links to ${destination}, which has no skill; left alone`;
+    case "dangling-symlink":
+      return `${entry.path} links to ${destination}, which does not exist; left alone`;
+    case "unexpected-type":
+      return `${entry.path} is not a regular file or directory; left alone`;
+    case "unreadable":
+      return `${entry.path} could not be read (${destination}); left alone`;
+  }
+}
+
+/**
+ * Say in one phrase why a target was `skipped` or `failed`, following the
+ * order in which `applySkills` decides: a link or unexpected entry first, then
+ * an edited or newer copy, then ownership by the skills CLI (or a lock that
+ * cannot be understood).
+ *
+ * @param report - The apply report the target belongs to.
+ * @param target - One of its targets.
+ * @returns The reason, or `null` when the target was created, updated or unchanged.
+ */
+export function describeNotWritten(report: SkillsApplyReport, target: SkillTargetResult): string | null {
+  if (target.action === "failed") return target.error ?? `could not write ${target.path}`;
+  if (target.action !== "skipped") return null;
+  if (target.entry !== null) return describeSkillEntry(target.entry);
+  if (target.state === "customized") return "edited locally";
+  if (target.state === "newer") return `version ${target.installedVersion ?? "unknown"} is newer than this CLI's ${report.shipped.version}`;
+  if (report.managedBy !== null) return `managed by the skills CLI (${report.managedBy.lockFile})`;
+  return report.lockProblem === null ? "left alone" : `the skills lock ${report.lockProblem.lockFile} ${report.lockProblem.reason}`;
+}
+
+/**
  * Apply one target, turning a filesystem error into a `failed` result so one
  * unwritable target neither hides the others nor loses their results.
  */

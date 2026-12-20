@@ -708,7 +708,10 @@ instruction block ("query CI before grep/read") into each selected agent's repo 
 shows an interactive picker (`AGENTS.md` + `CLAUDE.md` preselected); non-interactively
 (or `--yes`/`--json`) it defaults to those two. `--agents` selects explicitly, `--all`
 targets every agent, `--skill` also installs the portable skill to
-`~/.claude/skills/codebase-intelligence/SKILL.md` (never installed otherwise). Only
+`~/.claude/skills/codebase-intelligence/SKILL.md` (never installed otherwise). The skill
+result is `created`, `updated`, `unchanged`, `skipped` (an edited, newer, linked or
+skills-CLI-owned copy, with `reason` in `--json` and in parentheses in text) or `failed`
+(a refused write: `reason` is the error and the exit code is 1). Only
 content between the `codebase-intelligence:start`/`:end` markers is ever touched.
 
 ### skills

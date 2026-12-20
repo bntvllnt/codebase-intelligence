@@ -439,16 +439,21 @@ describe("skills command (e2e)", () => {
       expect(fs.readFileSync(userClaude(), "utf-8")).toBe(shipped.content);
     });
 
-    it("no longer overwrites an edited copy or a symlink", () => {
+    it("no longer overwrites an edited copy or a symlink, and says it skipped them and why", () => {
       put(userClaude(), customized);
-      expect(init().stdout).toContain(`unchanged ${userClaude()}`);
+      const edited = init();
+      expect(edited.status).toBe(0);
+      expect(edited.stdout).toContain(`skipped   ${userClaude()}  (edited locally)`);
+      expect(edited.stdout).not.toContain(`unchanged ${userClaude()}`);
       expect(fs.readFileSync(userClaude(), "utf-8")).toBe(customized);
 
       fs.rmSync(userClaude());
       const target = path.join(home, "elsewhere.md");
       fs.writeFileSync(target, older, "utf-8");
       fs.symlinkSync(target, userClaude());
-      init();
+      const linked = init();
+      expect(linked.status).toBe(0);
+      expect(linked.stdout).toContain(`skipped   ${userClaude()}  (${userClaude()} links to ${target}; left alone)`);
       expect(fs.lstatSync(userClaude()).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(target, "utf-8")).toBe(older);
     });
@@ -456,6 +461,33 @@ describe("skills command (e2e)", () => {
     it("--json reports the skill result in the existing shape", () => {
       const { stdout } = run(["init", "--agents", "", "--skill", "--json", project], project, home);
       expect(JSON.parse(stdout).skill).toEqual({ path: userClaude(), action: "created" });
+    });
+
+    it("--json reports a skipped copy as skipped with its reason", () => {
+      put(userClaude(), customized);
+      const { status, stdout } = run(["init", "--agents", "", "--skill", "--json", project], project, home);
+      expect(status).toBe(0);
+      expect(JSON.parse(stdout).skill).toEqual({ path: userClaude(), action: "skipped", reason: "edited locally" });
+    });
+
+    (process.getuid?.() === 0 ? it.skip : it)("a refused write is reported as failed with its error and exits 1", () => {
+      fs.mkdirSync(path.join(home, ".claude"));
+      fs.chmodSync(path.join(home, ".claude"), 0o555);
+      try {
+        const text = init();
+        expect(text.status).toBe(1);
+        expect(text.stdout).toMatch(new RegExp(`failed\\s+${userClaude()}  \\(EACCES`));
+        expect(text.stderr).toMatch(/^Error: the global skill could not be written/);
+        expect(text.stderr).not.toMatch(/\n\s+at /);
+
+        const json = run(["init", "--agents", "", "--skill", "--json", project], project, home);
+        expect(json.status).toBe(1);
+        const skill = JSON.parse(json.stdout).skill as { path: string; action: string; reason: string };
+        expect(skill).toMatchObject({ path: userClaude(), action: "failed" });
+        expect(skill.reason).toMatch(/EACCES/);
+      } finally {
+        fs.chmodSync(path.join(home, ".claude"), 0o755);
+      }
     });
   });
 });

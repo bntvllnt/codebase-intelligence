@@ -55,6 +55,7 @@ import { promptSelection } from "./install/prompt.js";
 import {
   SKILL_AGENT_IDS,
   applySkills,
+  describeSkillEntry,
   findRepoRoot,
   isSkillAgentId,
   isSkillScope,
@@ -68,9 +69,9 @@ import { ConfigError } from "./config/index.js";
 import type {
   CacheFacts,
   CodebaseGraph,
+  GlobalSkillResult,
   OutputFormat,
   SkillAgentId,
-  SkillEntry,
   SkillScope,
   SkillsApplyReport,
   SkillsStatusReport,
@@ -1341,25 +1342,9 @@ function resolveSkillsBase(targetPath: string, scopeOption: string | undefined):
   return scope === "user" ? { scope, base: os.homedir() } : { scope, base: findRepoRoot(targetPath, os.homedir()) ?? targetPath };
 }
 
-function skillEntryNote(entry: SkillEntry): string {
-  const destination = entry.detail ?? "an unknown path";
-  switch (entry.kind) {
-    case "symlink":
-      return `${entry.path} links to ${destination}; left alone`;
-    case "symlink-without-skill":
-      return `${entry.path} links to ${destination}, which has no skill; left alone`;
-    case "dangling-symlink":
-      return `${entry.path} links to ${destination}, which does not exist; left alone`;
-    case "unexpected-type":
-      return `${entry.path} is not a regular file or directory; left alone`;
-    case "unreadable":
-      return `${entry.path} could not be read (${destination}); left alone`;
-  }
-}
-
 function skillNote(target: SkillTargetStatus | SkillTargetResult, shippedVersion: string): string {
   if ("error" in target && target.error !== null) return `  (${target.error})`;
-  if (target.entry !== null) return `  (${skillEntryNote(target.entry)})`;
+  if (target.entry !== null) return `  (${describeSkillEntry(target.entry)})`;
   switch (target.state) {
     case "outdated":
       return `  (installed ${target.installedVersion ?? "unversioned"}, shipped ${shippedVersion})`;
@@ -1493,6 +1478,12 @@ Examples:
 
 // ── Subcommand: init ───────────────────────────────────────
 
+function exitWhenGlobalSkillFailed(result: GlobalSkillResult | undefined): void {
+  if (result?.action !== "failed") return;
+  process.stderr.write("Error: the global skill could not be written.\n");
+  process.exit(1);
+}
+
 program
   .command("init")
   .description("Set up AI agents to use codebase-intelligence: write per-agent instruction files (+ optional skill)")
@@ -1551,6 +1542,7 @@ program
         skill: skillResult ?? null,
         cache: getCacheFactsForTarget(resolved, gitignoreResult?.action === "created" || gitignoreResult?.action === "updated"),
       });
+      exitWhenGlobalSkillFailed(skillResult);
       return;
     }
 
@@ -1565,7 +1557,8 @@ program
     if (skillResult) {
       output(``);
       output(`Global skill:`);
-      output(`  ${skillResult.action.padEnd(9)} ${skillResult.path}`);
+      const why = skillResult.reason === undefined ? "" : `  (${skillResult.reason})`;
+      output(`  ${skillResult.action.padEnd(9)} ${skillResult.path}${why}`);
     }
     if (gitignoreResult) {
       output(``);
@@ -1575,6 +1568,7 @@ program
     output(``);
     output(`Done. Selected agents will be told to query codebase-intelligence first.`);
     output(`Re-run anytime — writes are idempotent (managed blocks only).`);
+    exitWhenGlobalSkillFailed(skillResult);
   });
 
 // ── Subcommand: check ──────────────────────────────────────

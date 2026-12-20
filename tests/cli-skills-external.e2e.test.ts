@@ -384,7 +384,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       );
       const { status, stdout } = run(["init", "--agents", "", "--skill", project], project, home);
       expect(status).toBe(0);
-      expect(stdout).toContain(`unchanged ${skillAt(home, ".claude")}`);
+      expect(stdout).toContain(`skipped   ${skillAt(home, ".claude")}  (managed by the skills CLI (${path.join(home, ".agents", ".skill-lock.json")}))`);
       expect(fs.readFileSync(skillAt(home, ".claude"), "utf-8")).toBe(older);
     });
 
