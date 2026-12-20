@@ -111,7 +111,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     if (env.homeDir !== undefined) scopes.push({ scope: "user", base: env.homeDir });
 
     const reports = scopes.map(({ scope, base }) => {
-      const report = skillsStatus(shipped, { scope, base, cwd: env.cwd, xdgStateHome: env.xdgStateHome });
+      const report = skillsStatus(shipped, { scope, base, cwd: env.cwd, xdgStateHome: env.xdgStateHome, home: env.homeDir });
       const fixesFor = (targets: readonly SkillTargetStatus[]): string[] =>
         report.lockProblem === null ? skillFixes(targets, { scope, base, cwd: env.cwd, managedBy: report.managedBy }) : [];
       return { scope, report, fixesFor };
@@ -121,7 +121,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const usable = targets.some(isUsableSkill);
     const broken = targets.some(needsSkillFix);
 
-    const fixes = reports.flatMap(({ report, fixesFor }) => fixesFor(report.targets.filter(needsSkillFix)));
+    const fixes = [...new Set(reports.flatMap(({ report, fixesFor }) => fixesFor(report.targets.filter(needsSkillFix))))];
     const lockBlocked = reports.some(({ report }) => report.lockProblem !== null);
     if (!usable && fixes.length === 0 && !lockBlocked) {
       const install = reports.map(({ report, fixesFor }) => fixesFor(report.targets.filter((target) => target.state === "missing")));

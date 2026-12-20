@@ -199,6 +199,12 @@ interface SkillsOptions {
   cwd?: string;
   /** `XDG_STATE_HOME` as the caller sees it. The skills CLI keeps its global lock there when it is set. */
   xdgStateHome?: string;
+  /**
+   * The home directory as the caller sees it. A project whose root is the home
+   * directory shares its `.agents/skills` with the global install, so the user
+   * lock applies to it too. Without it, a project scope only reads its own lock.
+   */
+  home?: string;
 }
 
 interface TargetInspection {
@@ -358,6 +364,8 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+const PROJECT_LOCK_NAME = "skills-lock.json";
+
 /**
  * Where the Vercel `skills` CLI (skills@1.10) records installs: the project
  * keeps `skills-lock.json` at the repo root; a global install keeps
@@ -368,11 +376,16 @@ function stringOrNull(value: unknown): string | null {
  * @returns Absolute path of the lock file for that scope.
  */
 export function skillsCliLockFile(options: Pick<SkillsOptions, "scope" | "base" | "xdgStateHome">): string {
-  if (options.scope === "project") return path.join(options.base, "skills-lock.json");
+  if (options.scope === "project") return path.join(options.base, PROJECT_LOCK_NAME);
   if (options.xdgStateHome !== undefined && options.xdgStateHome !== "") {
     return path.join(options.xdgStateHome, "skills", ".skill-lock.json");
   }
   return path.join(options.base, ".agents", ".skill-lock.json");
+}
+
+/** The scope a lock file belongs to: the project lock has its own name, every other lock is the user's. */
+function lockScope(lockFile: string): SkillScope {
+  return path.basename(lockFile) === PROJECT_LOCK_NAME ? "project" : "user";
 }
 
 interface LockFacts {
@@ -380,16 +393,24 @@ interface LockFacts {
   lockProblem: SkillLockProblem | null;
 }
 
+function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Read the skills CLI lock for the scope. Only a missing file (ENOENT) means
- * "not managed": a lock that exists but cannot be read or understood might
- * own the install, so it is reported as a problem and writes are skipped. That
- * includes a lock with no `skills` map at all; a valid empty map
- * (`"skills": {}`) and a map that lists other skills only are understood, and
- * mean "not managed".
+ * Read one skills CLI lock. Only a missing file (ENOENT) means "not managed":
+ * a lock that exists but cannot be read or understood might own the install,
+ * so it is reported as a problem and writes are skipped. That includes a lock
+ * with no `skills` map at all, and a link whose destination does not exist (the
+ * read fails with ENOENT too, so the link itself is checked). A valid empty map
+ * (`"skills": {}`), a map that lists other skills only and a link to a readable
+ * lock are understood; the first two mean "not managed".
  */
-function readLock(options: SkillsOptions): LockFacts {
-  const lockFile = skillsCliLockFile(options);
+function readLock(lockFile: string): LockFacts {
   const unmanaged: LockFacts = { managedBy: null, lockProblem: null };
   const problem = (reason: string): LockFacts => ({ managedBy: null, lockProblem: { lockFile, reason } });
 
@@ -398,7 +419,8 @@ function readLock(options: SkillsOptions): LockFacts {
     text = fs.readFileSync(lockFile, "utf-8");
   } catch (err) {
     const code = errorCode(err);
-    return code === "ENOENT" ? unmanaged : problem(`could not be read (${code ?? "unknown error"})`);
+    if (code !== "ENOENT") return problem(`could not be read (${code ?? "unknown error"})`);
+    return isLink(lockFile) ? problem("is a link to a file that does not exist") : unmanaged;
   }
 
   let lock: unknown;
@@ -413,6 +435,39 @@ function readLock(options: SkillsOptions): LockFacts {
   if (entry === undefined) return unmanaged;
   if (!isRecord(entry)) return problem(`lists ${SKILL_NAME} as something other than an object`);
   return { managedBy: { tool: "skills-cli", lockFile, sourceType: stringOrNull(entry.sourceType), source: stringOrNull(entry.source) }, lockProblem: null };
+}
+
+/**
+ * Every lock that can own the copies under `options.base`. Who owns a copy
+ * follows the directory it lives in, not the scope the command ran with: a
+ * project's own `skills-lock.json` always applies, and under the home
+ * directory (a user scope run, or a project rooted there) the user lock applies
+ * as well, because `<home>/.agents/skills` is the global install and also the
+ * project install of a project rooted at the home directory.
+ */
+function applicableLocks(options: SkillsOptions): string[] {
+  const lockFor = (scope: SkillScope): string => skillsCliLockFile({ scope, base: options.base, xdgStateHome: options.xdgStateHome });
+  const underHome = options.scope === "user" || (options.home !== undefined && isSameDirectory(options.base, options.home));
+  return underHome ? [lockFor("project"), lockFor("user")] : [lockFor("project")];
+}
+
+/**
+ * Combine the locks that apply to the directory. Any lock that cannot be read
+ * or understood blocks writes; so do two locks that both list the skill, since
+ * it is then unclear which one owns the install. Otherwise the one lock that
+ * lists the skill owns it, or nobody does.
+ */
+function readLocks(options: SkillsOptions): LockFacts {
+  const reads = applicableLocks(options).map((lockFile) => readLock(lockFile));
+  const broken = reads.find((facts) => facts.lockProblem !== null);
+  if (broken !== undefined) return broken;
+
+  const owners = reads.flatMap((facts) => (facts.managedBy === null ? [] : [facts.managedBy]));
+  if (owners.length > 1) {
+    const reason = `lists ${SKILL_NAME}, and so does the skills lock ${owners[1].lockFile}, so it is unclear which one owns the install`;
+    return { managedBy: null, lockProblem: { lockFile: owners[0].lockFile, reason } };
+  }
+  return { managedBy: owners.length === 1 ? owners[0] : null, lockProblem: null };
 }
 
 function shippedInfo(shipped: ShippedSkill): SkillsStatusReport["shipped"] {
@@ -458,50 +513,68 @@ function skillsCliPrefix(context: SkillFixContext): string {
 
 type ManagedContext = SkillFixContext & { managedBy: SkillManagedBy };
 
+const LOCK_TEXT_LIMIT = 200;
+
 /**
- * The skills CLI command that re-adds an install from the source its lock
- * records: `sync` for `node_modules` sources, `add <source>` otherwise. `add`
- * rewrites the copy and the lock together. `update` works from the lock and not
- * from the file, so for a copy that was changed by hand it can find nothing to
- * update (skills@1.10.1 prints "No project skills to update." for a local source).
+ * Show text that came from a lock file as quoted data on one line: a lock
+ * lives in the repository, so whoever wrote the repository wrote it, and it must
+ * not be able to start a line of its own or pass for a command.
  *
- * @param context - Scope, base directory, working directory and the lock facts of the install.
- * @returns A command runnable as printed from the directory the caller runs in, or null when the lock names no source.
- * @example skillsCliResync({ scope: "project", base: "/repo", managedBy })
+ * @param value - Text read from a lock file.
+ * @returns A JSON string literal of at most 200 characters of the value.
+ * @example quoteLockText("owner/repo")
  */
-export function skillsCliResync(context: ManagedContext): string | null {
-  const { managedBy } = context;
-  const prefix = skillsCliPrefix(context);
-  if (managedBy.sourceType === "node_modules" && context.scope === "project") return `${prefix}npx skills sync --yes`;
-  if (managedBy.source === null) return null;
-  const source = managedBy.sourceType === "local" ? path.resolve(context.base, managedBy.source) : managedBy.source;
-  const global = context.scope === "user" ? " --global" : "";
-  return `${prefix}npx skills add ${shellQuote(source)} --skill ${SKILL_NAME}${global} --yes`;
+export function quoteLockText(value: string): string {
+  return JSON.stringify(value.length > LOCK_TEXT_LIMIT ? `${value.slice(0, LOCK_TEXT_LIMIT)}…` : value);
 }
 
 /**
- * The command that brings an install the skills CLI owns up to date: its
- * `update` for remote sources, a re-add for `local` and `node_modules`
- * sources, which `update` does not refresh.
+ * The sentence that hands a repair to a person when it would have to name the
+ * source a lock records. No command is built from lock contents: the source is
+ * shown as quoted data and the person decides whether to trust it.
  */
-function skillsCliRefresh(context: ManagedContext): string {
-  if (context.managedBy.sourceType === "node_modules" || context.managedBy.sourceType === "local") {
-    const resync = skillsCliResync(context);
-    if (resync !== null) return resync;
-  }
-  const flag = context.scope === "project" ? "--project" : "--global";
-  return `${skillsCliPrefix(context)}npx skills update ${SKILL_NAME} ${flag} --yes`;
+function lockSourceReview(managedBy: SkillManagedBy): string {
+  const type = managedBy.sourceType !== null && /^[\w-]{1,32}$/.test(managedBy.sourceType) ? managedBy.sourceType : "an unrecognised type";
+  const recorded = managedBy.source === null ? " with no source" : ` as coming from ${type} ${quoteLockText(managedBy.source)}`;
+  return `The skills lock ${managedBy.lockFile} records ${SKILL_NAME}${recorded}. That text comes from the lock, not from this CLI, so no command is built from it: if you trust that source, update the copy with the skills CLI yourself, then run \`skills status\` again.`;
 }
 
-function managedFixes(targets: readonly SkillTargetStatus[], context: ManagedContext): string[] {
-  if (targets.some((target) => target.state === "outdated")) return [skillsCliRefresh(context)];
+/**
+ * The fixed command that brings an install the skills CLI owns up to date:
+ * `update` for remote sources and `sync` for a project `node_modules` source.
+ * Neither takes an argument from the lock. A `local` source, or a
+ * `node_modules` source in user scope, can only be re-added by naming that
+ * source, so it gets no command.
+ */
+function skillsCliRefresh(context: ManagedContext): string | null {
+  const prefix = skillsCliPrefix(context);
+  const { sourceType } = context.managedBy;
+  if (sourceType === "node_modules") return context.scope === "project" ? `${prefix}npx skills sync --yes` : null;
+  if (sourceType === "local") return null;
+  const flag = context.scope === "project" ? "--project" : "--global";
+  return `${prefix}npx skills update ${SKILL_NAME} ${flag} --yes`;
+}
 
-  if (targets.length > 0 && targets.every((target) => target.state === "missing")) {
-    if (context.scope === "project") return [`${skillsCliPrefix(context)}npx skills install`];
-    const resync = skillsCliResync(context);
-    return resync === null ? [] : [resync];
+interface ManagedAdvice {
+  fixes: string[];
+  review: string[];
+}
+
+function managedAdvice(targets: readonly SkillTargetStatus[], context: ManagedContext): ManagedAdvice {
+  const refer: ManagedAdvice = { fixes: [], review: [lockSourceReview(context.managedBy)] };
+  if (targets.some((target) => target.state === "outdated")) {
+    const refresh = skillsCliRefresh(context);
+    return refresh === null ? refer : { fixes: [refresh], review: [] };
   }
-  return [];
+  if (targets.length > 0 && targets.every((target) => target.state === "missing")) {
+    return context.scope === "project" ? { fixes: [`${skillsCliPrefix(context)}npx skills install`], review: [] } : refer;
+  }
+  return { fixes: [], review: [] };
+}
+
+/** The install is the lock owner's, so its commands use the owner's scope: `--global` for the user lock, `--project` for a project lock, whichever scope the run used. */
+function ownedBy(context: SkillFixContext, managedBy: SkillManagedBy): ManagedContext {
+  return { ...context, managedBy, scope: lockScope(managedBy.lockFile) };
 }
 
 /** How a printed command reaches this CLI on a machine with only `npx`: the tag the package is published on. */
@@ -524,7 +597,7 @@ const SKILL_CLI = "npx codebase-intelligence@canary";
  */
 export function skillFixes(targets: readonly SkillTargetStatus[], context: SkillFixContext): string[] {
   const { managedBy } = context;
-  if (managedBy !== null) return managedFixes(targets, { ...context, managedBy });
+  if (managedBy !== null) return managedAdvice(targets, ownedBy(context, managedBy)).fixes;
 
   const command = (verb: "install" | "upgrade", list: readonly SkillTargetStatus[]): string => {
     const where = runsAtBase(context) ? [] : [shellQuote(context.base)];
@@ -566,20 +639,24 @@ function skillManualReviews(targets: readonly SkillTargetStatus[]): string[] {
 /**
  * Everything a person must resolve before this CLI can act again: first the
  * skills lock when it cannot be read or understood (the skills CLI owns that
- * file, so nothing here edits, removes or overrides it), then each broken link.
+ * file, so nothing here edits, removes or overrides it), then a repair that
+ * would have to name the source the lock records, then each broken link.
  *
  * @param targets - Target states, before or after a write.
- * @param lockProblem - What is wrong with the skills lock, or null.
+ * @param lock - What the locks that apply say: who owns the install, or what is wrong with them.
+ * @param context - Scope, base directory and working directory of the run.
  * @returns One sentence per item, never a command.
  */
-function manualReviews(targets: readonly SkillTargetStatus[], lockProblem: SkillLockProblem | null): string[] {
-  const lock =
+function manualReviews(targets: readonly SkillTargetStatus[], lock: LockFacts, context: SkillFixContext): string[] {
+  const { lockProblem, managedBy } = lock;
+  const problem =
     lockProblem === null
       ? []
       : [
           `The skills lock ${lockProblem.lockFile} ${lockProblem.reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`,
         ];
-  return [...lock, ...skillManualReviews(targets)];
+  const source = managedBy === null ? [] : managedAdvice(targets, ownedBy(context, managedBy)).review;
+  return [...problem, ...source, ...skillManualReviews(targets)];
 }
 
 function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
@@ -603,17 +680,18 @@ function repairs(targets: readonly SkillTargetStatus[], context: SkillFixContext
  */
 export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): SkillsStatusReport {
   const targets = inspectAll(shipped, options).map(targetStatus);
-  const { managedBy, lockProblem } = readLock(options);
+  const lock = readLocks(options);
+  const context = fixContext(options, lock.managedBy);
   return {
     scope: options.scope,
     root: options.base,
     shipped: shippedInfo(shipped),
     targets,
     summary: countStates(targets),
-    managedBy,
-    lockProblem,
-    fixes: repairs(targets, fixContext(options, managedBy), lockProblem),
-    manualReview: manualReviews(targets, lockProblem),
+    managedBy: lock.managedBy,
+    lockProblem: lock.lockProblem,
+    fixes: repairs(targets, context, lock.lockProblem),
+    manualReview: manualReviews(targets, lock, context),
   };
 }
 
@@ -745,8 +823,9 @@ function applyTargetReporting(shipped: ShippedSkill, item: TargetInspection, opt
  * @returns Per-target action and resulting state, plus the commands that repair what is left.
  */
 export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions): SkillsApplyReport {
-  const lock = readLock(options);
+  const lock = readLocks(options);
   const targets = inspectAll(shipped, options).map((item) => applyTargetReporting(shipped, item, options, lock));
+  const context = fixContext(options, lock.managedBy);
   return {
     scope: options.scope,
     root: options.base,
@@ -755,8 +834,8 @@ export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions):
     summary: countActions(targets),
     managedBy: lock.managedBy,
     lockProblem: lock.lockProblem,
-    fixes: repairs(targets, fixContext(options, lock.managedBy), lock.lockProblem),
-    manualReview: manualReviews(targets, lock.lockProblem),
+    fixes: repairs(targets, context, lock.lockProblem),
+    manualReview: manualReviews(targets, lock, context),
   };
 }
 

@@ -3,7 +3,7 @@ name: codebase-intelligence
 description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
 metadata:
   version: "3.0.0-canary.0"
-  content-sha256: "0fd503c6ecc3df9e7da05ce3ac13eff85a1288fba6262e906e841fbeae2551b2"
+  content-sha256: "0907a798faf701f14608f725c93e563dfac711cd06273d2253dcabfbf6519e96"
 ---
 
 # Codebase Intelligence
@@ -65,13 +65,16 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
   `manualReview`.
 - `fixes` are safe, non-destructive commands that work as printed from where you ran status, on
   a machine with only `npx` (`npx codebase-intelligence@canary skills …`): run them, do not invent
-  paths. They only install a missing copy or upgrade an unedited one.
+  paths. They only install a missing copy or upgrade an unedited one. None is built from what a
+  skills lock says.
 - `manualReview` lists what the CLI never changes and a person must resolve: links (dangling or
-  looping, anywhere on the path, even `.claude` itself) and a skills lock file (the Vercel skills
-  CLI's `skills-lock.json` or `.skill-lock.json`) that is unreadable or malformed, which includes
-  one with no `skills` map. While one is listed, `fixes` is empty and writes are skipped. Show them
-  to the user and stop: never delete, move, edit or replace a link, directory or lock file to clear
-  one, never run `rm` for it, and never add `--force` to get past it.
+  looping, anywhere on the path, even `.claude` itself), a skills lock file (the Vercel skills
+  CLI's `skills-lock.json` or `.skill-lock.json`) that is unreadable or malformed (no `skills` map,
+  a link to a missing file, or two locks that both list this skill), and a lock source that would
+  have to be re-added, shown as quoted data. While a lock problem is listed, `fixes` is empty and
+  writes are skipped. Show them to the user and stop: never delete, move, edit or replace a link,
+  directory or lock file to clear one, never run `rm` for it, never add `--force` to get past it,
+  and never build a command from a source a lock records (a repository wrote it).
 - `outdated`: `npx codebase-intelligence@canary skills upgrade` (`codebase-intelligence skills
   upgrade` with a global install). `missing`: `skills install`.
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
@@ -83,9 +86,11 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
   for the newest.
 - Edited copies (`customized`) are kept and links (`symlink`) are never written through.
   Never pass `--force` without the user's say-so.
-- Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy` and its
-  update command in `fixes`; run that. `upgrade` leaves such installs alone, and
-  `upgrade --force` rewrites the copy and leaves its lock file stale.
+- Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy` and, for a
+  remote source, its fixed update command in `fixes`; run that. A `local` source or a missing global
+  copy is a `manualReview` item instead. `upgrade` leaves such installs alone, and
+  `upgrade --force` rewrites the copy and leaves its lock file stale. Under the home directory both
+  `skills-lock.json` and the global lock apply to a copy, whichever `--scope` you ran with.
 - Scope is `project` by default: the repo root, or the given directory outside git. `--scope user`
   writes only `~/.agents/skills` (Codex) and `~/.claude/skills` (Claude Code). For other agents'
   user folders (Cursor, Gemini CLI, Copilot) use `npx skills add -g`.

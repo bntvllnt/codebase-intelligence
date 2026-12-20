@@ -61,7 +61,7 @@ import {
   isSkillAgentId,
   isSkillScope,
   loadShippedSkill,
-  skillsCliResync,
+  quoteLockText,
   skillsStatus,
 } from "./install/skills.js";
 import { runCheck, exitCodeFor } from "./rules/check.js";
@@ -1370,11 +1370,7 @@ function countFailedTargets(report: SkillsStatusReport | SkillsApplyReport): num
   return report.targets.filter((target) => "error" in target && target.error !== null).length;
 }
 
-function formatSkillsText(
-  command: SkillsAction,
-  report: SkillsStatusReport | SkillsApplyReport,
-  environment: { cwd: string },
-): string[] {
+function formatSkillsText(command: SkillsAction, report: SkillsStatusReport | SkillsApplyReport): string[] {
   const lines = [
     `Codebase Intelligence — skills ${command}`,
     `Scope: ${report.scope} (${report.root})`,
@@ -1382,7 +1378,7 @@ function formatSkillsText(
   ];
   const { managedBy } = report;
   if (managedBy !== null) {
-    const source = managedBy.source === null ? "" : `, source ${managedBy.source}`;
+    const source = managedBy.source === null ? "" : `, source ${quoteLockText(managedBy.source)}`;
     lines.push(`Managed: this skill is managed by the skills CLI (${managedBy.lockFile}${source}); codebase-intelligence leaves it to that tool.`);
   }
   for (const target of report.targets) {
@@ -1395,11 +1391,10 @@ function formatSkillsText(
 
   const rewritten = report.targets.some((target) => "action" in target && target.action === "updated");
   if (managedBy !== null && rewritten) {
-    const resync = skillsCliResync({ scope: report.scope, base: report.root, cwd: environment.cwd, managedBy });
     lines.push(
       "",
       `Note: ${managedBy.lockFile} still describes the copy the skills CLI installed, and --force modified that copy, so \`npx skills update\` cannot be relied on to restore it.`,
-      resync === null ? "To hand it back, re-add it with the skills CLI from its original source." : `To hand it back, re-add it from its source: ${resync}`,
+      "To hand it back, re-add it yourself with the skills CLI from the source the lock records; no command is printed from the lock.",
     );
   }
   return lines;
@@ -1458,7 +1453,7 @@ Examples:
 
     const agents = parseSkillAgents(options.agents);
     const { scope, base } = resolveSkillsBase(path.resolve(targetPath), options.scope);
-    const environment = { cwd: process.cwd(), xdgStateHome: process.env.XDG_STATE_HOME };
+    const environment = { cwd: process.cwd(), xdgStateHome: process.env.XDG_STATE_HOME, home: os.homedir() };
 
     let failed = 0;
     try {
@@ -1470,7 +1465,7 @@ Examples:
           : applySkills(shipped, { ...common, create: action === "install", update: action === "upgrade", force });
 
       if (options.json) outputJson({ cliVersion: pkg.version, command: action, ...report });
-      else for (const line of formatSkillsText(action, report, environment)) output(line);
+      else for (const line of formatSkillsText(action, report)) output(line);
       failed = countFailedTargets(report);
     } catch (err) {
       process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
