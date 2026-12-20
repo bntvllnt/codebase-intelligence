@@ -734,12 +734,16 @@ export function formatHealthText(result: HealthResult, input: HealthOptions = {}
     `Health Score: ${result.score.toFixed(2)} (${result.verdict})`,
     "────────────────────────",
     `Min score: ${result.minScore}`,
-    `Coverage: ${result.coverage.source} (${result.coverage.coveredFiles}/${result.coverage.totalFiles})`,
+    `Coverage: ${result.coverage.coveredFiles}/${result.coverage.totalFiles} files with positive coverage or a test association`,
+    `Evidence: ${result.coverage.measuredFiles} measured, ${result.coverage.estimatedFiles} estimated from test presence`,
+    `Score gap: ${result.feedback.scoreGap.toFixed(2)}`,
+    result.feedback.signals.length > 0 ? `Signals: ${result.feedback.signals.join(", ")}` : "",
     result.coverage.warning ? `Coverage warning: ${result.coverage.warning}` : "",
     "",
     "Components",
     `  Maintainability: ${result.components.maintainability.toFixed(2)}`,
     `  Complexity:      ${result.components.complexity.toFixed(2)}`,
+    `  Cognitive:       ${result.components.cognitiveComplexity.toFixed(2)}`,
     `  Churn:           ${result.components.churn.toFixed(2)}`,
     `  Coupling:        ${result.components.coupling.toFixed(2)}`,
     `  Coverage:        ${result.components.coverage.toFixed(2)}`,
@@ -751,7 +755,7 @@ export function formatHealthText(result: HealthResult, input: HealthOptions = {}
   for (const file of result.hotspots.slice(0, 10)) {
     lines.push(
       `  ${file.file}`,
-      `    risk=${file.riskScore.toFixed(2)} maintainability=${file.maintainabilityIndex.toFixed(2)} crap=${file.crapScore.toFixed(2)} coverage=${file.coverage.toFixed(0)}%`,
+      `    risk=${file.riskScore.toFixed(2)} maintainability=${file.maintainabilityIndex.toFixed(2)} crap=${file.crapScore.toFixed(2)} coverage=${file.coverage.toFixed(0)}% (${file.coverageSource})`,
       `    ${file.evidence.join(", ")}`,
     );
   }
@@ -760,7 +764,7 @@ export function formatHealthText(result: HealthResult, input: HealthOptions = {}
     lines.push("", "Next", ...result.actions.map((action) => `  ${action.command} # ${action.reason}`));
   }
 
-  lines.push("", result.summary);
+  lines.push("", `Recheck from the analyzed directory: codebase-intelligence ${result.feedback.recheckArgs.join(" ")}`, result.summary);
   return text(lines);
 }
 

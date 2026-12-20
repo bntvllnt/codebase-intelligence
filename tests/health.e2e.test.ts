@@ -236,6 +236,14 @@ describe("CH-P2-05 health score chain", () => {
       expect(cliPayload.verdict).toBe("pass");
       expect(cliPayload.minScore).toBe(0);
       expect(cliPayload.coverage.source).toBe("istanbul");
+      expect(cliPayload.coverage).toMatchObject({ totalFiles: 5, measuredFiles: 2, estimatedFiles: 3 });
+      expect(cliPayload).toMatchObject({
+        feedback: {
+          scoreGap: 0,
+          signals: ["threshold-disabled", "partial-coverage"],
+          recheckArgs: ["health", ".", "--min-score", "0", "--json", "--force"],
+        },
+      });
       expect(cliPayload.hotspots[0]?.file).toBe("src/risky/process.ts");
 
       const risky = cliPayload.files.find((file) => file.file === "src/risky/process.ts");
@@ -250,11 +258,29 @@ describe("CH-P2-05 health score chain", () => {
 
       const failRun = await run(["health", root, "--min-score", "100", "--json"]);
       expect(failRun.status).toBe(1);
-      expect(parsePayload(failRun.stdout).verdict).toBe("fail");
+      const failed = parsePayload(failRun.stdout);
+      expect(failed).toMatchObject({
+        verdict: "fail",
+        feedback: {
+          scoreGap: Number((100 - failed.score).toFixed(2)),
+          signals: ["below-minimum", "partial-coverage"],
+          recheckArgs: ["health", ".", "--min-score", "100", "--json", "--force"],
+        },
+      });
 
       const scoreRun = await run(["health", root, "--score", "--min-score", "0"]);
       expect(scoreRun.status).toBe(0);
       expect(scoreRun.stdout).toContain("Health Score:");
+
+      const fractionalMinimum = (cliPayload.score + 0.001).toFixed(3);
+      const fractional = await run(["health", root, "--min-score", fractionalMinimum, "--json"]);
+      expect(fractional.status).toBe(1);
+      expect(parsePayload(fractional.stdout)).toMatchObject({
+        feedback: {
+          scoreGap: 0.01,
+          recheckArgs: ["health", ".", "--min-score", fractionalMinimum, "--json", "--force"],
+        },
+      });
 
       const riskRun = await run(["hotspots", root, "--metric", "risk", "--limit", "1", "--json"]);
       expect(riskRun.status).toBe(0);
