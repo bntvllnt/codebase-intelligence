@@ -223,8 +223,11 @@ codebase-intelligence skills upgrade             # replace outdated, unedited co
 codebase-intelligence skills install --scope user --agents claude    # ~/.claude/skills only
 ```
 
-- `status` never changes anything and exits `0` once it has reported (`2` for invalid input, `1` if the shipped skill cannot be read); each non-current copy comes with a `Fix:` command
-  that works as printed. `--json` returns the stable machine shape
+- `status` never changes anything and exits `0` once it has reported (`2` for invalid input, `1` if the shipped skill cannot be read). A missing or outdated copy this CLI may write comes with a `Fix:` command that works
+  as printed; when there is none, there is nothing to run. Edited and newer copies are kept, and
+  what only a person can resolve (a link, an install a skills lock owns, a path that cannot be
+  printed as typed) is a `Review:` line (`manualReview`) with no command; no command is ever
+  built from a skills lock. `--json` returns the stable machine shape
   ([docs/cli-reference.md](docs/cli-reference.md#skills)).
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
   content, not version stamps: a copy with the same content under another stamp (a repo
