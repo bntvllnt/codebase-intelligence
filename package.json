@@ -8,7 +8,7 @@
   "type": "module",
   "main": "dist/cli.js",
   "bin": {
-    "codebase-intelligence": "dist/cli.js"
+    "codebase-intelligence": "dist/bin.js"
   },
   "packageManager": "pnpm@10.28.2",
   "scripts": {

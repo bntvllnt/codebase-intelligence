@@ -16,7 +16,6 @@ import { Command } from "commander";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
-import { startMcpServer } from "./mcp/index.js";
 import { runCi, formatCiResult, type CiFormat, type CiOptions as CiRunOptions } from "./ci/index.js";
 import { parseCountFlag, parseScoreFlag, type FlagParse } from "./cli-args.js";
 import { runDoctor, formatDoctorText, type DoctorAgent, type DoctorProfile } from "./doctor/index.js";
@@ -1510,6 +1509,8 @@ async function runMcpMode(targetPath: string, options: McpOptions): Promise<void
     return;
   }
 
+  // Loaded here, not at the top, so other commands skip the MCP SDK and its JSON Schema validator.
+  const { startMcpServer } = await import("./mcp/index.js");
   try {
     const result = loadCodebaseGraph({
       targetPath,

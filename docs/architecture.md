@@ -78,6 +78,7 @@ src/
   persistence/git-basis.ts <- The git state churn was measured against (shape, off-HEAD digest, problem); read once around the churn read for `ci --history`
   install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets + skill
   server/graph-store.ts <- Global graph state (shared by CLI + MCP)
+  bin.ts               <- Package bin: enables Node's compile cache, then loads cli.ts
   cli.ts               <- Entry point, CLI commands + MCP fallback
 ```
 
