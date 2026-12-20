@@ -589,10 +589,13 @@ describe("installs owned by the skills CLI", () => {
     skillsStatus(shipped, { scope: "project", base: fixture.base, agents: ["agents"], ...extra });
 
   it("finds the lock exactly where the skills CLI writes it", () => {
-    expect(skillsCliLockFile({ scope: "project", base: "/repo" })).toBe(path.join("/repo", "skills-lock.json"));
-    expect(skillsCliLockFile({ scope: "user", base: "/home/me" })).toBe(path.join("/home/me", ".agents", ".skill-lock.json"));
-    expect(skillsCliLockFile({ scope: "user", base: "/home/me", xdgStateHome: "/state" })).toBe(path.join("/state", "skills", ".skill-lock.json"));
-    expect(skillsCliLockFile({ scope: "user", base: "/home/me", xdgStateHome: "" })).toBe(path.join("/home/me", ".agents", ".skill-lock.json"));
+    const repo = path.join(fixture.base, "repo");
+    const userHome = path.join(fixture.base, "user-home");
+    const state = path.join(fixture.base, "state");
+    expect(skillsCliLockFile({ scope: "project", base: repo })).toBe(path.join(repo, "skills-lock.json"));
+    expect(skillsCliLockFile({ scope: "user", base: userHome })).toBe(path.join(userHome, ".agents", ".skill-lock.json"));
+    expect(skillsCliLockFile({ scope: "user", base: userHome, xdgStateHome: state })).toBe(path.join(state, "skills", ".skill-lock.json"));
+    expect(skillsCliLockFile({ scope: "user", base: userHome, xdgStateHome: "" })).toBe(path.join(userHome, ".agents", ".skill-lock.json"));
   });
 
   it("reads the source facts from the lock entry", () => {
