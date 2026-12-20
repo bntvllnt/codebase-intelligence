@@ -98,7 +98,7 @@ describe("operation registry", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error).toContain("Invalid enum value");
+      expect(result.error).toContain("Invalid option: expected one of");
     }
   });
 
