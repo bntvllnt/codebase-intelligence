@@ -72,7 +72,7 @@ Architectural force analysis — module health, misplaced files, bridge files.
 Find unused exports across the codebase.
 
 **Input:** `{ module?: string, limit?: number }` (default limit: 20)
-**Returns:** totalDeadExports, files (with path, module, deadExports[], totalExports, confidence, package-entrypoint metadata), summary
+**Returns:** totalDeadExports and totalFiles (every matching file, before `limit`), shownDeadExports (in the returned files), files (with path, module, deadExports[], totalExports, confidence, package-entrypoint metadata), summary. `limit` caps the number of files returned; when it hides files, the summary says how many exports and files are shown.
 
 Package public entrypoints from `exports`, `main`, `types`, and `bin` are reported as low confidence because external consumers may use them.
 

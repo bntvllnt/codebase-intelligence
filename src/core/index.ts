@@ -666,7 +666,12 @@ export function computeForces(
 // ── Dead Exports ────────────────────────────────────────────
 
 export interface DeadExportsResult {
+  /** Unused exports across every matching file, before `limit` applies. */
   totalDeadExports: number;
+  /** Files with unused exports, before `limit` applies. */
+  totalFiles: number;
+  /** Unused exports in the files returned, after `limit` applies. */
+  shownDeadExports: number;
   files: Array<{
     path: string;
     module: string;
@@ -707,14 +712,24 @@ export function computeDeadExports(
   deadFiles.sort((a, b) => confidenceSortValue(b.confidence) - confidenceSortValue(a.confidence) || b.deadExports.length - a.deadExports.length);
   const totalDead = deadFiles.reduce((sum, f) => sum + f.deadExports.length, 0);
   const sorted = deadFiles.slice(0, maxResults);
+  const shownDead = sorted.reduce((sum, f) => sum + f.deadExports.length, 0);
 
   return {
     totalDeadExports: totalDead,
+    totalFiles: deadFiles.length,
+    shownDeadExports: shownDead,
     files: sorted,
-    summary: totalDead > 0
-      ? `${totalDead} unused exports across ${sorted.length} files. Consider removing to reduce API surface.`
-      : "No dead exports found.",
+    summary: deadExportsSummary(totalDead, deadFiles.length, shownDead, sorted.length),
   };
+}
+
+function deadExportsSummary(totalDead: number, totalFiles: number, shownDead: number, shownFiles: number): string {
+  if (totalDead === 0) return "No dead exports found.";
+  const scope = `${String(totalDead)} unused exports across ${String(totalFiles)} files`;
+  const shown = shownFiles < totalFiles
+    ? `; showing ${String(shownDead)} in the first ${String(shownFiles)} ${shownFiles === 1 ? "file" : "files"} (raise the limit to see the rest)`
+    : "";
+  return `${scope}${shown}. Consider removing to reduce API surface.`;
 }
 
 function confidenceSortValue(confidence: OpportunityConfidence): number {

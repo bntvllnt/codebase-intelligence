@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`dead-exports --limit` reports true totals.** With `--limit 1` the summary said
+  "118 unused exports across 1 files": the export count covered every file while
+  the file count covered only the files shown. The summary now gives both totals
+  and, when files are hidden, how many exports and files are shown. JSON and the
+  MCP `find_dead_exports` result add `totalFiles` and `shownDeadExports`.
 - **`detect_changes` no-git errors no longer leak raw `git diff` usage output.**
   The command now suppresses git stderr and returns the structured
   `Git not available or not in a git repository` error with recovery steps.
