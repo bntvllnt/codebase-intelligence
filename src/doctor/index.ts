@@ -75,7 +75,12 @@ interface SkillEnvironment {
 }
 
 function isUsableSkill(target: SkillTargetStatus): boolean {
-  return target.state === "current" || target.state === "customized" || (target.state === "symlink" && target.entry?.kind === "symlink");
+  return (
+    target.state === "current" ||
+    target.state === "newer" ||
+    target.state === "customized" ||
+    (target.state === "symlink" && target.entry?.kind === "symlink")
+  );
 }
 
 function needsSkillFix(target: SkillTargetStatus): boolean {

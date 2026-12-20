@@ -1361,6 +1361,8 @@ function skillNote(target: SkillTargetStatus, shippedVersion: string): string {
   switch (target.state) {
     case "outdated":
       return `  (installed ${target.installedVersion ?? "unversioned"}, shipped ${shippedVersion})`;
+    case "newer":
+      return `  (installed ${target.installedVersion ?? "unversioned"} is newer than this CLI's ${shippedVersion}; left alone, \`skills upgrade --force\` replaces it)`;
     case "customized":
       return "  (edited locally; `skills upgrade --force` replaces it)";
     default:
@@ -1434,16 +1436,18 @@ Targets (<base> is the project root or your home):
   Cursor, Gemini CLI and GitHub Copilot their own user folders; install there with: npx skills add -g
 
 Actions:
-  status    Report each target: missing, current, outdated, customized, symlink, blocked. Always exits 0.
+  status    Report each target: missing, current, outdated, newer, customized, symlink, blocked. Always exits 0.
   install   Write missing skills. Existing files are never changed.
-  upgrade   Replace outdated, unmodified skills. Edited files need --force.
+  upgrade   Replace outdated, unmodified skills. Edited files and copies newer than this CLI need --force.
 
 Safety:
   A link or unexpected file anywhere on the target path is reported and never written through.
   An install owned by the skills CLI (npx skills; its lock file lists this skill) is left to it:
   status prints its update command, and only upgrade --force rewrites it.
   A copy is current when its content matches this CLI's, whatever version stamp it carries.
-  An untouched copy with different content is outdated, in either direction.
+  An untouched copy with different content is outdated, or newer when its version is provably
+  higher than this CLI's (a higher x.y.z, or a release of the same x.y.z as a canary); newer
+  copies are never downgraded without --force. Two canaries have no order and stay outdated.
 
 Examples:
   codebase-intelligence skills status --json

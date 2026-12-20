@@ -3,7 +3,7 @@ name: codebase-intelligence
 description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
 metadata:
   version: "3.0.0-canary.0"
-  content-sha256: "a1f8f987975cd442e7204304065edceef9147b494374aea0dee6063d885c155f"
+  content-sha256: "b21121bb0684c4d38c0a876f77063ea8dbfbd81ad16169e19954972111007a8d"
 ---
 
 # Codebase Intelligence
@@ -61,15 +61,17 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
 ## Keep this skill current
 
 - `codebase-intelligence skills status --json` shows each target as `missing`, `current`,
-  `outdated`, `customized`, `symlink`, or `blocked`, plus `managedBy` and `fixes`. `fixes`
+  `outdated`, `newer`, `customized`, `symlink`, or `blocked`, plus `managedBy` and `fixes`. `fixes`
   are commands that work as printed from where you ran status: run them, do not invent paths.
 - `outdated`: `codebase-intelligence skills upgrade`, or without a global install
   `npx codebase-intelligence@canary skills upgrade`. `missing`: `skills install`.
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
   content, not version stamps: a copy with the same content under another stamp (a repo
-  checkout, a canary, a release) is `current`. Canary versions (`3.0.0-canary.<sha>`) have no
-  order, so an untouched copy with different content is outdated in either direction, and
-  `upgrade` aligns it with the CLI you ran. Run `@canary` for the newest.
+  checkout, a canary, a release) is `current`. An untouched copy with different content is
+  `outdated` and `upgrade` aligns it with the CLI you ran, unless its version is provably
+  higher: that is `newer` and is kept (never downgrade it without the user's say-so). Canary
+  versions (`3.0.0-canary.<sha>`) have no order, so two canaries stay `outdated`. Run `@canary`
+  for the newest.
 - Edited copies (`customized`) are kept and links (`symlink`) are never written through.
   Never pass `--force` without the user's say-so.
 - Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy` and its

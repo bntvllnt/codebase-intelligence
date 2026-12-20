@@ -19,6 +19,8 @@ export const cli = path.join(repoRoot, "dist", "cli.js");
 export const shipped = loadShippedSkill();
 export const older = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1");
 export const olderRelease = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.9.0");
+export const newer = stampSkill(shipped.content.replace("## Rules", "## Newer Rules"), "99.0.0");
+export const otherCanary = stampSkill(shipped.content.replace("## Rules", "## Other Canary Rules"), "3.0.0-canary.zzzzzzz");
 export const customized = `${shipped.content}\nTeam rule: ask before refactoring.\n`;
 export const legacy = fs.readFileSync(path.join(repoRoot, "tests", "skill-fixtures", "legacy-SKILL.md"), "utf-8");
 

@@ -434,13 +434,14 @@ the other `init` agents have no skill directory and are rejected.
 |---|---|
 | `status` | Read-only. Reports one state per target, plus the exact fix command. Exits `0` unless the input is invalid (`2`). |
 | `install` | Writes missing targets. Idempotent: a second run reports `unchanged` and leaves the files byte-identical. Never changes an existing file. |
-| `upgrade` | Replaces `outdated` targets. `customized` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. |
+| `upgrade` | Replaces `outdated` targets. `customized` and `newer` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. |
 
 | State | Meaning |
 |---|---|
 | `missing` | No `SKILL.md` at the target. |
 | `current` | Matches the shipped skill. |
-| `outdated` | An unedited copy whose content differs from the shipped one, in either direction, or an unedited copy written by an earlier release. Safe to replace. |
+| `outdated` | An unedited copy whose content differs from the shipped one and is older or cannot be ordered against it, or an unedited copy written by an earlier release. Safe to replace. |
+| `newer` | An unedited copy whose content differs and whose version is provably higher than this CLI's. Left alone (no doctor warning, no fix); `upgrade --force` replaces it, which downgrades it. |
 | `customized` | Edited, or not recognisable as an untouched copy of any release. Replaced only by `upgrade --force`. |
 | `symlink` | A link on the path: the `codebase-intelligence` directory, its `SKILL.md`, or a parent directory (`.agents`, `.claude`, `skills`). Never followed or replaced, with or without `--force`; the link target is not touched. A link whose destination is gone is reported as `dangling-symlink`. |
 | `blocked` | A non-directory is in the way, or the file cannot be read. Left alone. |
@@ -458,15 +459,29 @@ not version order:
 |---|---|
 | Identical bytes | `current` |
 | Same body hash as the shipped skill, under any `metadata.version` (a repo checkout, a canary, a release) | `current` |
-| Its own marker matches its content (an untouched copy), but the body differs from the shipped one, older or newer | `outdated` |
+| Its own marker matches its content (an untouched copy), the body differs, and its version is provably higher than the CLI's | `newer` |
+| Its own marker matches its content (an untouched copy), the body differs, and its version is lower, the same, or cannot be ordered | `outdated` |
 | Unmarked text written by earlier releases (known hash) | `outdated` |
 | Marker present, but the content no longer hashes to it | `customized` |
 
 The version stamp alone never makes a copy outdated: the skills CLI can install the repository's
 file (stamped `3.0.0-canary.0`) and a published CLI (stamped `3.0.0-canary.<sha>`) still reports
-it `current`. Canary versions have no order, so when the body does differ `upgrade` aligns the
-copy with the CLI you run: a stable CLI replaces an untouched canary copy, and the canary CLI
-replaces an untouched stable one. After editing `SKILL.md` or bumping the version, run
+it `current`.
+
+**Version order.** Only two things order two versions reliably, and only then is a copy `newer`:
+
+| Copy vs CLI | Order |
+|---|---|
+| Higher `major.minor.patch` (`3.1.0` vs `3.0.0-canary.<sha>`, `4.0.0-canary.<sha>` vs `3.0.0`) | copy is newer |
+| The release of the same `major.minor.patch` against a prerelease (`3.0.0` vs `3.0.0-canary.<sha>`) | the release is newer, as in semver |
+| Two prereleases of one version (`3.0.0-canary.aaaaaaa` vs `3.0.0-canary.zzzzzzz`) | no order: canary suffixes are commit SHAs |
+| A version that is not `x.y.z[-pre][+build]` | no order |
+
+When a version cannot be ordered, the copy is treated as "differs" (`outdated`), never as newer,
+and `upgrade` aligns it with the CLI you run, so a canary CLI replaces an untouched copy from
+another canary. Two teammates on different canaries with different skill content can therefore
+still replace each other's committed copy; two on different release versions cannot, because
+`upgrade` never lowers a `newer` copy. After editing `SKILL.md` or bumping the version, run
 `pnpm skill:stamp`; the publish workflow stamps the canary version the same way.
 
 **Installs owned by the `skills` CLI.** [`skills`](https://github.com/vercel-labs/skills)
@@ -518,7 +533,7 @@ customized copies, live links and blocked entries get no command because only yo
       "entry": null
     }
   ],
-  "summary": { "missing": 1, "current": 0, "outdated": 0, "customized": 0, "symlink": 0, "blocked": 0 },
+  "summary": { "missing": 1, "current": 0, "outdated": 0, "newer": 0, "customized": 0, "symlink": 0, "blocked": 0 },
   "managedBy": null,
   "lockProblem": null,
   "fixes": ["codebase-intelligence skills install --scope project --agents agents"]
@@ -531,7 +546,7 @@ customized copies, live links and blocked entries get no command because only yo
 - `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
 - `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
 - `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
-- `install` and `upgrade` add `action` to every target (`created`, `updated`, `unchanged`, `skipped`) and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` without `--force`, `symlink`, `blocked`, managed). `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`) instead of states.
+- `install` and `upgrade` add `action` to every target (`created`, `updated`, `unchanged`, `skipped`) and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` or `newer` without `--force`, `symlink`, `blocked`, managed). `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`) instead of states.
 - Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading or writing prints `Error: <message>` and exits `1`.
 
 ```bash

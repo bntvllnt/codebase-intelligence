@@ -217,7 +217,7 @@ your home directory unless you pass `--scope user`. A Git repository rooted at y
 directory (a dotfiles repo) does not count as the project.
 
 ```bash
-codebase-intelligence skills status              # missing / current / outdated / customized / symlink / blocked
+codebase-intelligence skills status              # missing / current / outdated / newer / customized / symlink / blocked
 codebase-intelligence skills install             # write missing skills (project scope)
 codebase-intelligence skills upgrade             # replace outdated, unedited copies
 codebase-intelligence skills install --scope user --agents claude    # ~/.claude/skills only
@@ -229,8 +229,11 @@ codebase-intelligence skills install --scope user --agents claude    # ~/.claude
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
   content, not version stamps: a copy with the same content under another stamp (a repo
   checkout, a canary, a release) is `current`. An untouched copy with different content is
-  `outdated` in either direction, so a canary and a stable build can each upgrade the other.
-  `upgrade` aligns it with the CLI you run.
+  `outdated`, so a canary and a stable build can each upgrade the other, unless its version is
+  provably higher than the CLI's: then it is `newer` and `upgrade` keeps it, so teammates on
+  different CLI versions do not flip a committed file. Only a higher `x.y.z`, or a release of
+  the same `x.y.z` as a canary (`3.0.0` is newer than `3.0.0-canary.<sha>`), orders two
+  versions. Two canaries carry commit SHAs, have no order, and stay `outdated`.
 - `upgrade` keeps files you edited unless you pass `--force`. It never writes through a symlink
   or a symlinked parent directory; those are reported and skipped.
 - `codebase-intelligence doctor` warns when the skill is outdated, dangling or installed nowhere.

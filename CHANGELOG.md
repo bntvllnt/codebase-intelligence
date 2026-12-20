@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     content under another version stamp is `current`, so a copy the Vercel `skills` CLI
     installed from the repository is not flagged by a release build. Edited copies stay
     `customized`; copies written by earlier releases are recognised and upgraded.
+  - A copy whose version is provably higher than the CLI's (a higher `x.y.z`, or the release
+    of the same `x.y.z` as a canary) reports `newer`: no `doctor` warning, and `upgrade` keeps
+    it unless `--force`, so teammates on different CLI versions do not flip a committed file.
+    Two canaries carry commit SHAs, have no order, and stay `outdated`.
   - Installs made with the Vercel `skills` CLI are detected from its lock files
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
     reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and

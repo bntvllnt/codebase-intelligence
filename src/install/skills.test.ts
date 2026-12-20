@@ -446,6 +446,65 @@ describe("content rule across version stamps", () => {
     expect(stateWith(a)).toBe("customized");
     expect(upgradeWith(a)).toBe("skipped");
   });
+
+  describe("a copy written by a newer CLI", () => {
+    const cliAt = (version: string): ShippedSkill => {
+      const file = path.join(fixture.base, `cli-${version}.md`);
+      fs.writeFileSync(file, stampSkill(current.content, version), "utf-8");
+      return loadShippedSkill(file);
+    };
+    const copyAt = (version: string, edit = (text: string): string => text.replace("## Rules", "## Other Rules")): string =>
+      stampSkill(edit(current.content), version);
+    const applyWith = (cli: ShippedSkill, force: boolean): string =>
+      applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force }).targets[0].action;
+
+    it.each([
+      ["3.0.0-canary.aaaaaaa", "3.1.0", "newer"],
+      ["3.0.0-canary.aaaaaaa", "3.0.0", "newer"],
+      ["3.0.0-canary.aaaaaaa", "4.0.0-canary.bbbbbbb", "newer"],
+      ["3.0.0", "3.0.1", "newer"],
+      ["3.0.0-canary.aaaaaaa", "2.9.9", "outdated"],
+      ["3.0.0-canary.aaaaaaa", "3.0.0-canary.zzzzzzz", "outdated"],
+      ["3.0.0", "3.0.0-canary.zzzzzzz", "outdated"],
+      ["3.0.0", "3.0.0", "outdated"],
+      ["3.1.0", "3.0.9", "outdated"],
+      ["3.0.0", "not-a-version", "outdated"],
+      ["not-a-version", "3.1.0", "outdated"],
+    ])("with the CLI at %s, a copy at %s with other content is %s", (cliVersion, copyVersion, expected) => {
+      install(copyAt(copyVersion));
+      expect(stateWith(cliAt(cliVersion))).toBe(expected);
+    });
+
+    it("is never newer when the content is the same: that is current", () => {
+      install(stampSkill(current.content, "9.9.9"));
+      expect(stateWith(cliAt("3.0.0"))).toBe("current");
+    });
+
+    it("stays customized once edited, whatever its version", () => {
+      install(`${copyAt("9.9.9")}\nlocal rule\n`);
+      expect(stateWith(cliAt("3.0.0"))).toBe("customized");
+    });
+
+    it("is skipped by upgrade, untouched by install, and replaced only with force", () => {
+      const copy = copyAt("3.1.0");
+      install(copy);
+      const cli = cliAt("3.0.0-canary.aaaaaaa");
+      const mtime = fs.statSync(skillFile()).mtimeMs;
+
+      expect(applyWith(cli, false)).toBe("skipped");
+      expect(fs.readFileSync(skillFile(), "utf-8")).toBe(copy);
+      expect(fs.statSync(skillFile()).mtimeMs).toBe(mtime);
+      expect(skillsStatus(cli, { scope: "project", base: fixture.base, agents: ["agents"] }).fixes).toEqual([]);
+
+      expect(applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: false, force: false }).targets[0].action).toBe(
+        "unchanged",
+      );
+      expect(fs.readFileSync(skillFile(), "utf-8")).toBe(copy);
+
+      expect(applyWith(cli, true)).toBe("updated");
+      expect(fs.readFileSync(skillFile(), "utf-8")).toBe(cli.content);
+    });
+  });
 });
 
 describe("agent selection and write safety", () => {

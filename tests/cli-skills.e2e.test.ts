@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { snapshotRealHome, type HomeSnapshot } from "./helpers/home-guard.js";
-import { cli, customized, older, olderRelease, repoRoot, run, runJson, shipped, type RunResult } from "./helpers/skills-cli.js";
+import { cli, customized, newer, older, olderRelease, otherCanary, repoRoot, run, runJson, shipped, type RunResult } from "./helpers/skills-cli.js";
 
 /**
  * End-to-end tests for `skills status|install|upgrade`, `doctor`'s skill check
@@ -67,7 +67,7 @@ describe("skills command (e2e)", () => {
         "npx skills add -g",
         "An install owned by the skills CLI",
         "A copy is current when its content matches this CLI's, whatever version stamp it carries.",
-        "An untouched copy with different content is outdated, in either direction.",
+        "An untouched copy with different content is outdated, or newer when its version is provably",
         "codebase-intelligence skills upgrade --scope user --agents claude",
       ]) {
         expect(stdout).toContain(text);
@@ -91,7 +91,7 @@ describe("skills command (e2e)", () => {
         { agent: "agents", path: projectSkill(".agents"), state: "missing", installedVersion: null, entry: null },
         { agent: "claude", path: projectSkill(".claude"), state: "missing", installedVersion: null, entry: null },
       ]);
-      expect(json.summary).toEqual({ missing: 2, current: 0, outdated: 0, customized: 0, symlink: 0, blocked: 0 });
+      expect(json.summary).toEqual({ missing: 2, current: 0, outdated: 0, newer: 0, customized: 0, symlink: 0, blocked: 0 });
       expect(json.managedBy).toBeNull();
       expect(json.fixes).toEqual(["codebase-intelligence skills install --scope project --agents agents,claude"]);
     });
@@ -312,6 +312,57 @@ describe("skills command (e2e)", () => {
       expect(fs.lstatSync(projectSkill(".claude")).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(path.join(outside, "SKILL.md"), "utf-8")).toBe(older);
       expect(fs.readFileSync(path.join(outside, "SKILL-claude.md"), "utf-8")).toBe(older);
+    });
+  });
+
+  describe("a copy written by a newer CLI", () => {
+    const doctorSkill = (): { level: string; evidence: string[]; fix?: string } => {
+      const res = run(["doctor", project, "--json"], project, home);
+      const parsed: { checks: Array<{ id: string; level: string; evidence: string[]; fix?: string }> } = JSON.parse(res.stdout);
+      const check = parsed.checks.find((c) => c.id === "agent.skill");
+      if (!check) throw new Error(`agent.skill check missing: ${res.stdout}`);
+      return check;
+    };
+
+    it("is reported as newer, with no fix and no doctor warning", () => {
+      put(projectSkill(".agents"), newer);
+      const { json } = runJson(["skills", "status", "--agents", "agents"], project, home);
+      expect(json.targets[0]).toMatchObject({ state: "newer", installedVersion: "99.0.0" });
+      expect(json.summary.newer).toBe(1);
+      expect(json.fixes).toEqual([]);
+      expect(run(["skills", "status", "--agents", "agents"], project, home).stdout).toContain("newer than this CLI's");
+
+      const check = doctorSkill();
+      expect(check.level).toBe("pass");
+      expect(check.evidence).toContain("project/agents: newer (99.0.0)");
+    });
+
+    it("is kept by upgrade, and replaced only by upgrade --force", () => {
+      put(projectSkill(".agents"), newer);
+      const kept = runJson(["skills", "upgrade", "--agents", "agents"], project, home).json;
+      expect(kept.targets[0]).toMatchObject({ state: "newer", action: "skipped" });
+      expect(fs.readFileSync(projectSkill(".agents"), "utf-8")).toBe(newer);
+
+      const forced = runJson(["skills", "upgrade", "--agents", "agents", "--force"], project, home).json;
+      expect(forced.targets[0]).toMatchObject({ state: "current", action: "updated" });
+      expect(fs.readFileSync(projectSkill(".agents"), "utf-8")).toBe(shipped.content);
+    });
+
+    it("is untouched by install", () => {
+      put(projectSkill(".agents"), newer);
+      const { json } = runJson(["skills", "install", "--agents", "agents"], project, home);
+      expect(json.targets[0]).toMatchObject({ state: "newer", action: "unchanged" });
+      expect(fs.readFileSync(projectSkill(".agents"), "utf-8")).toBe(newer);
+    });
+
+    it("does not change what happens to an older copy or to a canary that cannot be ordered", () => {
+      put(projectSkill(".agents"), older);
+      put(projectSkill(".claude"), otherCanary);
+      const { json } = runJson(["skills", "upgrade"], project, home);
+      expect(json.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
+        ["agents", "updated", "current"],
+        ["claude", "updated", "current"],
+      ]);
     });
   });
 

@@ -39,12 +39,20 @@ import type {
 // one whose recomputed hash equals its own marker (or the hash of the
 // pre-marker legacy text). Against the file this CLI ships:
 //   - same bytes, or same canonical hash          -> current, under any stamp
-//   - any other untouched copy                    -> outdated, whether it is
-//     an older or a newer release; `upgrade` aligns the install with the CLI
-//     you run (run `npx codebase-intelligence@canary skills upgrade` for the
-//     newest)
+//   - an untouched copy with other content whose version is provably newer
+//     than this CLI's                              -> newer, never downgraded
+//     without `--force`, so teammates on different CLI versions do not flip a
+//     committed file back and forth
+//   - any other untouched copy                    -> outdated; `upgrade`
+//     aligns the install with the CLI you run (run
+//     `npx codebase-intelligence@canary skills upgrade` for the newest)
 //   - a hash mismatch means someone edited it     -> customized, never
 //     overwritten without `--force`
+// Only a higher major.minor.patch, or a release against a prerelease of the
+// same major.minor.patch, orders two versions reliably. Two canaries of one
+// version carry commit SHAs and have no order, as does anything that is not
+// semver; those are never "newer", so they stay outdated and `upgrade` aligns
+// them.
 //
 // Write safety. Every path from the base to SKILL.md is checked with lstat
 // before anything is written. A link, a dangling link or an unexpected file
@@ -238,16 +246,38 @@ function statOrNull(target: string): fs.Stats | null {
   }
 }
 
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Is `copy` provably newer than `cli`? Only three things order two versions
+ * reliably: a higher major.minor.patch, or the release of the same
+ * major.minor.patch against one of its prereleases (3.0.0 is newer than
+ * 3.0.0-canary.x). Two prereleases of one version (canary SHAs) have no order,
+ * nor does anything that is not a semver string, so neither is ever newer.
+ */
+function isProvablyNewer(copy: string | null, cli: string): boolean {
+  const a = copy === null ? null : SEMVER.exec(copy);
+  const b = SEMVER.exec(cli);
+  if (a === null || b === null) return false;
+  for (const index of [1, 2, 3]) {
+    const left = Number(a[index]);
+    const right = Number(b[index]);
+    if (left !== right) return left > right;
+  }
+  return !a[4] && Boolean(b[4]);
+}
+
 function classifyContent(
   shipped: ShippedSkill,
   content: string,
-): { state: "current" | "outdated" | "customized"; version: string | null } {
+): { state: "current" | "outdated" | "newer" | "customized"; version: string | null } {
   if (content === shipped.content) return { state: "current", version: shipped.version };
 
   const facts = readSkillFacts(content);
   if (facts.canonicalSha256 === shipped.sha256) return { state: "current", version: facts.version };
   const untouched = facts.embeddedSha256 === facts.canonicalSha256 || LEGACY_SKILL_SHA256.includes(facts.canonicalSha256);
-  return { state: untouched ? "outdated" : "customized", version: facts.version };
+  if (!untouched) return { state: "customized", version: facts.version };
+  return { state: isProvablyNewer(facts.version, shipped.version) ? "newer" : "outdated", version: facts.version };
 }
 
 function linkKind(link: string, file: string): SkillEntryKind {
@@ -393,7 +423,7 @@ function targetStatus(item: TargetInspection): SkillTargetStatus {
 }
 
 function countStates(targets: readonly SkillTargetStatus[]): Record<SkillState, number> {
-  const counts: Record<SkillState, number> = { missing: 0, current: 0, outdated: 0, customized: 0, symlink: 0, blocked: 0 };
+  const counts: Record<SkillState, number> = { missing: 0, current: 0, outdated: 0, newer: 0, customized: 0, symlink: 0, blocked: 0 };
   for (const target of targets) counts[target.state] += 1;
   return counts;
 }
@@ -585,6 +615,7 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
     case "outdated":
       return options.update ? write("updated") : done("unchanged");
     case "customized":
+    case "newer":
       if (!options.update) return done("unchanged");
       return options.force ? write("updated") : done("skipped");
     case "current":

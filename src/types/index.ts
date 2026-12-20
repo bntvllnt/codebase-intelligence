@@ -494,7 +494,7 @@ export interface CheckResult {
 
 export type SkillAgentId = "agents" | "claude";
 export type SkillScope = "project" | "user";
-export type SkillState = "missing" | "current" | "outdated" | "customized" | "symlink" | "blocked";
+export type SkillState = "missing" | "current" | "outdated" | "newer" | "customized" | "symlink" | "blocked";
 export type SkillAction = "created" | "updated" | "unchanged" | "skipped";
 
 export interface ShippedSkill {
