@@ -388,7 +388,7 @@ Module architecture. Input: `{ depth?: number }`. Returns: modules with metrics,
 Architectural force analysis. Input: `{ cohesionThreshold?, tensionThreshold?, escapeThreshold? }`. Returns: cohesion verdicts, tension files, bridge files, extraction candidates.
 
 ## 7. find_dead_exports
-Unused exports. Input: `{ module?: string, limit?: number }`. Returns: files with dead exports plus confidence. Package public entrypoints from `exports`, `main`, `types`, and `bin` are low confidence because external consumers may use them.
+Unused exports. Input: `{ module?: string, limit?: number }`. Returns: files with dead exports plus confidence, `totalDeadExports` and `totalFiles` across all files with unused exports in scope, and `shownDeadExports` in the files returned. `limit` caps files, not exports. Package public entrypoints from `exports`, `main`, `types`, and `bin` are low confidence because external consumers may use them.
 
 ## 8. find_opportunities
 Rank code quality and refactoring opportunities. Input: `{ limit?: number }`. Returns: ranked opportunities with priority, confidence, evidence, and suggested commands.
@@ -664,7 +664,7 @@ Keep analysis warm while editing; use `--once` for CI-safe readiness snapshots.
 ```bash
 codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on error|warn|never] [--min-score <n>] [--max-new <n>] [--baseline <path>] [--format <fmt>] [--output <path>] [--comment markdown] [--summary] [--production] [--changed-since <ref>] [--diff-file <path>] [--changed-workspaces] [--history] [--json] [--force]
 ```
-One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact.
+One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. `--min-score` takes a decimal from 0 to 100 (optional sign and fraction, such as `72.5` or `+90`) and `--max-new` takes digits only (`+1` is rejected); anything else exits 2. The overall verdict is fail when any gate fails, and every format reports that same verdict as the exit code (codeclimate has no verdict field; use the exit code). A `--baseline` drops known findings before `ci.failOn` and `ci.maxWarnings` are applied. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact.
 
 ### doctor
 ```bash

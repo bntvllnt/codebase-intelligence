@@ -490,6 +490,7 @@ export interface CheckResult {
   summary: CheckSummary;
   verdict: Verdict;
   configPath: string | null;
+  baselineIgnored?: number;
 }
 
 export type SkillAgentId = "agents" | "claude";
