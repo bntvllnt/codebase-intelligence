@@ -53,7 +53,7 @@ Add `--json` for machine-readable output. All commands auto-cache the index.
 The skill ships at `skills/codebase-intelligence/SKILL.md` and is installed by the CLI:
 
 ```bash
-codebase-intelligence skills status --json   # missing | current | outdated | customized | symlink | blocked
+codebase-intelligence skills status --json   # missing | current | outdated | newer | customized | symlink | blocked
 codebase-intelligence skills install         # .agents/skills + .claude/skills (--scope user: ~/.agents/skills (Codex) + ~/.claude/skills)
 codebase-intelligence skills upgrade         # replace outdated, unedited copies (--force for edited)
 ```
