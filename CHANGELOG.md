@@ -40,6 +40,98 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The agent skill now ships in the package and the CLI manages it.**
+  `skills/codebase-intelligence/SKILL.md` is the single copy (the embedded duplicate
+  is gone) and is in the npm `files`. New `skills status|install|upgrade` (with `--json`,
+  `--scope project|user`, `--agents agents,claude`) detects missing, current, outdated,
+  customized, symlinked and blocked skills in `.agents/skills` and `.claude/skills`, never
+  overwrites edited files without `--force`, and never writes through a link: every directory
+  on the way to `SKILL.md` is checked, links (including symlinked or dangling parents) are
+  reported and skipped, and replacements are written to a temp file and renamed. `doctor`
+  gains an `agent.skill` check, and `init --skill` uses the same engine.
+  - The scope is `project` unless you pass `--scope user`; outside a Git repository the path
+    you give is the project root, so a non-Git directory is never silently written to the
+    home directory. User scope writes only `~/.agents/skills` (Codex) and `~/.claude/skills`
+    (Claude Code).
+  - "Outdated" means an untouched copy's content differs from the CLI you run, in either
+    direction, so a stable and a canary build can each align an untouched copy. The same
+    content under another version stamp is `current`, so a copy the Vercel `skills` CLI
+    installed from the repository is not flagged by a release build. Edited copies stay
+    `customized`; copies written by earlier releases are recognised and upgraded.
+  - A copy whose version is provably higher than the CLI's (a higher `x.y.z`, or the release
+    of the same `x.y.z` as a canary) reports `newer`: no `doctor` warning, and `upgrade` keeps
+    it unless `--force`, so teammates on different CLI versions do not flip a committed file.
+    Two canaries carry commit SHAs, have no order, and stay `outdated`.
+  - Installs made with the Vercel `skills` CLI are detected from its lock files
+    (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
+    reported as `managedBy`, and left alone; `status` prints the `npx skills …` command only
+    for an outdated copy the user lock owns (see below), and only `upgrade --force` rewrites them.
+  - Which locks apply follows the directory of the copy, not the scope: under the home
+    directory (compared by real path) every command, in either scope, reads
+    `<home>/skills-lock.json`, the user lock the skills CLI reads in this environment and the
+    default `~/.agents/.skill-lock.json`, so a project rooted at `HOME` and the global install
+    protect each other's copies in `status`, `install`, `upgrade`, `init --skill` and `doctor`,
+    even when `XDG_STATE_HOME` hides the default lock from the skills CLI. A path that reaches the
+    same file as another (a link, or a hard link) counts once. A project rooted elsewhere reads
+    its own lock only.
+  - A user lock that lists the skill but is not the one the skills CLI reads is `managedBy`
+    with no command: `fixes` is empty and `manualReview` says to run the skills CLI with
+    `XDG_STATE_HOME` unset. A relative `XDG_STATE_HOME` is ambiguous (the XDG rule calls it
+    invalid, the skills CLI reads it from its own folder), so a user lock that lists the skill
+    behind it is reported as `lockProblem` and nothing is written.
+  - Locks fail closed: only a missing lock means "not managed". A lock that cannot be read, is
+    not valid JSON or a JSON object, has no `skills` map (`{"version":2}`, `{}`), is a link to a
+    file that does not exist, or lists the skill as something other than an object, and two
+    locks that both list the skill, are reported as `lockProblem`; `install` and `upgrade` skip
+    every write, `fixes` is empty, the problem is the first `manualReview` entry, and only
+    `upgrade --force` overrides it. A valid empty map, other skills only and a missing file
+    stay "not managed".
+  - No printed command is built from what a lock says, and nothing is run on the strength of a
+    repository file. A project `skills-lock.json` is part of the repository, so an install it owns
+    always gets a `manualReview` item that shows the recorded source as quoted data, never
+    `npx skills update`, `install` or `sync`, even when every copy is missing and whichever scope
+    you ran in. The user lock is the person's own: when it is the lock the skills CLI reads and
+    records a `github`, `gitlab` or `git` source with a `skillPath` (`managedBy.updatable`),
+    an outdated copy gets the fixed `npx skills update codebase-intelligence --global --yes`. A
+    `local` or `node_modules` source, a `well-known` or `download` source, a source without
+    `skillPath`, a missing copy and a lock the skills CLI does not read stay a `manualReview`
+    item. An unmanaged copy keeps the ordinary `skills install|upgrade` command.
+  - Text a repository controls is shown as quoted data. In the text output of `skills`,
+    `init --skill` and `doctor`, a link destination, a lock's recorded source and the version a
+    copy carries are each printed as one JSON string literal, cut at 200 characters, with
+    terminal-active characters (escape sequences, line and paragraph separators, bidirectional
+    controls, the byte order mark) written as `\uXXXX`. A hostile link target can no longer start a
+    forged `Fix:` or `Review:` line, set the window title or reorder the text around it. On top of
+    that, every printed line of `skills`, `init` and `doctor` text writes control, bidirectional
+    and invisible characters (soft hyphen, zero-width, invisible operators, tag characters) as
+    `\uXXXX`, so a project folder whose name holds a newline and `Fix: …` cannot forge a line
+    either; ordinary paths print unchanged. A repair command that would have to name such a
+    folder is not printed (it would name another folder once escaped): `manualReview` says to run
+    `skills status` from the folder itself, where the command needs no path. `--json` keeps the
+    raw value.
+  - `doctor` offers to install missing skill copies only when no copy is outdated and no link is
+    dangling or looping. Such an install left the warning in place, so the fix is then the manual
+    review, or the upgrade command when one can be printed.
+  - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
+    or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
+    and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its
+    error as the reason, and exits 1.
+  - A write that fails (a read-only `.claude` folder, a full disk) no longer aborts `skills
+    install|upgrade` with no output: every target is attempted and reported, the failed one as
+    `action: "failed"` with its `error`, `--json` still prints the object, and the exit code is 1.
+  - `skills status --json` gains `managedBy`, `fixes[]`, `manualReview[]` and a per-target
+    `entry`. Every recommended fix (`status`, `doctor`) is a safe, non-destructive command that
+    runs as printed for the real scope, agents and path on a machine with only `npx`
+    (`npx codebase-intelligence@canary skills install|upgrade …`). No fix removes anything: a
+    dangling link, or one that loops back on itself (new entry kind `symlink-loop`), anywhere on
+    the path, including `.claude`, is listed in `manualReview` and in `doctor`'s evidence for a
+    person to resolve, and `SKILL.md` tells agents to show them to the user and stop.
+  - The canary publish flow stamps the skill with the canary version, and the package-contents
+    check fails when `SKILL.md` is missing. The generated agent block now points to
+    `npx codebase-intelligence@canary`.
+  - The skill also tells agents to pass an explicit `--min-score` to `health` and `ci`, read
+    `feedback.signals`, report static versus Istanbul coverage separately, and not infer rule
+    coverage from exit 0.
 - **MCP contract coverage now exercises the remaining explicit todo stories.**
   Search responses are verified as file-grouped with symbol locations and
   `nextSteps`; `symbol_context` is verified for `AuthService`; `detect_changes`

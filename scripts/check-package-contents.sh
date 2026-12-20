@@ -81,6 +81,14 @@ files_field_regexes() {
   '
 }
 
+ships_skills() {
+  PKG_JSON="$1" node -e '
+    const pkg = require(process.env.PKG_JSON);
+    const entries = Array.isArray(pkg.files) ? pkg.files : [];
+    process.exit(entries.some((e) => typeof e === "string" && /^(\.\/)?skills(\/|$)/.test(e)) ? 0 : 1);
+  '
+}
+
 {
   printf '%s\n' \
     '^package\.json$' \
@@ -153,6 +161,20 @@ if (( denied > 0 || violations > 0 )); then
   exit 1
 fi
 
+SKILL_PATH="skills/codebase-intelligence/SKILL.md"
+requires_skill=0
+if ships_skills "$PKG_DIR/package.json"; then
+  requires_skill=1
+  skill_packed=0
+  for path in "${packed[@]}"; do
+    [[ "$path" == "$SKILL_PATH" ]] && skill_packed=1
+  done
+  if (( skill_packed == 0 )); then
+    echo "FAIL package contents: $SKILL_PATH is missing from the package"
+    exit 1
+  fi
+fi
+
 if ! npm pack --ignore-scripts --pack-destination "$tmp" > "$tmp/pack-name.txt" 2>"$tmp/pack-real.err"; then
   echo "error: npm pack failed" >&2
   exit 1
@@ -169,6 +191,26 @@ tar -xzf "$tarball" -C "$extract"
 scan_root="$extract/package"
 if [[ ! -d "$scan_root" ]]; then
   scan_root="$extract"
+fi
+
+# The packed skill must record the version being published (a canary bumps
+# package.json after the committed file was stamped).
+if (( requires_skill == 1 )); then
+  if ! SCAN_ROOT="$scan_root" SKILL_PATH="$SKILL_PATH" node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const root = process.env.SCAN_ROOT;
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    const text = fs.readFileSync(path.join(root, process.env.SKILL_PATH), "utf8");
+    const match = /^  version: "?([^"\n]*?)"?[ \t]*$/m.exec(text);
+    const found = match ? match[1] : "none";
+    if (found !== pkg.version) {
+      console.error("FAIL package contents: " + process.env.SKILL_PATH + " records version " + found + " but package.json is " + pkg.version + " (run node tools/stamp-skill.mjs)");
+      process.exit(1);
+    }
+  '; then
+    exit 1
+  fi
 fi
 
 mkdir -p "$scan_root/scripts"

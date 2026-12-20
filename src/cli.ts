@@ -10,9 +10,10 @@ process.on("uncaughtException", (err) => {
 });
 
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { createRequire } from "module";
-import { Command } from "commander";
+import { Argument, Command } from "commander";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
@@ -52,10 +53,33 @@ import {
   ALL_AGENT_IDS,
 } from "./install/index.js";
 import { promptSelection } from "./install/prompt.js";
+import {
+  SKILL_AGENT_IDS,
+  applySkills,
+  describeSkillEntry,
+  escapeForTerminal,
+  findRepoRoot,
+  isSkillAgentId,
+  isSkillScope,
+  loadShippedSkill,
+  quoteForDisplay,
+  skillsStatus,
+} from "./install/skills.js";
 import { runCheck, exitCodeFor } from "./rules/check.js";
 import { formatResult, formatSummaryLine } from "./rules/format.js";
 import { ConfigError } from "./config/index.js";
-import type { CacheFacts, CodebaseGraph, OutputFormat } from "./types/index.js";
+import type {
+  CacheFacts,
+  CodebaseGraph,
+  GlobalSkillResult,
+  OutputFormat,
+  SkillAgentId,
+  SkillScope,
+  SkillsApplyReport,
+  SkillsStatusReport,
+  SkillTargetResult,
+  SkillTargetStatus,
+} from "./types/index.js";
 
 // ── Helpers ─────────────────────────────────────────────────
 
@@ -1177,7 +1201,13 @@ program
       process.stderr.write("Error: --agent must be one of: codex, claude, cursor, generic\n");
       process.exit(2);
     }
-    const result = runDoctor(targetPath, { profile, agent });
+    const result = runDoctor(targetPath, {
+      profile,
+      agent,
+      homeDir: os.homedir(),
+      cwd: process.cwd(),
+      xdgStateHome: process.env.XDG_STATE_HOME,
+    });
     if (options.json) outputJson(result);
     else output(formatDoctorText(result));
     if (result.status === "fail") process.exitCode = 1;
@@ -1264,7 +1294,200 @@ program
     }
   });
 
+// ── Subcommand: skills ─────────────────────────────────────
+
+interface SkillsCommandOptions extends CliCommandOptions {
+  scope?: string;
+  agents?: string[];
+}
+
+function collectRepeated(value: string, previous: string[] | undefined): string[] {
+  return [...(previous ?? []), value];
+}
+
+type SkillsAction = "status" | "install" | "upgrade";
+
+function isSkillsAction(value: string): value is SkillsAction {
+  return value === "status" || value === "install" || value === "upgrade";
+}
+
+function skillsUsageError(message: string): never {
+  process.stderr.write(`Error: ${message}\n`);
+  process.exit(2);
+}
+
+/**
+ * `--agents` may be repeated and each value may be a comma list; the result is
+ * their union. An occurrence with no agent in it is an error, never ignored.
+ */
+function parseSkillAgents(values: readonly string[] | undefined): SkillAgentId[] {
+  if (values === undefined) return [...SKILL_AGENT_IDS];
+  const requested = values.flatMap((value) => {
+    const ids = value
+      .split(",")
+      .map((agent) => agent.trim())
+      .filter(Boolean);
+    if (ids.length === 0) skillsUsageError(`--agents needs at least one of: ${SKILL_AGENT_IDS.join(", ")}`);
+    return ids;
+  });
+  const unknown = requested.filter((agent) => !isSkillAgentId(agent));
+  if (unknown.length > 0) {
+    skillsUsageError(`Unknown agents: ${unknown.join(", ")}. Available: ${SKILL_AGENT_IDS.join(", ")}`);
+  }
+  return [...new Set(requested.filter(isSkillAgentId))];
+}
+
+/**
+ * Project scope is the git repository containing `targetPath`, or `targetPath`
+ * itself when it is not in one or the repository is rooted at the home
+ * directory. It never falls back to the home directory: user scope is only
+ * used when asked for.
+ */
+function resolveSkillsBase(targetPath: string, scopeOption: string | undefined): { scope: SkillScope; base: string } {
+  if (scopeOption !== undefined && !isSkillScope(scopeOption)) skillsUsageError("--scope must be project or user");
+  if (!fs.existsSync(targetPath)) skillsUsageError(`Path does not exist: ${targetPath}`);
+  if (!fs.statSync(targetPath).isDirectory()) skillsUsageError(`Path is not a directory: ${targetPath}`);
+
+  const scope: SkillScope = scopeOption !== undefined && isSkillScope(scopeOption) ? scopeOption : "project";
+  return scope === "user" ? { scope, base: os.homedir() } : { scope, base: findRepoRoot(targetPath, os.homedir()) ?? targetPath };
+}
+
+function skillNote(target: SkillTargetStatus | SkillTargetResult, shippedVersion: string): string {
+  if ("error" in target && target.error !== null) return `  (${target.error})`;
+  if (target.entry !== null) return `  (${describeSkillEntry(target.entry)})`;
+  const installed = target.installedVersion === null ? "unversioned" : quoteForDisplay(target.installedVersion);
+  switch (target.state) {
+    case "outdated":
+      return `  (installed ${installed}, shipped ${shippedVersion})`;
+    case "newer":
+      return `  (installed ${installed} is newer than this CLI's ${shippedVersion}; left alone, \`skills upgrade --force\` replaces it)`;
+    case "customized":
+      return "  (edited locally; `skills upgrade --force` replaces it)";
+    default:
+      return "";
+  }
+}
+
+function countFailedTargets(report: SkillsStatusReport | SkillsApplyReport): number {
+  return report.targets.filter((target) => "error" in target && target.error !== null).length;
+}
+
+function formatSkillsText(command: SkillsAction, report: SkillsStatusReport | SkillsApplyReport): string[] {
+  const lines = [
+    `Codebase Intelligence — skills ${command}`,
+    `Scope: ${report.scope} (${report.root})`,
+    `Shipped skill: ${report.shipped.version} (${report.shipped.source})`,
+  ];
+  const { managedBy } = report;
+  if (managedBy !== null) {
+    const source = managedBy.source === null ? "" : `, source ${quoteForDisplay(managedBy.source)}`;
+    lines.push(`Managed: this skill is managed by the skills CLI (${managedBy.lockFile}${source}); codebase-intelligence leaves it to that tool.`);
+  }
+  for (const target of report.targets) {
+    const label = "action" in target ? target.action : target.state;
+    lines.push(`  ${label.padEnd(10)} ${target.agent.padEnd(7)} ${target.path}${skillNote(target, report.shipped.version)}`);
+  }
+  if (report.fixes.length > 0 || report.manualReview.length > 0) lines.push("");
+  for (const fix of report.fixes) lines.push(`Fix: ${fix}`);
+  for (const review of report.manualReview) lines.push(`Review: ${review}`);
+
+  const rewritten = report.targets.some((target) => "action" in target && target.action === "updated");
+  if (managedBy !== null && rewritten) {
+    lines.push(
+      "",
+      `Note: ${managedBy.lockFile} still describes the copy the skills CLI installed, and --force modified that copy, so \`npx skills update\` cannot be relied on to restore it.`,
+      "To hand it back, re-add it yourself with the skills CLI from the source the lock records; no command is printed from the lock.",
+    );
+  }
+  return lines.map(escapeForTerminal);
+}
+
+program
+  .command("skills")
+  .description("Detect, install, and upgrade the agent skill shipped with this package")
+  .argument("<action>", "status, install, or upgrade")
+  .addArgument(new Argument("[path]", "A path inside the repo").default(".", "current directory"))
+  .option("--scope <scope>", "project (default) or user")
+  .option(
+    "--agents <list>",
+    `Comma-separated agents; repeat the flag to add more. Available: ${SKILL_AGENT_IDS.join(", ")} (default: all)`,
+    collectRepeated,
+  )
+  .option("--force", "upgrade only: also replace locally edited skills and installs owned by the skills CLI")
+  .option("--json", "Output as JSON")
+  .addHelpText(
+    "after",
+    `
+Scopes:
+  project (default)  The git repository containing <path>. Outside a repository, <path> itself is the root.
+  user               Your home directory.
+
+Targets (<base> is the project root or your home):
+  agents  <base>/.agents/skills/codebase-intelligence/SKILL.md   Codex, Cursor, Gemini CLI, GitHub Copilot read .agents/skills in a project
+  claude  <base>/.claude/skills/codebase-intelligence/SKILL.md   Claude Code
+  User scope writes only ~/.agents/skills (Codex) and ~/.claude/skills (Claude Code). The skills CLI gives
+  Cursor, Gemini CLI and GitHub Copilot their own user folders; install there with: npx skills add -g
+
+Actions:
+  status    Report each target: missing, current, outdated, newer, customized, symlink, blocked.
+  install   Write missing skills. Existing files are never changed.
+  upgrade   Replace outdated, unmodified skills. Edited files and copies newer than this CLI need --force.
+  Exit codes: 0 done (a skipped target is not an error), 1 a write failed or the skill could not be read, 2 invalid input.
+
+Safety:
+  A link or unexpected file anywhere on the target path is reported and never written through.
+  An install owned by the skills CLI (npx skills; its lock file lists this skill) is left to it:
+  status prints a fixed update command only when your own user lock owns it and the skills CLI can
+  act on its source (a project skills-lock.json is part of the repository, so it gets a review note
+  instead), and only upgrade --force rewrites it.
+  A copy is current when its content matches this CLI's, whatever version stamp it carries.
+  An untouched copy with different content is outdated, or newer when its version is provably
+  higher than this CLI's (a higher x.y.z, or a release of the same x.y.z as a canary); newer
+  copies are never downgraded without --force. Two canaries have no order and stay outdated.
+
+Examples:
+  codebase-intelligence skills status --json
+  codebase-intelligence skills install --scope user
+  codebase-intelligence skills upgrade --scope user --agents claude`,
+  )
+  .action((action: string, targetPath: string, options: SkillsCommandOptions) => {
+    if (!isSkillsAction(action)) skillsUsageError("skills action must be status, install, or upgrade");
+    const force = forceOption(options);
+    if (force && action !== "upgrade") skillsUsageError("--force only applies to `skills upgrade`");
+
+    const agents = parseSkillAgents(options.agents);
+    const { scope, base } = resolveSkillsBase(path.resolve(targetPath), options.scope);
+    const environment = { cwd: process.cwd(), xdgStateHome: process.env.XDG_STATE_HOME, home: os.homedir() };
+
+    let failed = 0;
+    try {
+      const shipped = loadShippedSkill();
+      const common = { scope, base, agents, ...environment };
+      const report =
+        action === "status"
+          ? skillsStatus(shipped, common)
+          : applySkills(shipped, { ...common, create: action === "install", update: action === "upgrade", force });
+
+      if (options.json) outputJson({ cliVersion: pkg.version, command: action, ...report });
+      else for (const line of formatSkillsText(action, report)) output(line);
+      failed = countFailedTargets(report);
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
+    if (failed > 0) {
+      process.stderr.write(`Error: ${String(failed)} ${failed === 1 ? "target" : "targets"} could not be written.\n`);
+      process.exit(1);
+    }
+  });
+
 // ── Subcommand: init ───────────────────────────────────────
+
+function exitWhenGlobalSkillFailed(result: GlobalSkillResult | undefined): void {
+  if (result?.action !== "failed") return;
+  process.stderr.write("Error: the global skill could not be written.\n");
+  process.exit(1);
+}
 
 program
   .command("init")
@@ -1315,7 +1538,7 @@ program
 
     const repoResults = installRepoFiles(resolved, { agents });
     const gitignoreResult = installGitignore ? installGitignoreEntry(resolved) : undefined;
-    const skillResult = installSkill ? installGlobalSkill() : undefined;
+    const skillResult = installSkill ? installGlobalSkill(os.homedir(), process.env.XDG_STATE_HOME, process.cwd()) : undefined;
 
     if (options.json) {
       outputJson({
@@ -1324,30 +1547,33 @@ program
         skill: skillResult ?? null,
         cache: getCacheFactsForTarget(resolved, gitignoreResult?.action === "created" || gitignoreResult?.action === "updated"),
       });
+      exitWhenGlobalSkillFailed(skillResult);
       return;
     }
 
     output(`Codebase Intelligence — agent adoption`);
     output(`──────────────────────────────────────`);
     if (repoResults.length > 0) {
-      output(`Repo instruction files (${resolved}):`);
+      output(escapeForTerminal(`Repo instruction files (${resolved}):`));
       for (const r of repoResults) {
-        output(`  ${r.action.padEnd(9)} ${r.path}`);
+        output(escapeForTerminal(`  ${r.action.padEnd(9)} ${r.path}`));
       }
     }
     if (skillResult) {
       output(``);
       output(`Global skill:`);
-      output(`  ${skillResult.action.padEnd(9)} ${skillResult.path}`);
+      const why = skillResult.reason === undefined ? "" : `  (${skillResult.reason})`;
+      output(escapeForTerminal(`  ${skillResult.action.padEnd(9)} ${skillResult.path}${why}`));
     }
     if (gitignoreResult) {
       output(``);
       output(`Git ignore:`);
-      output(`  ${gitignoreResult.action.padEnd(9)} ${gitignoreResult.path}`);
+      output(escapeForTerminal(`  ${gitignoreResult.action.padEnd(9)} ${gitignoreResult.path}`));
     }
     output(``);
     output(`Done. Selected agents will be told to query codebase-intelligence first.`);
     output(`Re-run anytime — writes are idempotent (managed blocks only).`);
+    exitWhenGlobalSkillFailed(skillResult);
   });
 
 // ── Subcommand: check ──────────────────────────────────────

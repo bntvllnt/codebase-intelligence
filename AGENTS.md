@@ -5,8 +5,8 @@ TypeScript codebase analysis engine. Parses source, builds dependency graphs, co
 ## Setup
 
 ```bash
-npx codebase-intelligence@latest <path>     # One-shot (no install)
-npm install -g codebase-intelligence         # Global install
+npx codebase-intelligence@canary <path>    # One-shot (no install)
+npm install -g codebase-intelligence@canary # Global install
 ```
 
 ## Interfaces
@@ -48,6 +48,18 @@ codebase-intelligence clusters ./src              # File clusters
 
 Add `--json` for machine-readable output. All commands auto-cache the index.
 
+### Agent skill
+
+The skill ships at `skills/codebase-intelligence/SKILL.md` and is installed by the CLI:
+
+```bash
+codebase-intelligence skills status --json   # missing | current | outdated | newer | customized | symlink | blocked
+codebase-intelligence skills install         # .agents/skills + .claude/skills (--scope user: ~/.agents/skills (Codex) + ~/.claude/skills)
+codebase-intelligence skills upgrade         # replace outdated, unedited copies (--force for edited)
+```
+
+Check `skills status` for staleness before relying on the skill. Run only the commands it emits in `fixes` (`Fix:` lines in text), exactly as printed; when `fixes` is empty there is nothing to run. Show every `manualReview` item (`Review:` lines) to the user and leave it to them. Never infer or build a command from a skills lock: a project `skills-lock.json` never yields one, so never run `npx skills update`, `install` or `sync` for it. "Outdated" means the copy's content differs from the CLI you run, not that it is older; the same content under another version stamp is current, and a copy with a provably higher version is `newer` and kept unless `--force`. After running the emitted fixes, recheck with `doctor` and `health --min-score <project floor> --json`. Installs made with the Vercel `skills` CLI (`npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence`) are recognised from its lock file (`managedBy`) and left to it: a project lock gives a `manualReview` item and no command, and only your own user lock with a `github`, `gitlab` or `git` source and a `skillPath` gives the fixed `npx skills update codebase-intelligence --global --yes` in `fixes`. Only `upgrade --force` rewrites a managed copy.
+
 ### Tool Selection
 
 | Question | MCP Tool | CLI Command |
@@ -74,7 +86,7 @@ Add `--json` for machine-readable output. All commands auto-cache the index.
 - `docs/data-model.md` — All TypeScript interfaces
 - `docs/metrics.md` — Per-file and module metrics, force analysis
 - `docs/mcp-tools.md` — 15 MCP tools with inputs, outputs, use cases
-- `docs/cli-reference.md` — CLI commands with examples
+- `docs/cli-reference.md` — CLI commands with examples (incl. `skills` and its JSON shape)
 - `llms.txt` — AI-consumable doc index
 - `llms-full.txt` — Full documentation for context injection
 
@@ -102,4 +114,5 @@ src/
   process/index.ts    Entry point + call chain tracing
   community/index.ts  Louvain clustering
   persistence/index.ts Graph cache (.code-visualizer/)
+  install/skills.ts   Agent skill engine (skills status/install/upgrade)
 ```

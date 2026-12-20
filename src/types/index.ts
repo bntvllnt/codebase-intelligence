@@ -498,3 +498,115 @@ export interface CheckResult {
   configPath: string | null;
   baselineIgnored?: number;
 }
+
+export type SkillAgentId = "agents" | "claude";
+export type SkillScope = "project" | "user";
+export type SkillState = "missing" | "current" | "outdated" | "newer" | "customized" | "symlink" | "blocked";
+export type SkillAction = "created" | "updated" | "unchanged" | "skipped" | "failed";
+
+export interface ShippedSkill {
+  version: string;
+  sha256: string;
+  source: string;
+  content: string;
+}
+
+interface ShippedSkillInfo {
+  version: string;
+  sha256: string;
+  source: string;
+}
+
+/**
+ * Why a target is `symlink` or `blocked`: the first path on the way to the
+ * skill file that is not a plain directory or file.
+ * - symlink: a link that leads to a real SKILL.md (left to its owner)
+ * - symlink-without-skill: a link to something that exists but holds no skill
+ * - dangling-symlink: a link whose destination does not exist
+ * - symlink-loop: a link that leads back to itself (a link to itself, or links that point at each other)
+ * - unexpected-type: a path of the wrong type; `detail` is the type that was expected there:
+ *   `directory` for a folder on the way, `file` for `SKILL.md` itself
+ * - unreadable: lstat failed (permissions, I/O); `detail` is the error code
+ */
+export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-symlink" | "symlink-loop" | "unexpected-type" | "unreadable";
+
+export interface SkillEntry {
+  path: string;
+  kind: SkillEntryKind;
+  /** Link destination as stored in the link, the expected type for `unexpected-type`, or the error code for `unreadable`. */
+  detail: string | null;
+}
+
+/** An install owned by the Vercel `skills` CLI, recognised from its lock file. */
+export interface SkillManagedBy {
+  tool: "skills-cli";
+  lockFile: string;
+  sourceType: string | null;
+  source: string | null;
+  /**
+   * Whether the skills CLI can bring this install up to date by itself with
+   * `skills update --global`: the lock records a `github`, `gitlab` or `git`
+   * source and the `skillPath` it needs to fetch the skill again. A `local`,
+   * `node_modules`, `well-known` or `download` source, or an entry without a
+   * `skillPath`, is not acted on, so the install can only be re-added by hand.
+   */
+  updatable: boolean;
+}
+
+/**
+ * A skills CLI lock file that exists but could not be read or understood, so
+ * who owns the install is unknown. Writes are skipped unless forced.
+ */
+export interface SkillLockProblem {
+  lockFile: string;
+  /** Completes "the lock ...": `is not valid JSON`, `could not be read (EACCES)`. */
+  reason: string;
+}
+
+export interface SkillTargetStatus {
+  agent: SkillAgentId;
+  path: string;
+  state: SkillState;
+  installedVersion: string | null;
+  entry: SkillEntry | null;
+}
+
+export interface SkillTargetResult extends SkillTargetStatus {
+  action: SkillAction;
+  /** Why the write failed (the filesystem error message); `null` unless `action` is `failed`. */
+  error: string | null;
+}
+
+/** What `init --skill` did with the user-scope Claude skill. */
+export interface GlobalSkillResult {
+  path: string;
+  action: SkillAction;
+  /** Why the skill was `skipped` or `failed`; absent for every other action. */
+  reason?: string;
+}
+
+export interface SkillsStatusReport {
+  scope: SkillScope;
+  root: string;
+  shipped: ShippedSkillInfo;
+  targets: SkillTargetStatus[];
+  summary: Record<SkillState, number>;
+  managedBy: SkillManagedBy | null;
+  lockProblem: SkillLockProblem | null;
+  /** Safe, non-destructive commands that repair what is repairable, each runnable exactly as printed. */
+  fixes: string[];
+  /** Links the CLI never changes and a person must resolve (dangling or looping); never a command. */
+  manualReview: string[];
+}
+
+export interface SkillsApplyReport {
+  scope: SkillScope;
+  root: string;
+  shipped: ShippedSkillInfo;
+  targets: SkillTargetResult[];
+  summary: Record<SkillAction, number>;
+  managedBy: SkillManagedBy | null;
+  lockProblem: SkillLockProblem | null;
+  fixes: string[];
+  manualReview: string[];
+}

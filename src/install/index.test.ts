@@ -1,13 +1,12 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { modeBitsApply } from "../../tests/helpers/permissions.js";
 import {
   upsertManagedBlock,
   ensurePreamble,
   renderBlock,
-  renderSkill,
   installRepoFiles,
   installGitignoreEntry,
   installGlobalSkill,
@@ -18,9 +17,7 @@ import {
   DEFAULT_AGENTS,
   DEFAULT_MARKERS,
 } from "./index.js";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..", "..");
+import { loadShippedSkill, stampSkill } from "./skills.js";
 
 describe("upsertManagedBlock", () => {
   it("wraps the block with markers for empty input", () => {
@@ -74,7 +71,7 @@ describe("ensurePreamble", () => {
   });
 });
 
-describe("renderBlock / renderSkill content", () => {
+describe("renderBlock / shipped skill content", () => {
   it("block states the discovery-first mandate and key commands", () => {
     const block = renderBlock();
     expect(block).toMatch(/BEFORE grep\/read/i);
@@ -84,19 +81,17 @@ describe("renderBlock / renderSkill content", () => {
     expect(block).toContain("--json");
   });
 
+  it("block points no-install users at the canary tag the package is published on", () => {
+    const block = renderBlock();
+    expect(block).toContain("npx codebase-intelligence@canary");
+    expect(block).not.toContain("@latest");
+  });
+
   it("skill has valid registry frontmatter and prefers CLI over grep", () => {
-    const skill = renderSkill();
+    const skill = loadShippedSkill().content;
     expect(skill.startsWith("---\n")).toBe(true);
     expect(skill).toMatch(/name: codebase-intelligence/);
     expect(skill).toMatch(/Prefer it over grep\/read/i);
-  });
-});
-
-describe("registry skill file stays in sync with renderSkill()", () => {
-  it("committed skills/codebase-intelligence/SKILL.md equals renderSkill() output", () => {
-    const skillPath = path.join(repoRoot, "skills", "codebase-intelligence", "SKILL.md");
-    const onDisk = fs.readFileSync(skillPath, "utf-8");
-    expect(onDisk).toBe(renderSkill());
   });
 });
 
@@ -209,10 +204,88 @@ describe("installGlobalSkill", () => {
     const skillPath = path.join(home, ".claude", "skills", "codebase-intelligence", "SKILL.md");
     expect(first.action).toBe("created");
     expect(first.path).toBe(skillPath);
-    expect(fs.readFileSync(skillPath, "utf-8")).toBe(renderSkill());
+    expect(fs.readFileSync(skillPath, "utf-8")).toBe(loadShippedSkill().content);
 
     const second = installGlobalSkill(home);
     expect(second.action).toBe("unchanged");
+  });
+
+  describe("reports why nothing was written", () => {
+    const shipped = loadShippedSkill();
+    const skillPath = (): string => path.join(home, ".claude", "skills", "codebase-intelligence", "SKILL.md");
+    const put = (content: string): void => {
+      fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
+      fs.writeFileSync(skillPath(), content, "utf-8");
+    };
+    const withBody = (version: string): string => stampSkill(shipped.content.replace("## Rules", "## Other Rules"), version);
+    const lockFile = (): string => path.join(home, ".agents", ".skill-lock.json");
+    const writeLock = (content: string): void => {
+      fs.mkdirSync(path.dirname(lockFile()), { recursive: true });
+      fs.writeFileSync(lockFile(), content, "utf-8");
+    };
+
+    it("an edited copy is skipped, with the reason, and kept", () => {
+      const edited = `${shipped.content}\nTeam rule.\n`;
+      put(edited);
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "skipped", reason: "edited locally" });
+      expect(fs.readFileSync(skillPath(), "utf-8")).toBe(edited);
+    });
+
+    it("a copy with a higher version is skipped as newer", () => {
+      put(withBody("99.0.0"));
+      const result = installGlobalSkill(home);
+      expect(result).toMatchObject({ path: skillPath(), action: "skipped" });
+      expect(result.reason).toBe(`version "99.0.0" is newer than this CLI's ${shipped.version}`);
+    });
+
+    it("a link on the path is skipped and named", () => {
+      const elsewhere = path.join(home, "elsewhere");
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, path.join(home, ".claude"), "dir");
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`${path.join(home, ".claude")} links to ${JSON.stringify(elsewhere)}, which has no skill; left alone`);
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+    });
+
+    it("an install owned by the skills CLI is skipped and names the lock", () => {
+      put(withBody("0.0.1"));
+      writeLock(JSON.stringify({ version: 3, skills: { "codebase-intelligence": { source: "bntvllnt/codebase-intelligence", sourceType: "github" } } }));
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`managed by the skills CLI (${lockFile()})`);
+    });
+
+    it("a lock that cannot be understood is skipped and says so", () => {
+      put(withBody("0.0.1"));
+      writeLock("{ not json");
+      const result = installGlobalSkill(home);
+      expect(result.action).toBe("skipped");
+      expect(result.reason).toBe(`the skills lock ${lockFile()} is not valid JSON`);
+    });
+
+    it("leaves no reason on an action that happened", () => {
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "created" });
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "unchanged" });
+      put(withBody("0.0.1"));
+      expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "updated" });
+    });
+
+    it("a write the filesystem refuses is reported as failed instead of thrown, and one it allows is reported as created", () => {
+      fs.mkdirSync(path.join(home, ".claude"));
+      fs.chmodSync(path.join(home, ".claude"), 0o555);
+      try {
+        const result = installGlobalSkill(home);
+        if (modeBitsApply()) {
+          expect(result).toMatchObject({ path: skillPath(), action: "failed" });
+          expect(result.reason).toMatch(/EACCES/);
+        } else {
+          expect(result).toEqual({ path: skillPath(), action: "created" });
+        }
+      } finally {
+        fs.chmodSync(path.join(home, ".claude"), 0o755);
+      }
+    });
   });
 });
 

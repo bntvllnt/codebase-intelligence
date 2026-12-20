@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import os from "os";
+import type { GlobalSkillResult } from "../types/index.js";
+import { applySkills, describeNotWritten, loadShippedSkill } from "./skills.js";
 
 // ── Managed-block engine ────────────────────────────────────
 //
@@ -214,49 +215,9 @@ It is faster and more accurate than reading files one at a time.
 | Plan a rename | \`codebase-intelligence rename . <old> <new>\` |
 
 - Add \`--json\` for machine-readable output (use in automation/subagents).
-- No global install? Prefix with \`npx codebase-intelligence@latest\`.
+- No global install? Prefix with \`npx codebase-intelligence@canary\`.
 - Full command list: \`codebase-intelligence --help\`.
 - MCP stdio server: \`codebase-intelligence .\``;
-}
-
-/**
- * The portable skill body (frontmatter + instructions). Installed to
- * `~/.claude/skills/` and shipped to the skills.sh registry.
- */
-export function renderSkill(): string {
-  return `---
-name: codebase-intelligence
-description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question.
----
-
-# Codebase Intelligence
-
-\`codebase-intelligence\` turns a TypeScript codebase into a queryable graph of
-architecture, dependencies, and risk metrics. **Prefer it over grep/read** when the
-task is about structure, impact, or risk — it is faster and more accurate than
-scanning files one by one.
-
-## When to use
-
-| Goal | Command |
-|------|---------|
-| First look / architecture | \`codebase-intelligence overview <path>\` |
-| Risk & complexity ranking | \`codebase-intelligence hotspots <path>\` |
-| Impact of changing a symbol | \`codebase-intelligence impact <path> <symbol>\` |
-| File-level blast radius | \`codebase-intelligence dependents <path> <file>\` |
-| Unused exports | \`codebase-intelligence dead-exports <path>\` |
-| Keyword search | \`codebase-intelligence search <path> <query>\` |
-| Rename planning | \`codebase-intelligence rename <path> <old> <new>\` |
-| Module structure | \`codebase-intelligence modules <path>\` |
-
-## Rules
-
-- Run \`overview\` first to orient, then drill down (hotspots → file/symbol → impact).
-- Always pass \`--json\` in automation/subagents for structured output.
-- Use \`impact\`/\`dependents\` BEFORE editing to gauge blast radius.
-- No global install? Prefix any command with \`npx codebase-intelligence@latest\`.
-- Full reference: \`codebase-intelligence --help\`.
-`;
 }
 
 // ── Install operations (filesystem) ─────────────────────────
@@ -325,20 +286,33 @@ export function installGitignoreEntry(repoRoot: string): InstallResult {
   return { path: ".gitignore", action: existedBefore ? "updated" : "created" };
 }
 
-/** Install the portable skill into the per-user Claude skills directory. */
-export function installGlobalSkill(homeDir: string = os.homedir()): InstallResult {
-  const dir = path.join(homeDir, ".claude", "skills", "codebase-intelligence");
-  const filePath = path.join(dir, "SKILL.md");
-  const skill = renderSkill();
-
-  const existedBefore = fs.existsSync(filePath);
-  const original = existedBefore ? fs.readFileSync(filePath, "utf-8") : "";
-
-  if (existedBefore && original === skill) {
-    return { path: filePath, action: "unchanged" };
-  }
-
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(filePath, skill, "utf-8");
-  return { path: filePath, action: existedBefore ? "updated" : "created" };
+/**
+ * Install the portable skill into the per-user Claude skills directory.
+ *
+ * Creates a missing skill and replaces an untouched older copy. A customized
+ * or newer copy, a link anywhere on the path, an install owned by the Vercel
+ * skills CLI, or a skills lock that cannot be read is left alone and reported
+ * as `skipped` with the reason. A write the filesystem refuses is reported as
+ * `failed` with its error rather than thrown.
+ *
+ * @param homeDir - Home directory to install under (injected, never read from the environment).
+ * @param xdgStateHome - `XDG_STATE_HOME` as the caller sees it, used to find the skills CLI lock.
+ * @param cwd - Working directory a relative `XDG_STATE_HOME` is relative to (injected, never read from the process).
+ * @returns File path, what happened to it, and why when it was skipped or failed.
+ */
+export function installGlobalSkill(homeDir: string, xdgStateHome?: string, cwd?: string): GlobalSkillResult {
+  const report = applySkills(loadShippedSkill(), {
+    scope: "user",
+    base: homeDir,
+    home: homeDir,
+    xdgStateHome,
+    cwd,
+    agents: ["claude"],
+    create: true,
+    update: true,
+    force: false,
+  });
+  const [target] = report.targets;
+  const reason = describeNotWritten(report, target);
+  return reason === null ? { path: target.path, action: target.action } : { path: target.path, action: target.action, reason };
 }

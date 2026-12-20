@@ -12,12 +12,14 @@
 
 ## Quick Start
 
+Install or run the 3.x CLI from the `canary` npm tag (`npx codebase-intelligence@canary <command>` or a global install of `codebase-intelligence@canary`). The unpinned package name resolves to the stable 2.x release, which has no `skills` command. The commands below assume the global install.
+
 MCP mode (AI agents):
 ```bash
 codebase-intelligence ./path/to/project
 ```
 
-CLI mode (humans/CI) — 35 public commands (29 MCP-backed analysis tools + CI/dev workflows):
+CLI mode (humans/CI) — 36 public commands (29 MCP-backed analysis tools + CI/dev workflows):
 ```bash
 codebase-intelligence overview ./src
 codebase-intelligence hotspots ./src --metric cognitive_complexity
@@ -54,6 +56,9 @@ codebase-intelligence history . --json
 codebase-intelligence explain no-dead-exports --json
 codebase-intelligence check ./src                     # rules gate for CI; JSON includes findings plus active/stale suppressions
 codebase-intelligence init .                          # make AI agents use CI
+codebase-intelligence skills status --json            # agent skill: missing/current/outdated/customized/symlink/blocked
+codebase-intelligence skills install                  # write the shipped skill to .agents/skills and .claude/skills (--scope user: ~/.agents/skills + ~/.claude/skills)
+codebase-intelligence skills upgrade                  # replace outdated, unedited copies; --force for edited ones
 ```
 
 ## Behavior Notes
@@ -61,6 +66,7 @@ codebase-intelligence init .                          # make AI agents use CI
 - CLI analysis commands cache to `.codebase-intelligence/`; legacy `.code-visualizer/` is migration input only. Run `codebase-intelligence init --gitignore` to ignore the canonical cache directory.
 - `overview --json` includes `analysis.mode`, `analysis.callGraphPrecision`, and `analysis.fullProgramFileLimit`.
 - Analysis commands with `--json` and `init --json` include `cache`: `cacheDir`, `legacyCacheDir`, `migrated`, `gitignoreUpdated`, `warnings[]`.
+- The agent skill ships at `skills/codebase-intelligence/SKILL.md`; `skills status --json` returns `cliVersion`, `command`, `scope`, `root`, `shipped{version,sha256,source}`, `targets[]{agent,path,state,installedVersion,entry}`, `summary`, `managedBy` (an install owned by the Vercel `skills` CLI, from its lock file, or null; `updatable` is true only for a github, gitlab or git source with a skillPath), `fixes[]` (safe commands that work as printed with only `npx`: `npx codebase-intelligence@canary skills …`, never one that removes anything) and `manualReview[]` (what only a person can resolve and the CLI never changes: a skills lock it cannot understand, the source a lock records shown as quoted data, dangling or looping links; show them to the user, never delete or edit them to clear one). No command is built from a lock, and none is offered for a project `skills-lock.json`, which is part of the repository; only the user's own lock can yield the fixed `npx skills update codebase-intelligence --global --yes`, when its source is a github, gitlab or git one with a skillPath. `install`/`upgrade` add `action` per target. Outdated means "the content differs from this CLI's", not "older"; the same content under another version stamp is current, and a provably newer copy is `newer` and kept unless `--force`. Project scope is the default; user scope writes only `~/.agents/skills` (Codex) and `~/.claude/skills` (Claude Code). Straight from GitHub: `npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence`.
 - Repos above the full-program file limit use AST-only extraction; dependency metrics remain available, call graph precision becomes syntax-only.
 
 ## Optional

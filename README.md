@@ -19,25 +19,25 @@ Parse your codebase, build a dependency graph, compute architectural metrics, an
 ### CLI (recommended)
 
 ```bash
-npx codebase-intelligence overview ./src
+npx codebase-intelligence@canary overview ./src
 ```
 
 Common workflows:
 
 ```bash
-npx codebase-intelligence hotspots ./src --metric complexity --limit 10
-npx codebase-intelligence opportunities ./src --limit 10
-npx codebase-intelligence duplicates ./src --mode mild --min-tokens 30
-npx codebase-intelligence impact ./src parseCodebase
-npx codebase-intelligence dead-exports ./src --limit 20
-npx codebase-intelligence changes ./src --json
-npx codebase-intelligence boundaries ./src --preset layered --list --json
+npx codebase-intelligence@canary hotspots ./src --metric complexity --limit 10
+npx codebase-intelligence@canary opportunities ./src --limit 10
+npx codebase-intelligence@canary duplicates ./src --mode mild --min-tokens 30
+npx codebase-intelligence@canary impact ./src parseCodebase
+npx codebase-intelligence@canary dead-exports ./src --limit 20
+npx codebase-intelligence@canary changes ./src --json
+npx codebase-intelligence@canary boundaries ./src --preset layered --list --json
 ```
 
 ### MCP (optional)
 
 ```bash
-claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelligence@latest .
+claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelligence@canary .
 ```
 
 ## Table of Contents
@@ -71,7 +71,7 @@ claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelli
 - **Health score** — CI-gateable composite score with per-file maintainability, CRAP, coverage source, and risk hotspots
 - **Highways analysis** — find repeated routes that bypass canonical dataflow paths and synthesize safe proposed highways
 - **Community detection** — Louvain clustering for natural file groupings
-- **Agent adoption** — `init` writes per-agent instruction files + installs a skill so AI agents query CI before grep/read
+- **Agent adoption** — `init` writes per-agent instruction files; `skills` installs, checks, and upgrades the agent skill so AI agents query CI before grep/read
 - **MCP parity (secondary)** — same analysis and rules gate available as 25 MCP tools, 2 prompts, and 3 resources
 
 ## Installation
@@ -79,15 +79,18 @@ claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelli
 Run directly with npx (no install):
 
 ```bash
-npx codebase-intelligence overview ./src
+npx codebase-intelligence@canary overview ./src
 ```
 
 Or install globally:
 
 ```bash
-npm install -g codebase-intelligence
+npm install -g codebase-intelligence@canary
 codebase-intelligence overview ./src
 ```
+
+3.0.0 is published on the `canary` npm tag. Keep `@canary` in every `npx` and install command: the
+unpinned name resolves to the stable 2.x release, which has no `skills` command.
 
 ## CLI Usage
 
@@ -134,6 +137,7 @@ codebase-intelligence <command> <path> [options]
 | `hooks` | Plan or install local hooks that run the same CI gate |
 | `history` | Read local finding history from `.codebase-intelligence/` |
 | `init` | Set up AI agents to use CI — writes per-agent instruction files (skill opt-in via `--skill`) |
+| `skills` | Detect, install, and upgrade the agent skill (`status`, `install`, `upgrade`) |
 
 ### Useful flags
 
@@ -194,22 +198,89 @@ Writes are idempotent — only content between the
 `<!-- codebase-intelligence:start -->` / `:end` markers is ever touched, so re-running
 is safe and your own edits are preserved.
 
-### Install the skill directly
+### AI agent skill
 
-The skill is also published to the [skills.sh](https://www.skills.sh/) registry:
+The package ships one skill, `skills/codebase-intelligence/SKILL.md`. The CLI copies it into the
+directories agents scan, in the repo (project scope, the default) or in your home directory
+(user scope).
+
+| Scope | `.agents/skills/` (`--agents agents`) | `.claude/skills/` (`--agents claude`) |
+|-------|---------------------------------------|----------------------------------------|
+| `project` (default) | `<repo>/.agents/skills`, shared by Codex, Cursor, Gemini CLI, GitHub Copilot and others | `<repo>/.claude/skills` (Claude Code) |
+| `user` | `~/.agents/skills` (Codex only) | `~/.claude/skills` (Claude Code) |
+
+`--scope user` writes only those two directories. Cursor, Gemini CLI and Copilot read other
+folders in your home directory, which this command does not manage; install the skill for them
+with the `skills` CLI (below) or in project scope. Outside a Git repository the directory you
+pass as `[path]` (default: the current one) is the project root; the CLI never falls back to
+your home directory unless you pass `--scope user`. A Git repository rooted at your home
+directory (a dotfiles repo) does not count as the project.
 
 ```bash
-ags install codebase-intelligence
-# or
-npx skills add github.com/bntvllnt/codebase-intelligence
+codebase-intelligence skills status              # missing / current / outdated / newer / customized / symlink / blocked
+codebase-intelligence skills install             # write missing skills (project scope)
+codebase-intelligence skills upgrade             # replace outdated, unedited copies
+codebase-intelligence skills install --scope user --agents claude    # ~/.claude/skills only
 ```
+
+- `status` never changes anything and exits `0` once it has reported (`2` for invalid input, `1` if the shipped skill cannot be read). A missing or outdated copy this CLI may write comes with a `Fix:` command that works
+  as printed; when there is none, there is nothing to run. Edited and newer copies are kept, and
+  what only a person can resolve (a link, an install a skills lock owns, a path that cannot be
+  printed as typed) is a `Review:` line (`manualReview`) with no command; no command is ever
+  built from a skills lock. `--json` returns the stable machine shape
+  ([docs/cli-reference.md](docs/cli-reference.md#skills)).
+- **Outdated means "the content differs from this CLI's", not "older".** The check compares
+  content, not version stamps: a copy with the same content under another stamp (a repo
+  checkout, a canary, a release) is `current`. An untouched copy with different content is
+  `outdated`, so a canary and a stable build can each upgrade the other, unless its version is
+  provably higher than the CLI's: then it is `newer` and `upgrade` keeps it, so teammates on
+  different CLI versions do not flip a committed file. Only a higher `x.y.z`, or a release of
+  the same `x.y.z` as a canary (`3.0.0` is newer than `3.0.0-canary.<sha>`), orders two
+  versions. Two canaries carry commit SHAs, have no order, and stay `outdated`.
+- `upgrade` keeps files you edited unless you pass `--force`. It never writes through a symlink
+  or a symlinked parent directory; those are reported and skipped.
+- `codebase-intelligence doctor` warns when the skill is outdated, dangling or installed nowhere.
+- Already ran `init --skill`? Same engine and same file. Update that copy with
+  `npx codebase-intelligence@canary skills upgrade --scope user --agents claude`.
+- On the canary channel use `npx codebase-intelligence@canary skills upgrade`.
+
+### Using the `skills` CLI instead
+
+Straight from the repository, without installing the package:
+
+```bash
+npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence
+npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence --global
+```
+
+That uses the [`skills`](https://github.com/vercel-labs/skills) CLI, which finds
+`skills/<name>/SKILL.md` in the repo and records the install in `skills-lock.json` (project) or
+`~/.agents/.skill-lock.json` (global, or `$XDG_STATE_HOME/skills/.skill-lock.json` when that
+variable is set). `codebase-intelligence skills status` reads those files: a skill listed there
+is reported as managed by the `skills` CLI, its symlinks show up as `symlink`, and `install` and
+`upgrade` leave it alone. What `status` then prints depends on which lock owns the copy. A
+`skills-lock.json` lives in the repository, so whoever wrote the repository wrote it: nothing is
+run from it, and the source it records is shown as quoted data for you to review. The user lock
+(`~/.agents/.skill-lock.json`) is yours, so when it is the one the `skills` CLI reads and records a
+git source (`github`, `gitlab` or `git`) with a `skillPath`, `status` prints the fixed `npx skills
+update codebase-intelligence --global --yes`; any other source, or a lock the `skills` CLI does not
+read, is left for you to review. The locks that apply follow the folder
+the copy lives in: under your home directory `skills-lock.json`, the lock the `skills` CLI reads
+and the default `~/.agents/.skill-lock.json` are all read, whichever scope you run in and whatever
+`XDG_STATE_HOME` says (a relative `XDG_STATE_HOME` is ambiguous, so it blocks writes instead of
+being trusted). A lock that cannot be read or understood (not JSON, no `skills` map, a
+dangling link, or two locks that both list the skill) blocks every write and is shown for you to
+review; nothing here edits it, and no command is built from what a lock says. Only
+`upgrade --force` rewrites a managed copy; the lock then still describes the old content, and
+`npx skills update` works from the lock and cannot be relied on to restore the copy, so re-add it
+yourself with the `skills` CLI from the source the lock records.
 
 ## MCP Integration (Secondary)
 
 Running without a subcommand starts the MCP stdio server (backward compatible):
 
 ```bash
-npx codebase-intelligence ./src
+npx codebase-intelligence@canary ./src
 ```
 
 ### Claude Code (manual)
@@ -222,7 +293,7 @@ Add to `.mcp.json`:
     "codebase-intelligence": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "codebase-intelligence@latest", "./src"],
+      "args": ["-y", "codebase-intelligence@canary", "./src"],
       "env": {}
     }
   }
@@ -238,7 +309,7 @@ Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
   "servers": {
     "codebase-intelligence": {
       "command": "npx",
-      "args": ["-y", "codebase-intelligence@latest", "./src"]
+      "args": ["-y", "codebase-intelligence@canary", "./src"]
     }
   }
 }

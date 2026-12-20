@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
-import { DEFAULT_MARKERS, renderSkill } from "../src/install/index.js";
+import { DEFAULT_MARKERS } from "../src/install/index.js";
+import { loadShippedSkill } from "../src/install/skills.js";
 
 // End-to-end tests for the `init` command lifecycle. These spawn the real
 // compiled binary (dist/cli.js) — the CLI action handler is excluded from
@@ -226,7 +227,7 @@ describe("init lifecycle (e2e)", () => {
 
     const skillPath = path.join(home, ".claude", "skills", "codebase-intelligence", "SKILL.md");
     expect(fs.existsSync(skillPath)).toBe(true);
-    expect(fs.readFileSync(skillPath, "utf-8")).toBe(renderSkill());
+    expect(fs.readFileSync(skillPath, "utf-8")).toBe(loadShippedSkill().content);
   });
 
   it("does not install the skill unless asked", () => {

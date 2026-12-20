@@ -75,6 +75,8 @@ jobs:
             SHORT_SHA="g$SHORT_SHA"
           fi
           npm version "${VERSION%.*}.$SHORT_SHA" --no-git-tag-version --ignore-scripts
+          # The shipped skill records the package version; restamp it after the bump.
+          node tools/stamp-skill.mjs
 
       - name: Check package contents
         run: bash scripts/check-package-contents.sh
@@ -87,6 +89,8 @@ jobs:
           npm install --prefix "$SMOKE" --ignore-scripts --no-audit --no-fund "$TARBALL"
           CLI="$SMOKE/node_modules/.bin/codebase-intelligence"
           test "$("$CLI" --version)" = "$(node -p "require('./package.json').version")"
+          "$CLI" skills status --json > "$SMOKE/skills.json"
+          node -e 'const s = require(process.argv[1]); if (s.shipped.version !== process.argv[2]) { console.error("packed skill is " + s.shipped.version + ", CLI is " + process.argv[2]); process.exit(1); }' "$SMOKE/skills.json" "$("$CLI" --version)"
           "$CLI" overview src/health --force --json > "$SMOKE/overview.json"
           node -e 'if (!(require(process.argv[1]).totalFiles > 0)) process.exit(1)' "$SMOKE/overview.json"
           echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"

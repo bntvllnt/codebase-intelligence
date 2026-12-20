@@ -20,10 +20,13 @@ src/
   process/index.ts    <- Entry point detection + call chain tracing
   community/index.ts  <- Louvain clustering
   persistence/index.ts <- Graph export/import to .code-visualizer/
-  install/index.ts    <- Agent adoption: managed-block engine + per-agent files + skill (init)
+  install/index.ts    <- Agent adoption: managed-block engine + per-agent files (init)
+  install/skills.ts   <- Agent skill engine: shipped skills/ SKILL.md -> .agents/.claude skill dirs (skills command, init --skill, doctor)
   config/index.ts     <- Config discovery + zod validation (codebase-intelligence.json)
   rules/index.ts      <- Rules engine + registry (check command + MCP check tool)
   cli.ts              <- CLI entry point (commander)
+skills/
+  codebase-intelligence/SKILL.md <- The only copy of the agent skill (ships in the package; edit, then `pnpm skill:stamp`)
 docs/
   architecture.md     <- Pipeline, module map, data flow, design decisions
   data-model.md       <- All TypeScript interfaces with field descriptions
@@ -84,7 +87,7 @@ All four must pass before shipping. Run in order: lint -> typecheck -> build -> 
 
 ```
 1. All quality gates pass (lint → typecheck → build → test)
-2. Bump version in package.json
+2. Bump version in package.json, then run `pnpm skill:stamp` (a test fails until SKILL.md carries the new version)
 3. Commit: "chore(release): bump to vX.Y.Z"
 4. Tag: git tag vX.Y.Z
 5. Push: git push origin main --tags
