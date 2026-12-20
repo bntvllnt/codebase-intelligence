@@ -4,7 +4,7 @@ import path from "path";
 import { loadConfig } from "../config/index.js";
 import { loadCodebaseGraph } from "../graph-loader/index.js";
 import { operationList } from "../operations/index.js";
-import { findRepoRoot, loadShippedSkill, quoteForDisplay, skillFixes, skillsStatus } from "../install/skills.js";
+import { escapeForTerminal, findRepoRoot, loadShippedSkill, quoteForDisplay, skillFixes, skillsStatus } from "../install/skills.js";
 import { getCacheFactsForTarget } from "../persistence/index-dir.js";
 import type { SkillScope, SkillTargetStatus } from "../types/index.js";
 
@@ -302,5 +302,5 @@ export function formatDoctorText(result: DoctorResult): string {
     if (item.fix) lines.push(`  fix: ${item.fix}`);
     if (item.docs) lines.push(`  docs: ${item.docs}`);
   }
-  return lines.join("\n");
+  return lines.map(escapeForTerminal).join("\n");
 }

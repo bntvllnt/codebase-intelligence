@@ -599,23 +599,55 @@ const DISPLAY_TEXT_LIMIT = 200;
 /**
  * Characters a JSON string literal leaves as they are but a terminal acts on:
  * the DEL and C1 controls (the 8-bit CSI and OSC introducers among them), the
- * Unicode line and paragraph separators, and the bidirectional and byte-order
- * marks that reorder or hide the text around them.
+ * Unicode line and paragraph separators, the bidirectional and byte-order
+ * marks that reorder or hide the text around them, and the invisible
+ * characters (soft hyphen, zero-width spaces and joiners, invisible operators,
+ * tag characters) that hide text inside what looks like a plain value.
  */
 const TERMINAL_ACTIVE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x7f, 0x9f],
+  [0xad, 0xad],
   [0x61c, 0x61c],
-  [0x200e, 0x200f],
+  [0x200b, 0x200f],
   [0x2028, 0x2029],
   [0x202a, 0x202e],
+  [0x2060, 0x2064],
   [0x2066, 0x2069],
   [0xfeff, 0xfeff],
+  [0xe0000, 0xe007f],
 ];
 
-const TERMINAL_ACTIVE = new RegExp(
-  `[${TERMINAL_ACTIVE_RANGES.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`,
-  "gu",
-);
+const rangeClass = (ranges: ReadonlyArray<readonly [number, number]>): string =>
+  ranges.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("");
+
+const TERMINAL_ACTIVE = new RegExp(`[${rangeClass(TERMINAL_ACTIVE_RANGES)}]`, "gu");
+
+/** The C0 controls (newline and ESC among them) on top of `TERMINAL_ACTIVE`. */
+const TERMINAL_UNSAFE = new RegExp(`[${rangeClass([[0x00, 0x1f], ...TERMINAL_ACTIVE_RANGES])}]`, "gu");
+
+/** `\uXXXX` for every UTF-16 unit of `char`, as a JSON string literal writes it. */
+function escapeUnits(char: string): string {
+  let escaped = "";
+  for (let i = 0; i < char.length; i += 1) escaped += `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`;
+  return escaped;
+}
+
+/**
+ * Make one line of text output safe to print as it is: every character that
+ * could end the line, start a forged one, drive the terminal or hide text is
+ * written as `\uXXXX`. Text without such characters is returned unchanged, so
+ * ordinary paths and messages print exactly as before. Applied to whole lines
+ * at the point they are printed, so a path the filesystem controls (a project
+ * folder whose name holds a newline and `Fix: …`) cannot forge a line even
+ * where it is not quoted as data.
+ *
+ * @param line - One line about to be printed.
+ * @returns The line with unsafe characters escaped.
+ * @example escapeForTerminal("Scope: project (/repo)")
+ */
+export function escapeForTerminal(line: string): string {
+  return line.replace(TERMINAL_UNSAFE, escapeUnits);
+}
 
 /**
  * Show text that a repository or the filesystem controls (a lock's source, a
@@ -632,7 +664,7 @@ const TERMINAL_ACTIVE = new RegExp(
  */
 export function quoteForDisplay(value: string): string {
   const shown = value.length > DISPLAY_TEXT_LIMIT ? `${value.slice(0, DISPLAY_TEXT_LIMIT)}…` : value;
-  return JSON.stringify(shown).replace(TERMINAL_ACTIVE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return JSON.stringify(shown).replace(TERMINAL_ACTIVE, escapeUnits);
 }
 
 /**

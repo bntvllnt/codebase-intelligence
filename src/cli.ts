@@ -57,6 +57,7 @@ import {
   SKILL_AGENT_IDS,
   applySkills,
   describeSkillEntry,
+  escapeForTerminal,
   findRepoRoot,
   isSkillAgentId,
   isSkillScope,
@@ -1398,7 +1399,7 @@ function formatSkillsText(command: SkillsAction, report: SkillsStatusReport | Sk
       "To hand it back, re-add it yourself with the skills CLI from the source the lock records; no command is printed from the lock.",
     );
   }
-  return lines;
+  return lines.map(escapeForTerminal);
 }
 
 program
@@ -1553,21 +1554,21 @@ program
     output(`Codebase Intelligence — agent adoption`);
     output(`──────────────────────────────────────`);
     if (repoResults.length > 0) {
-      output(`Repo instruction files (${resolved}):`);
+      output(escapeForTerminal(`Repo instruction files (${resolved}):`));
       for (const r of repoResults) {
-        output(`  ${r.action.padEnd(9)} ${r.path}`);
+        output(escapeForTerminal(`  ${r.action.padEnd(9)} ${r.path}`));
       }
     }
     if (skillResult) {
       output(``);
       output(`Global skill:`);
       const why = skillResult.reason === undefined ? "" : `  (${skillResult.reason})`;
-      output(`  ${skillResult.action.padEnd(9)} ${skillResult.path}${why}`);
+      output(escapeForTerminal(`  ${skillResult.action.padEnd(9)} ${skillResult.path}${why}`));
     }
     if (gitignoreResult) {
       output(``);
       output(`Git ignore:`);
-      output(`  ${gitignoreResult.action.padEnd(9)} ${gitignoreResult.path}`);
+      output(escapeForTerminal(`  ${gitignoreResult.action.padEnd(9)} ${gitignoreResult.path}`));
     }
     output(``);
     output(`Done. Selected agents will be told to query codebase-intelligence first.`);
