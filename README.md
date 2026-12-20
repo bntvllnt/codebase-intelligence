@@ -150,7 +150,9 @@ codebase-intelligence <command> <path> [options]
 | `--trace <id>` | Return token evidence for one duplicate family |
 | `--focus <name>` | Focus `map` or `drift` on one symbol, file, or scope |
 | `--context-budget <n>` | Bound `map` context pack size |
-| `--min-score <n>` | Minimum drift score for `drift` findings; minimum health score before `health` exits 1 |
+| `--min-score <n>` | Minimum drift score for `drift` findings; minimum health score before `health` or `ci` exits 1. First value set wins: flag, then `ci.minScore` (`ci` only), then `thresholds.health.minScore`, then the default (`health` 70, `ci` 0) |
+| `--max-new <n>` | Most new findings the `ci` `max-new` gate allows. Flag, then `ci.maxNew` |
+| `--baseline <path>` | Known-findings JSON for `ci`. It must exist and every entry must be valid. Flag, then `baseline` in the config |
 | `--score` | Print compact `health` score text |
 | `--preset <name>` | Run `boundaries` with `bulletproof`, `layered`, `hexagonal`, or `feature-sliced` |
 | `--list` | List resolved `boundaries` zones and rules |

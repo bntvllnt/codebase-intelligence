@@ -95,7 +95,7 @@ const OPERATION_HINTS: Record<OperationName, string[]> = {
   health: [
     "Use find_hotspots with metric='risk' to inspect the same risk formula",
     "Use file_context on top health hotspots before refactoring",
-    "Use --min-score in CI when you want health to fail below a threshold",
+    "Set the health threshold with minScore (CLI: --min-score) or thresholds.health.minScore in the config. Precedence: flag, then the command key (ci.minScore, ci only), then the shared key (thresholds.health.minScore), then the default (health 70, ci 0). minScoreSource in the result shows which one applied",
   ],
   boundaries: [
     "Use --list to inspect resolved zones and rules before changing config",

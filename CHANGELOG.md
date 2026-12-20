@@ -17,6 +17,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`ci.tolerance` is deprecated, not removed.** It is valid in 2.5.0 and in `schema.json`, so it
+  still loads (a number, `0` or more) and still does nothing: a percent tolerance has never been
+  enforced. Each command prints one warning on stderr, once per process, that it has no effect and
+  that `ci.maxNew` is an absolute count of new findings. JSON on stdout, MCP stdio framing and exit
+  codes are unchanged. `schema.json` marks it `deprecated`.
+  - *Migration:* delete the key, or use `ci.maxNew` for an allowance. Nothing converts a percent.
+  - A negative or non-numeric value is invalid, as `schema.json` always said (`minimum: 0`): the
+    command exits 2 with `ci.tolerance`. Earlier code accepted a negative number and ignored it.
+- **`health` and the MCP `get_health_score` tool validate the whole config.** Before, `health` never
+  read the config, so a broken file went unnoticed. Now an invalid value anywhere in it (an unknown
+  key, a bad rule, a bad `ci` value) makes `health` exit 2 with the field path, and
+  `get_health_score` return an error. `health` checks the config before it loads the graph, so a
+  bad config indexes nothing.
+  - *Migration:* fix the field named in the error. `health` has no `--config` flag; it finds the
+    file the usual way.
+- **`ci.gate` is shared with `check` and now applies to `ci`.** `check` always read it; `ci` ignored
+  it and gated only on new findings. With `ci.gate: "all"`, `ci` now gates on every finding.
+  `--new-only` and `--all` still win over the config.
+  - *Migration:* if a config sets `ci.gate: "all"` for `check` and a `ci` step relied on new-only,
+    add `--new-only` to that step.
+- **Baseline files are validated strictly, and `baseline: ""` is an error.** A baseline is one of: an
+  array of fingerprints, `{ "fingerprints": [...] }`, or `{ "findings": [{ "fingerprint": ... }] }`
+  (`check --format json` output works as is; extra fields are ignored). The path is read relative to
+  the analyzed directory and must be an existing regular file. Every fingerprint must be a string
+  with at least one non-blank character; its format is not checked. One invalid entry rejects the
+  whole file with exit 2 and its location (`fingerprints[1]`, `findings[0].fingerprint`). An empty
+  list is valid and matches nothing.
+  - *Migration:* remove or fix any bad entry. `baseline: ""` was accepted and ignored; delete the key
+    or point it at a file. Run `check --format json > baseline.json` to make a valid one.
+- **Gate precedence** is flag, then the command's key, then the shared key, then the default:
+  `--min-score`, `ci.minScore`, `thresholds.health.minScore`, then `health` 70 or `ci` 0.
 - **Validation messages use Zod 4 wording.** Field paths, exit codes and MCP `isError` are unchanged for ordinary inputs; for example `limit: Expected number, received string` is now `limit: Invalid input: expected number, received string`.
 - **Non-finite and unsafe numbers are rejected.** Numeric options and MCP arguments now refuse `Infinity`, `-Infinity` and integers beyond ±(2^53−1): `forces --cohesion Infinity` or `hotspots --limit 99999999999999999999` exit 2 with a usage error (MCP returns `isError`), where they were accepted before.
 - **MCP `tools/list` input schemas** list required arguments under `required`, give integer arguments `maximum: 9007199254740991`, and use `additionalProperties: {}`.
@@ -61,12 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     100 (fractions allowed, as the flag already allowed; `schema.json` said integer),
     `maxNew` a non-negative safe integer, `baseline` a non-empty path. A bad value exits 2
     with the field path.
-  - **`ci.tolerance` is rejected** (exit 2, pointing at `ci.maxNew`) and removed from
-    `schema.json`. It was documented as a percent growth allowance and never read; percent
-    of what, and net or new growth, has no single safe meaning next to a baseline.
-  - **`--baseline <missing file>` and a config `baseline` pointing at a missing, non-JSON or
-    wrongly shaped file now exit 2** instead of acting like an empty baseline or crashing
-    with exit 3. `ci --comment <other than markdown>` and `ci --all --new-only` exit 2
+  - **`ci.tolerance` stays valid and is deprecated** (see Changed). It was documented as a
+    percent growth allowance and never read; percent of what, and net or new growth, has no
+    single safe meaning next to a baseline, so it still does nothing.
+  - **`--baseline <missing file>` and a config `baseline` pointing at a missing, non-JSON,
+    wrongly shaped or partly invalid file now exit 2** instead of acting like an empty
+    baseline, hiding an invalid entry, or crashing with exit 3. A baseline such as
+    `{"fingerprints":[<real fingerprint>,123]}` used to report PASS with the finding ignored. `ci --comment <other than markdown>` and `ci --all --new-only` exit 2
     instead of being silently ignored.
   - `get_health_score` applies `thresholds.health.minScore` from the project config. Tool
     names and parameters are unchanged.
