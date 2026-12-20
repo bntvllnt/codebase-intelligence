@@ -9,10 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Upgrade `@modelcontextprotocol/sdk` to 1.32.2, which addresses request-size, session and OAuth issues in the SDK.
-- Upgrade Vitest to 4.1.11 (lockfile resolves 4.1.12) so the tree no longer depends on vulnerable `tinypool` 1.1.1.
-- Pin `vite` 7.3.7 and add `pnpm.overrides` for transitive advisories that a direct bump cannot reach: `proxy-addr` 2.0.8, `body-parser` 2.4.0, `fast-uri` 3.1.9, `ip-address` 10.7.6, `hono` 4.13.18, `path-to-regexp` 8.4.0, `source-map-js` 1.2.2, `brace-expansion` 2.1.7 and 5.0.12, `postcss` 8.5.23, `flatted` 3.4.2, and `nanoid` 3.3.18. Each pinned version is a release at least seven days old.
-- `zod` stays on the 3.x line (`^3.23.0`, locked at 3.25.76). This package only imports the Zod 3 API (`import { z } from "zod"`). GHSA-mrhx-c7xc-m3w5 is in the `$ZodArray` / `handleArrayResult` path, which is the Zod 4 parser; upgrading to 4.x would be a breaking change for a runtime dependency without a clear need.
+- Upgrade all dependencies to the newest versions allowed by the 7-day minimum release age; `pnpm audit` and `pnpm audit --prod` report no known vulnerabilities.
+  - Runtime: `zod` 4.6.7 (GHSA-mrhx-c7xc-m3w5 has no 3.x fix), `commander` 13.1.0, `graphology` 0.26.0, `typescript` ^5.9.3; transitive `cross-spawn` 7.1.2 (three advisories reached through `@modelcontextprotocol/sdk`).
+  - Dev: Vitest and `@vitest/coverage-v8` 5.1.2, `vite` 8.4.2 (GHSA-p4f5-76q4-ffq7), ESLint 10.17.0, `typescript-eslint` 8.75.0, `tsx` 4.23.16.
+  - All `pnpm.overrides` are removed: a fresh resolution without them is audit-clean, and the `vite` override held the critical advisory in place.
+  - Held: `typescript` 6/7 (6 changes `search` scores; 7 has no JavaScript compiler API), `commander` 14+ (requires Node 20+, while `engines.node` is `>=18`), `@types/node` 23+ (kept at the oldest tested runtime).
+
+### Changed
+
+- **Validation messages use Zod 4 wording.** Field paths, exit codes and MCP `isError` are unchanged for ordinary inputs; for example `limit: Expected number, received string` is now `limit: Invalid input: expected number, received string`.
+- **Non-finite and unsafe numbers are rejected.** Numeric options and MCP arguments now refuse `Infinity`, `-Infinity` and integers beyond ±(2^53−1): `forces --cohesion Infinity` or `hotspots --limit 99999999999999999999` exit 2 with a usage error (MCP returns `isError`), where they were accepted before.
+- **MCP `tools/list` input schemas** list required arguments under `required`, give integer arguments `maximum: 9007199254740991`, and use `additionalProperties: {}`.
+- **Extra positional arguments are still ignored** under Commander 13, which rejects them by default. The `ci` and `init` help descriptions wrap at a different word.
 
 ### Added
 

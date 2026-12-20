@@ -601,6 +601,17 @@ describe("CLI core commands (integration)", () => {
   });
 
   describe("CLI option validation", () => {
+    it("rejects non-finite and unsafe numbers with a usage error", () => {
+      for (const args of [
+        ["forces", getFixtureSrcPath(), "--cohesion", "Infinity", "--json"],
+        ["hotspots", getFixtureSrcPath(), "--limit", "99999999999999999999", "--json"],
+      ]) {
+        const result = spawnSync("pnpm", ["exec", "tsx", "src/cli.ts", ...args], { cwd: process.cwd(), encoding: "utf-8" });
+        expect(result.status).toBe(2);
+        expect(result.stdout).toBe("");
+      }
+    });
+
     it("keeps ignoring extra positional arguments", () => {
       const result = spawnSync(
         "pnpm",
