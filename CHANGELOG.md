@@ -34,14 +34,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   messages, source text or config contents are stored. `history [--json]` compares the latest
   entry with the one before it: comparability per metric (health, findings, gates) with reasons,
   verdict changes, a health delta only when comparable, and findings as `added`, `persisting`,
-  `noLongerSeen`, `outOfScope` and `newlyInScope`. A finding whose file left the scope is never called fixed, a finding whose file only entered the scope is never called new, and
-  raw fingerprint differences are reported only as `newlySeenFingerprints` and
+  `noLongerSeen`, `outOfScope`, `newlyInScope` and `moved`. A finding whose file or evaluated
+  lines left the scope is never called fixed, a finding whose file or lines only entered the scope
+  is never called new, and `moved` needs an identical content hash on exactly one disappeared and
+  one appeared file (same rule and message alone prove nothing; content is never stored). Raw
+  fingerprint differences are reported only as `newlySeenFingerprints` and
   `noLongerSeenFingerprints` observations. Legacy entries are kept untouched and compare as
   `unknown`. History writing stays opt-in and `ci` output is unchanged without `--history`.
+- **History stores no ref names and no patches.** `--base` and `--changed-since` refs are hashed
+  into `{kind: sha|ref, hash}`; `--diff-file` and `--changed-since` runs record a hash of the
+  normalized per-file line ranges, so the same lines compare equal whatever the diff file is
+  called. Git ref coverage is stored as coarse buckets (remote branches none/one/many, tags
+  none/some), and health is `not-comparable` when a fetch changes it, since churn reads
+  `git log --all`. Health no longer depends on the scope: `--all`, `--production`, `--new-only`
+  and the diff filters give the same score and stay comparable.
 - **History writes are atomic and concurrency-safe.** Entries go through a temp file and rename
   under a lock with retry and backoff, so parallel `ci --history` runs keep every entry and an
-  interrupted write cannot leave a partial file. An unreadable history file is moved aside to
-  `history.json.corrupt-<timestamp>` with a warning instead of being overwritten.
+  interrupted write cannot leave a partial file. The lock names its owner with a random token
+  and is taken over only from a holder that is provably gone; a live holder, even a paused one,
+  is waited for, and a writer that lost its lock retries instead of overwriting a newer entry.
+  An unreadable history file is moved aside to `history.json.corrupt-<timestamp>` with a warning
+  instead of being overwritten. History failures, including a lock still held after 15 seconds,
+  print a warning and never change `ci`'s exit code or output. Entries are compact JSON; there is
+  no retention or cap, and `docs/cli-reference.md` shows how to prune safely.
 - **MCP contract coverage now exercises the remaining explicit todo stories.**
   Search responses are verified as file-grouped with symbol locations and
   `nextSteps`; `symbol_context` is verified for `AuthService`; `detect_changes`

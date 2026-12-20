@@ -391,20 +391,26 @@ codebase-intelligence history [path] [--json]
 | `health` | `score`, `minScore` (the floor), `scoreGap`, and coverage evidence `{source, measured, estimated, total}` (counts only). |
 | `summary`, `fingerprints` | Check counts, and the raw finding fingerprints (they include line numbers). |
 | `identities` | Line-insensitive finding identities: rule + forward-slash file path + hash of the message, with a count for duplicates. |
-| `scopeFiles` | Hashes of the files the run analyzed, and of the files the new-only/diff filter kept (null when unfiltered). |
-| `basis` | What a run was measured against: tool version, analysis mode, coverage source and basis (`static`, `partial`, `measured`), hashes of the effective analysis and rule config, baseline hash and ignored count, git shape (`non-git`, `shallow`, `full`), the effective scope, and the effective gate thresholds with the overrides passed. |
+| `scopeFiles` | Hashes of the files the run analyzed, and of the files the new-only/diff filter kept (null when unfiltered). With `--changed-since` or `--diff-file`, also one hash per file of the line ranges evaluated (`ranges`). For files that have findings, also one content hash per file (`contents`), used only to recognise a rename. |
+| `basis` | What a run was measured against: tool version, analysis mode, coverage source and basis (`static`, `partial`, `measured`), hashes of the effective analysis and rule config, a hash of the baseline content `ci` applied (taken from the baseline `ci` reports using, never its file name) and the ignored count, git shape (`non-git`, `shallow`, `full`), git ref coverage (`gitRefs`), the effective scope, and the effective gate thresholds with the overrides passed. |
 
-Entries hold hashes and counts, never finding messages, source text or config contents. File paths and rule ids are stored (the same facts SARIF and baselines carry).
+Entries hold hashes and counts, never finding messages, source text, config contents, ref names or remote locations. File paths and rule ids are stored (the same facts SARIF and baselines carry). A `--base` or `--changed-since` ref is stored as `{kind, hash}`: `kind` is `sha` for a commit id and `ref` for a name, and `hash` is a digest of it. The same ref gives the same hash, so runs still compare. `gitRefs` is two coarse buckets (`remoteBranches`: `none`, `one` or `many`; `tags`: `none` or `some`), never names. A diff file is never stored; only a hash of the normalized per-file line ranges it selects, so the same lines compare equal whatever the file is called or how it is worded.
 
 **Comparison.** `history` compares the latest entry with the one before it, whether or not they are comparable, and decides comparability per metric, with `reasons[]`:
 
 | Metric | Not comparable when this changed |
 |---|---|
-| `health` | tool version, analysis mode, coverage source or basis, effective scope, analysis config (`include`/`exclude`/`entry`/`ignore`), git shape (it changes churn) |
-| `findings` | tool version, analysis mode, effective scope, baseline, effective rule config, analysis config |
+| `health` | tool version, analysis mode, coverage source or basis, analysis config (`include`/`exclude`/`entry`/`ignore`), git shape, git ref coverage (both change churn). **Not** the scope: health is computed from the whole graph, so `--all`, `--production`, `--new-only` and the diff filters give the same score and stay comparable (delta 0 on unchanged code). |
+| `findings` | tool version, analysis mode, effective scope, baseline, effective rule config, analysis config, and the evaluated line ranges of any file that has findings (`--changed-since`, `--diff-file`) |
 | `gates` | effective `failOn`, `maxWarnings`, `--min-score`, `--max-new` |
 
-Each verdict change also carries a `status` built only from the metrics it depends on (the check verdict from findings and its own thresholds, the health verdict from health and the min score). A health `delta` is reported only when health is comparable. Ordinary HEAD progress never changes comparability: `--new-only` records the base ref name, not its SHA, and no ref tips are fingerprinted. Effective scope means what actually ran: a `--new-only`, `--changed-since` or `--diff-file` run that fell back to a full check is recorded as such and compares equal to an `--all` run. Two `--diff-file` runs compare as the same scope even when the diff differs. `--changed-workspaces` only adds a summary to `ci` output, so it never affects comparability. A single clone shape is assumed for `full`: a single-branch and an all-refs clone both record `full`.
+Each verdict change also carries a `status` built only from the metrics it depends on (the check verdict from findings and its own thresholds, the health verdict from health and the min score). A health `delta` is reported only when health is comparable. A metric is `unknown`, not changed, when an entry lacks the evidence it needs (a legacy entry, an entry from before line ranges or git refs were recorded, or a Git directory whose refs could not be read).
+
+**Ordinary progress stays comparable.** New commits, pushes of the same refs, new branches and ordinary HEAD movement do not change comparability: `--new-only` records the base ref as a hash, not its SHA, and no ref tips are fingerprinted. Git ref coverage is bucketed (`none`/`one`/`many` remote branches, `none`/`some` tags), so it changes only when a fetch changes what `git log --all` can see, for example a single-branch or `--no-tags` clone that is later widened. Local branches are not counted.
+
+**Effective scope** means what actually ran: a `--new-only`, `--changed-since` or `--diff-file` run that fell back to a full check is recorded as such and compares equal to an `--all` run. When `--diff-file` and `--changed-since` are both given, `--diff-file` is what is applied, and only it is recorded. `--changed-workspaces` only adds a summary to `ci` output, so it never affects comparability.
+
+**Line ranges.** For `--changed-since` and `--diff-file`, the lines evaluated in each file are normalized (merged, per file) and hashed. Two runs of the same lines compare equal, whatever the diff file is named or says. When the lines evaluated in a file with findings differ, `findings` is `not-comparable` and that file's findings are reported as `outOfScope` or `newlyInScope`, never as `noLongerSeen` or `added`: a finding that left or entered the evaluated lines did not change in the code. The same base ref with the same changed lines stays comparable when HEAD moves.
 
 **Finding changes** are keyed by identity, with multiplicity, and totals are always complete (lists show at most 20 items):
 
@@ -414,14 +420,33 @@ Each verdict change also carries a `status` built only from the metrics it depen
 | `persisting` | Identity count present in both runs, even if the line moved. |
 | `noLongerSeen` | Identity count that shrank while its file was still in scope. This is an observation, not proof of a fix. |
 | `outOfScope` | Findings whose file the latest run could not report (not in the new-only/diff filter, deleted, no longer analyzed, or dropped by `--production`). Dropped from scope is not fixed. |
-| `newlyInScope` | Findings in the latest run whose file already existed but was outside the previous run's scope (for example a file that only entered a `--new-only` diff). Entering the scope is not a new finding. |
+| `newlyInScope` | Findings in the latest run whose file already existed but was outside the previous run's scope or evaluated lines (for example a file that only entered a `--new-only` diff). Entering the scope is not a new finding. |
+| `moved` | Findings of a file that disappeared and reappeared under another path, with `{ruleId, from, to, count}`. Only on evidence: the two files have the same content hash, and exactly one disappeared file and one appeared file share it. Same rule and message alone prove nothing. |
 | `observations.newlySeenFingerprints`, `observations.noLongerSeenFingerprints` | Raw fingerprint set differences. They include line numbers, so they are observations and never resolutions. |
 
 **Unknown, not guessed.** Legacy entries (no `schema`) are read and never rewritten. Any comparison involving one reports `unknown` for the evidence it lacks (health, identities, gate thresholds), `findings` is `null`, and no delta is reported.
 
 **JSON** keeps `path`, `entries`, `trend` and `summary`, and adds `comparison` (`null` until two entries exist) and `warnings`. Text output starts with the original `summary`, `path=` and `delta=` lines, then a short comparison.
 
-**Write safety.** Writes are atomic (temp file in the same directory, flushed, renamed) and serialized by a lock file with retry and backoff, with the file re-read inside the lock, so concurrent `ci --history` runs keep every entry and an interrupted write cannot leave a partial history. A lock or temp file left by a dead process is reclaimed after about 10 seconds or 1 minute. If the existing file is not a JSON array it is never overwritten: it is moved to `history.json.corrupt-<timestamp>` and a new history starts, with a warning on stderr. If it cannot be read at all (for example it is a directory), recording fails with a warning and `history` reports it.
+**Write safety.** Writes are atomic (temp file in the same directory, flushed, renamed) and serialized by a lock file with retry and backoff, with the file re-read inside the lock, so concurrent `ci --history` runs keep every entry and an interrupted write cannot leave a partial history. The lock names its owner with a random token. It is released only if it still carries the writer's own token, and it is refreshed while a long write runs. A lock is taken over only from a holder that is provably gone: its process is not running on this host, or it has sent no heartbeat for 10 minutes (another host, a reused process id), or its owner cannot be read for 10 seconds. A live holder is waited for, even if it is paused. A writer whose lock was taken or removed while it was paused notices before replacing the file, discards its temp file and retries, so it never overwrites a newer entry. Temp files of dead writers are removed. If the existing file is not a JSON array it is never overwritten: it is moved to `history.json.corrupt-<timestamp>` and a new history starts, with a warning on stderr. If it cannot be read at all (for example it is a directory), recording fails with a warning and `history` reports it.
+
+**History never changes `ci`'s result.** If the lock cannot be taken within 15 seconds, or the file cannot be read or written, `ci --history` prints `Warning: could not record history: ...` on stderr and does not record that run (the warning says whether a holder is running and that nothing was written). The exit code, the report on stdout and `--output` are exactly what they are without `--history`. Delete a lock file only after checking that no `ci --history` is running.
+
+**Size and pruning.** Entries are written as compact JSON on one line. History is never trimmed automatically: there is no retention or size cap, and each entry holds the identities and hashed file lists of one run, so the file grows with the number of runs and the number of files with findings. To keep the last 50 entries, run this when no `ci --history` is running (there is no `.codebase-intelligence/history.json.lock`): it writes a temp file and renames it over the history.
+
+```bash
+node -e 'const fs=require("fs");const f=".codebase-intelligence/history.json";const t=f+".prune.tmp";fs.writeFileSync(t,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")).slice(-50))+"\n");fs.renameSync(t,f)'
+```
+
+**Known limits.** History is evidence for comparing runs, not proof of what changed in the code.
+
+| Limit | What it means |
+|---|---|
+| Tool version | Any change of tool version makes `health` and `findings` `not-comparable`, because scoring and rules can change between versions. Compare runs of one version. |
+| Git refs | Churn reads `git log --all`, so a fetch that changes whether remote branches (`none`, `one`, `many`) or tags (`none`, `some`) are visible makes `health` `not-comparable`. Adding a second remote branch to a clone that already sees several is not detected, and local branches are ignored. |
+| Renames | `moved` needs an identical content hash on a file that disappeared and a file that appeared. A rename that also edits the file, a split or a merge, and several identical files are not detected and stay `outOfScope` plus `added`. It is a heuristic, not proof of the same code. |
+| Ranges | A `--changed-since` base that moves, or a diff that selects other lines, makes `findings` `not-comparable` for the files with findings, and their findings are `outOfScope` or `newlyInScope`. A finding on a genuinely new line in such a file is also `newlyInScope`, not `added`. |
+| Growth | No retention or cap; prune as above. |
 
 ### init
 

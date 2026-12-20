@@ -576,14 +576,26 @@ interface FindingHistoryEntryV2 extends FindingHistoryEntry {
   health: { score: number; minScore: number; scoreGap: number;
             coverage: { source: CoverageSource; measured: number; estimated: number; total: number } };
   identities: HistoryIdentity[];           // { ruleId, file (posix), messageHash, analyzed, count }
-  scopeFiles: { analyzed: string[]; filtered: string[] | null };   // file hashes
-  basis: HistoryBasis;                     // tool version, analysis mode, coverage, config hashes, baseline, git shape, scope, gates
+  scopeFiles: HistoryScopeFiles;           // file hashes, plus line-range and content hashes (below)
+  basis: HistoryBasis;                     // tool version, analysis mode, coverage, config hashes, baseline, git shape and ref coverage, scope, gates
 }
+
+interface HistoryScopeFiles {
+  analyzed: string[];                      // 10-hex hashes of the analyzed files
+  filtered: string[] | null;               // files the new-only/diff filter kept; null when unfiltered
+  ranges?: Record<string, string> | null;  // file hash -> hash of the normalized line ranges evaluated; null without a range filter
+  contents?: Record<string, string>;       // file hash -> content hash, only for files with findings (rename evidence); never content
+}
+
+interface HistoryRefId { kind: "sha" | "ref"; hash: string }          // a ref name is never stored; "sha" is a commit id
+interface HistoryGitRefs { remoteBranches: "none" | "one" | "many"; tags: "none" | "some" }   // what `git log --all` can see
 ```
 
-`HistoryComparison` (from `history --json`) holds `latest`/`previous` summaries, per-metric `HistoryMetricComparison` (`status`: `comparable | not-comparable | unknown`, `reasons[]`) for `health`, `findings` and `gates`, `verdicts` (overall, health, check, each with `previous`, `current`, `changed`, `status`), the `health` score `delta` (null unless comparable), `findings` (`added`, `persisting`, `noLongerSeen`, `outOfScope`, `newlyInScope`; null when an entry has no identities), and fingerprint `observations`.
+`HistoryBasis.scope` records `base` and `changedSince` as `HistoryRefId | null`, `diffFile` as a boolean, `fellBack`, and `ranges` (a hash of the normalized per-file line ranges applied, or null). `HistoryBasis.gitRefs` is `HistoryGitRefs | null` (null when refs could not be read or the directory is not a Git repository). Plaintext refs written by an earlier version are hashed when read.
 
-`CheckScope` and `CheckObservation` are the scope facts a check run applied (including fallbacks to a full check). `runCi` passes them to an optional `observe` callback; they are not part of `CiResult`.
+`HistoryComparison` (from `history --json`) holds `latest`/`previous` summaries, per-metric `HistoryMetricComparison` (`status`: `comparable | not-comparable | unknown`, `reasons[]`) for `health`, `findings` and `gates`, `verdicts` (overall, health, check, each with `previous`, `current`, `changed`, `status`), the `health` score `delta` (null unless comparable), `findings` (`added`, `persisting`, `noLongerSeen`, `outOfScope`, `newlyInScope`, `moved`; null when an entry has no identities), and fingerprint `observations`. `moved` is `{ total, items: [{ ruleId, from, to, count }], truncated }`.
+
+`CheckScope` and `CheckObservation` are the scope facts a check run applied (including fallbacks to a full check and, for `--changed-since` and `--diff-file`, the normalized line `ranges` per file). `runCi` passes them to an optional `observe` callback; they are not part of `CiResult`.
 
 ## Doctor Result
 

@@ -61,7 +61,7 @@ src/
   watch/index.ts       <- Local watch readiness and debounced change events
   migration/index.ts   <- Config migration dry-run/write support
   hooks/index.ts       <- Local hook planning/install for the same CI gate
-  history/             <- Comparable run snapshots under .codebase-intelligence/ (snapshot, compare, store, format; index.ts composes them)
+  history/             <- Comparable run snapshots under .codebase-intelligence/ (snapshot, scope, changes, compare, store, format; index.ts composes them)
   explain/index.ts     <- Rule explanation surface
   mcp/index.ts         <- 29 MCP tools for LLM integration
   mcp/hints.ts         <- Operation-keyed next-step hints for MCP tool responses
