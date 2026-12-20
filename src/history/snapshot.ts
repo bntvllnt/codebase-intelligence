@@ -1,20 +1,25 @@
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
+import fs from "fs";
+import path from "path";
 import { baselineFingerprints, type CiOptions, type CiResult } from "../ci/index.js";
 import { resolveSetting } from "../rules/engine.js";
 import { ALL_RULES } from "../rules/registry.js";
 import type {
   CheckObservation,
+  CheckScope,
   CodebaseGraph,
   CodebaseIntelligenceConfig,
   FindingHistoryEntryV2,
   HistoryBasis,
   HistoryCoverageBasis,
+  HistoryGitRefs,
   HistoryGitShape,
   HistoryScopeFiles,
 } from "../types/index.js";
-import { buildIdentities, canonicalJson, posixPath, shortHash } from "./identity.js";
+import { buildIdentities, canonicalJson, posixPath, refId, shortHash } from "./identity.js";
 
-export interface HistorySnapshotInput {
+interface HistorySnapshotInput {
   rootDir: string;
   toolVersion: string;
   graph: CodebaseGraph;
@@ -42,6 +47,59 @@ function gitShape(rootDir: string): HistoryGitShape {
   }
 }
 
+function refNames(rootDir: string, namespace: string): string[] {
+  const output = execFileSync("git", ["for-each-ref", "--format=%(refname)", namespace], {
+    cwd: rootDir,
+    encoding: "utf-8",
+    timeout: 5000,
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return output.split("\n").filter(Boolean);
+}
+
+/**
+ * Which refs `git log --all` can see, as counts bucketed to none/one/many (tags: none/some). The bucket
+ * is stable across ordinary commits, pushes and new branches, and changes for a single-branch or
+ * `--no-tags` clone. Names are counted and dropped, never stored. Null when refs cannot be read.
+ */
+function gitRefs(rootDir: string, shape: HistoryGitShape): HistoryGitRefs | null {
+  if (shape === "non-git") return null;
+  try {
+    const remoteBranches = refNames(rootDir, "refs/remotes").filter((name) => !name.endsWith("/HEAD")).length;
+    const tags = refNames(rootDir, "refs/tags").length;
+    return { remoteBranches: remoteBranches === 0 ? "none" : remoteBranches === 1 ? "one" : "many", tags: tags === 0 ? "none" : "some" };
+  } catch {
+    return null;
+  }
+}
+
+/** Content hash per file, for files inside the project root only. Content itself is never kept. */
+function contentHashes(rootDir: string, files: Iterable<string>): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(path.resolve(rootDir));
+  } catch {
+    return hashes;
+  }
+  for (const file of new Set(files)) {
+    try {
+      const real = fs.realpathSync(path.resolve(realRoot, file));
+      if (real !== realRoot && !real.startsWith(realRoot + path.sep)) continue;
+      hashes[shortHash(posixPath(file), 10)] = createHash("sha256").update(fs.readFileSync(real)).digest("hex").slice(0, 16);
+    } catch {
+      continue;
+    }
+  }
+  return hashes;
+}
+
+function rangeSignatures(ranges: CheckScope["ranges"]): Record<string, string> | null {
+  if (!ranges) return null;
+  return Object.fromEntries(Object.entries(ranges).map(([file, list]) => [shortHash(posixPath(file), 10), shortHash(canonicalJson(list), 10)]));
+}
+
 function coverageBasis(measured: number, estimated: number): HistoryCoverageBasis {
   if (measured === 0) return "static";
   return estimated > 0 ? "partial" : "measured";
@@ -58,7 +116,8 @@ function effectiveRules(config: CodebaseIntelligenceConfig): Array<[string, stri
 function buildBasis({ rootDir, toolVersion, graph, ci, options, observation }: HistorySnapshotInput): HistoryBasis {
   const { config, scope } = observation;
   const { coverage } = ci.health;
-  const baseline = options.baseline ? baselineFingerprints(rootDir, options.baseline) : null;
+  const baseline = ci.baseline.path ? baselineFingerprints(rootDir, ci.baseline.path) : null;
+  const git = gitShape(rootDir);
   return {
     toolVersion,
     analysisMode: graph.stats.analysisMode,
@@ -70,15 +129,17 @@ function buildBasis({ rootDir, toolVersion, graph, ci, options, observation }: H
       rules: shortHash(canonicalJson({ rules: effectiveRules(config), boundaries: config.boundaries })),
     },
     baseline: { hash: baseline ? shortHash([...baseline].sort().join("\n")) : null, ignored: ci.baseline.ignoredFindings },
-    git: gitShape(rootDir),
+    git,
+    gitRefs: gitRefs(rootDir, git),
     scope: {
       gate: scope.gate,
-      base: scope.base,
-      changedSince: scope.changedSince,
+      base: scope.base === null ? null : refId(scope.base),
+      changedSince: scope.changedSince === null ? null : refId(scope.changedSince),
       diffFile: scope.diffFile,
       changedWorkspaces: options.changedWorkspaces === true,
       production: scope.production,
       fellBack: scope.fellBack,
+      ranges: scope.ranges ? shortHash(canonicalJson(scope.ranges)) : null,
     },
     gates: {
       failOn: config.ci?.failOn ?? "error",
@@ -102,9 +163,12 @@ function hashedFiles(files: Iterable<string>): string[] {
 export function buildHistoryEntry(input: HistorySnapshotInput): FindingHistoryEntryV2 {
   const { graph, ci, observation } = input;
   const analyzedFiles = graph.nodes.filter((node) => node.type === "file").map((node) => posixPath(node.id));
+  const identities = buildIdentities(ci.check.findings, new Set(analyzedFiles));
   const scopeFiles: HistoryScopeFiles = {
     analyzed: hashedFiles(analyzedFiles),
     filtered: observation.scope.files ? hashedFiles(observation.scope.files) : null,
+    ranges: rangeSignatures(observation.scope.ranges),
+    contents: contentHashes(input.rootDir, identities.map((identity) => identity.file)),
   };
   return {
     schema: 2,
@@ -127,7 +191,7 @@ export function buildHistoryEntry(input: HistorySnapshotInput): FindingHistoryEn
         total: ci.health.coverage.totalFiles,
       },
     },
-    identities: buildIdentities(ci.check.findings, new Set(analyzedFiles)),
+    identities,
     scopeFiles,
     basis: buildBasis(input),
   };

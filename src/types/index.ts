@@ -500,6 +500,7 @@ export interface CheckScope {
   gate: "all" | "new-only";
   /** Base ref the new-only gate resolved to; null when the gate is "all" or no base was configured. */
   base: string | null;
+  /** The `--changed-since` ref when it was the filter applied; null when `--diff-file` took precedence or none was given. */
   changedSince: string | null;
   diffFile: boolean;
   production: boolean;
@@ -507,6 +508,8 @@ export interface CheckScope {
   fellBack: Array<"new-only" | "changed-since" | "diff-file">;
   /** Files kept by the applied new-only/diff filters; null when no file filter was applied. */
   files: string[] | null;
+  /** Merged line ranges of the applied `--changed-since`/`--diff-file` filter per kept file; null when neither was applied. */
+  ranges: Record<string, Array<{ start: number; end: number }>> | null;
 }
 
 export interface CheckObservation {
@@ -516,6 +519,22 @@ export interface CheckObservation {
 
 export type HistoryGitShape = "non-git" | "shallow" | "full";
 export type HistoryCoverageBasis = "static" | "partial" | "measured";
+
+/** A ref name kept only as a hash plus whether it looked like a commit id, so branch names never reach history. */
+export interface HistoryRefId {
+  kind: "sha" | "ref";
+  hash: string;
+}
+
+/**
+ * Coarse view of which refs `git log --all` can see, which is what churn (and so health) is computed from.
+ * Counts are bucketed so ordinary commits, pushes and new branches do not change it, while a single-branch
+ * or `--no-tags` clone of the same commit does.
+ */
+export interface HistoryGitRefs {
+  remoteBranches: "none" | "one" | "many";
+  tags: "none" | "some";
+}
 
 /** A finding identity that survives line movement: rule + posix file + message hash, counted per duplicate. */
 export interface HistoryIdentity {
@@ -535,14 +554,18 @@ export interface HistoryBasis {
   config: { analysis: string; rules: string };
   baseline: { hash: string | null; ignored: number };
   git: HistoryGitShape;
+  /** Null for a non-Git directory, and for a Git one whose refs could not be read (then health comparability is unknown). */
+  gitRefs: HistoryGitRefs | null;
   scope: {
     gate: "all" | "new-only";
-    base: string | null;
-    changedSince: string | null;
+    base: HistoryRefId | null;
+    changedSince: HistoryRefId | null;
     diffFile: boolean;
     changedWorkspaces: boolean;
     production: boolean;
     fellBack: Array<"new-only" | "changed-since" | "diff-file">;
+    /** Hash of the normalized per-file line ranges the check applied; null when no range filter ran. Never the patch itself. */
+    ranges: string | null;
   };
   gates: {
     failOn: "error" | "warn" | "never";
@@ -557,6 +580,13 @@ export interface HistoryBasis {
 export interface HistoryScopeFiles {
   analyzed: string[];
   filtered: string[] | null;
+  /**
+   * Per-file hash of the line ranges applied to it; null when no range filter ran. Absent on entries
+   * written before ranges were recorded, which compare as unknown when a run used ranges.
+   */
+  ranges?: Record<string, string> | null;
+  /** Per-file content hash for files that carry findings, so a rename can be told from an unrelated add and delete. Never content. */
+  contents?: Record<string, string>;
 }
 
 /** Legacy (schema-less) entry: written by `ci --history` before comparable snapshots existed. */
@@ -607,6 +637,13 @@ export interface HistoryIdentityBucket {
   truncated: boolean;
 }
 
+/** Findings whose file was renamed: the same rule and message in a file that disappeared and one that appeared with identical content. */
+export interface HistoryMovedBucket {
+  total: number;
+  items: Array<{ ruleId: string; from: string; to: string; count: number }>;
+  truncated: boolean;
+}
+
 export interface HistoryFingerprintBucket {
   total: number;
   items: string[];
@@ -642,6 +679,8 @@ export interface HistoryComparison {
     outOfScope: HistoryIdentityBucket;
     /** In the latest run but not the previous one because the previous run did not cover a file that already existed. Never a new finding. */
     newlyInScope: HistoryIdentityBucket;
+    /** Renamed files only: a disappeared and an appeared file share one content hash, so their findings moved rather than changed. */
+    moved: HistoryMovedBucket;
   } | null;
   /** Raw fingerprint differences. They include line numbers, so they are observations, not resolutions. */
   observations: {

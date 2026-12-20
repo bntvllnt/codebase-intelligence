@@ -11,7 +11,7 @@ import { parseHistoryEntry } from "./schema.js";
 import { buildHistoryEntry } from "./snapshot.js";
 import { appendHistoryItem, historyFilePath, readHistoryFile, type HistoryRead } from "./store.js";
 
-export interface HistoryRecordInput {
+interface HistoryRecordInput {
   rootDir: string;
   toolVersion: string;
   graph: CodebaseGraph;
@@ -19,7 +19,7 @@ export interface HistoryRecordInput {
   options: CiOptions;
 }
 
-export interface HistoryRecording {
+interface HistoryRecording {
   /** Pass to `runCi` as `options.observe` so the recorder sees the scope the check actually applied. */
   observe: (observation: CheckObservation) => void;
   /** Append a schema 2 entry for the finished run, then return the updated history. */

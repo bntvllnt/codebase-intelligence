@@ -1,10 +1,15 @@
 import { createHash } from "crypto";
 import path from "path";
-import type { Finding, HistoryIdentity } from "../types/index.js";
+import type { Finding, HistoryIdentity, HistoryRefId } from "../types/index.js";
 
 /** Stable short digest used for every hashed value in a history entry. */
 export function shortHash(text: string, length = 16): string {
   return createHash("sha256").update(text).digest("hex").slice(0, length);
+}
+
+/** A ref name as a hash plus whether it is a commit id, so branch names are never stored. */
+export function refId(name: string): HistoryRefId {
+  return { kind: /^[0-9a-f]{7,40}$/i.test(name) ? "sha" : "ref", hash: shortHash(name, 12) };
 }
 
 /** Forward-slash relative path, so identities match across operating systems. */

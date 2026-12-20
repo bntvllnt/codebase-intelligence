@@ -3,6 +3,7 @@ import type {
   HistoryComparison,
   HistoryIdentityBucket,
   HistoryMetricComparison,
+  HistoryMovedBucket,
   HistoryVerdictChange,
 } from "../types/index.js";
 
@@ -23,6 +24,12 @@ function listLines(sign: string, bucket: HistoryIdentityBucket): string[] {
   return lines;
 }
 
+function movedLines(bucket: HistoryMovedBucket): string[] {
+  const lines = bucket.items.map((item) => `  > ${item.ruleId} ${item.from} -> ${item.to}${item.count > 1 ? ` x${String(item.count)}` : ""}`);
+  if (bucket.truncated) lines.push(`  ... ${String(bucket.total)} in total, list capped`);
+  return lines;
+}
+
 function comparisonLines(comparison: HistoryComparison): string[] {
   const { metrics, verdicts, health, findings, observations } = comparison;
   const lines = [
@@ -37,11 +44,12 @@ function comparisonLines(comparison: HistoryComparison): string[] {
     lines.push(`findings: unknown (${metricNote(metrics.findings)})`);
   } else {
     lines.push(
-      `findings [${metricNote(metrics.findings)}]: ${String(findings.added.total)} added, ${String(findings.persisting.total)} persisting, ${String(findings.noLongerSeen.total)} noLongerSeen, ${String(findings.outOfScope.total)} outOfScope, ${String(findings.newlyInScope.total)} newlyInScope`,
+      `findings [${metricNote(metrics.findings)}]: ${String(findings.added.total)} added, ${String(findings.persisting.total)} persisting, ${String(findings.noLongerSeen.total)} noLongerSeen, ${String(findings.outOfScope.total)} outOfScope, ${String(findings.newlyInScope.total)} newlyInScope, ${String(findings.moved.total)} moved`,
       ...listLines("+", findings.added),
       ...listLines("-", findings.noLongerSeen),
       ...listLines("~", findings.outOfScope),
       ...listLines("?", findings.newlyInScope),
+      ...movedLines(findings.moved),
     );
   }
   if (metrics.gates.status !== "comparable") lines.push(`gates: ${metricNote(metrics.gates)}`);

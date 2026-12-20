@@ -85,6 +85,83 @@ describe("comparability: git shape", () => {
   }, 240_000);
 });
 
+describe("comparability: git ref coverage (churn reads every ref)", () => {
+  /** An origin with a second branch and a tag, cloned the narrow way: one branch, no tags. */
+  function narrowClone(): string {
+    const origin = h.project(FILES, COMMENTS_ONLY);
+    h.initGit(origin);
+    h.git(origin, ["branch", "feature-private-name"]);
+    h.git(origin, ["tag", "release-private-tag"]);
+    const holder = h.project({});
+    const clone = path.join(holder, "clone");
+    h.git(holder, ["clone", "-q", "--single-branch", "--no-tags", `file://${origin}`, clone]);
+    return clone;
+  }
+
+  it("makes health not comparable when a fetch widens the visible refs, but keeps findings comparable", async () => {
+    const clone = narrowClone();
+    await h.ci(clone, ["--all"]);
+    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
+    await h.ci(clone, ["--all"]);
+    const comparison = await latestComparison(clone);
+    expect(comparison.metrics.health.status).toBe("not-comparable");
+    expect(comparison.metrics.health.reasons).toEqual(["git ref coverage changed (remote branches one, tags none -> remote branches many, tags some)"]);
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.metrics.findings.status).toBe("comparable");
+    expect(comparison.verdicts.health.status).toBe("not-comparable");
+    expect(must(comparison.findings, "findings").persisting.total).toBe(3);
+  }, 240_000);
+
+  it("keeps health comparable across ordinary commits, a new local branch and a push of the same refs", async () => {
+    const clone = narrowClone();
+    await h.ci(clone, ["--all"]);
+    h.git(clone, ["checkout", "-q", "-b", "topic-private-name"]);
+    h.write(clone, "src/c.ts", "export const c = 3;\n");
+    h.commit(clone, "more work");
+    await h.ci(clone, ["--all"]);
+    const comparison = await latestComparison(clone);
+    expect(comparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(comparison.health.delta).not.toBeNull();
+  }, 240_000);
+
+  it("stores only bucketed counts of refs: no branch names, tag names or remote locations", async () => {
+    const clone = narrowClone();
+    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
+    await h.ci(clone, ["--all"]);
+    const [entry] = z.array(z.object({ basis: z.object({ gitRefs: z.unknown() }) })).parse(h.rawEntries(clone));
+    expect(must(entry).basis.gitRefs).toEqual({ remoteBranches: "many", tags: "some" });
+    const text = fs.readFileSync(h.historyFile(clone), "utf-8");
+    for (const secret of ["feature-private-name", "release-private-tag", "file://", "origin", path.dirname(clone)]) expect(text).not.toContain(secret);
+  }, 180_000);
+
+  it("reports health as unknown, not changed, when an entry could not read its refs", async () => {
+    const clone = narrowClone();
+    await h.ci(clone, ["--all"]);
+    await h.ci(clone, ["--all"]);
+    h.rewriteEntries(clone, (entries) => {
+      setPath(entries[0], ["basis", "gitRefs"], null);
+    });
+    const comparison = await latestComparison(clone);
+    expect(comparison.metrics.health.status).toBe("unknown");
+    expect(comparison.metrics.health.reasons).toEqual(["previous entry could not read its git refs"]);
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.metrics.findings.status).toBe("comparable");
+  }, 240_000);
+
+  it("treats an entry from before ref coverage was recorded as unknown, never as a change", async () => {
+    const clone = narrowClone();
+    await h.ci(clone, ["--all"]);
+    await h.ci(clone, ["--all"]);
+    h.rewriteEntries(clone, (entries) => {
+      setPath(entries[0], ["basis", "gitRefs"], undefined);
+    });
+    expect(JSON.stringify(h.rawEntries(clone)[0])).not.toContain("gitRefs");
+    const comparison = await latestComparison(clone);
+    expect(comparison.metrics.health.status).toBe("unknown");
+    expect(comparison.metrics.health.reasons).toEqual(["previous entry could not read its git refs"]);
+  }, 240_000);
+});
+
 describe("comparability: coverage", () => {
   const coverage = (files: Record<string, number[]>): string =>
     JSON.stringify(Object.fromEntries(Object.entries(files).map(([file, counts]) => [file, { s: Object.fromEntries(counts.map((count, index) => [String(index), count])) }])));
@@ -181,6 +258,35 @@ describe("comparability: config, baseline and gate overrides", () => {
     expect(must(second).basis.baseline.hash).toMatch(/^[0-9a-f]{16}$/);
     expect(fs.readFileSync(h.historyFile(dir), "utf-8")).not.toContain("baseline.json");
   }, 180_000);
+
+  it("hashes the baseline content that ci applied, not the file name or the order of its entries", async () => {
+    const dir = h.project(FILES, COMMENTS_ONLY);
+    const first = await h.ci(dir, ["--all"]);
+    const fingerprints = ciFingerprints.parse(JSON.parse(first.stdout)).check.findings.map((finding) => finding.fingerprint);
+    h.write(dir, "baseline.json", JSON.stringify(fingerprints));
+    h.write(dir, "renamed-baseline.json", JSON.stringify([...fingerprints].reverse()));
+    h.write(dir, "smaller-baseline.json", JSON.stringify(fingerprints.slice(1)));
+
+    await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
+    await h.ci(dir, ["--all", "--baseline", "renamed-baseline.json"]);
+    const same = await latestComparison(dir);
+    expect(same.metrics.findings.status).toBe("comparable");
+
+    await h.ci(dir, ["--all", "--baseline", "smaller-baseline.json"]);
+    const smaller = await latestComparison(dir);
+    expect(smaller.metrics.findings.status).toBe("not-comparable");
+    expect(smaller.metrics.findings.reasons.join(" ")).toContain("baseline changed");
+
+    const hashes = z
+      .array(z.object({ basis: z.object({ baseline: z.object({ hash: z.string().nullable() }) }) }))
+      .parse(h.rawEntries(dir))
+      .map((entry) => entry.basis.baseline.hash);
+    expect(hashes).toHaveLength(4);
+    expect(hashes[1]).toBe(hashes[2]);
+    expect(hashes[3]).not.toBe(hashes[2]);
+    const text = fs.readFileSync(h.historyFile(dir), "utf-8");
+    for (const name of ["baseline.json", "renamed-baseline.json", "smaller-baseline.json"]) expect(text).not.toContain(name);
+  }, 240_000);
 
   it("reports each changed gate override as a gate reason and leaves findings and health comparable", async () => {
     const dir = h.project(FILES, COMMENTS_ONLY);

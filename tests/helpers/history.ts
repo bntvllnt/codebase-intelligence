@@ -1,18 +1,22 @@
-import { execFile, execFileSync, execSync } from "node:child_process";
+import { execFile, execFileSync, execSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { FindingHistoryResult } from "../../src/types/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const repoRoot = path.resolve(here, "..", "..");
-export const cliPath = path.join(repoRoot, "dist", "cli.js");
+const repoRoot = path.resolve(here, "..", "..");
+const cliPath = path.join(repoRoot, "dist", "cli.js");
 const pexec = promisify(execFile);
 
-export interface RunResult {
+/** Same noreply identity the other real-git E2E suites use for throwaway repos. */
+const GIT_EMAIL = "32437578+bntvllnt@users.noreply.github.com";
+const GIT_NAME = "Boundary Test";
+
+interface RunResult {
   status: number;
   stdout: string;
   stderr: string;
@@ -26,7 +30,7 @@ const failureSchema = z.object({
 const historyResultSchema = z.custom<FindingHistoryResult>((value) => typeof value === "object" && value !== null);
 const looseRecord = z.record(z.string(), z.unknown());
 
-export const ALL_RULE_IDS = [
+const ALL_RULE_IDS = [
   "no-comments",
   "no-boundary-violations",
   "no-circular-deps",
@@ -68,7 +72,7 @@ export function must<T>(value: T | null | undefined, what = "value"): T {
   return value;
 }
 
-export interface HistoryHarness {
+interface HistoryHarness {
   home: string;
   setup: () => void;
   cleanup: () => void;
@@ -84,6 +88,8 @@ export interface HistoryHarness {
   rawEntries: (dir: string) => unknown[];
   rewriteEntries: (dir: string, edit: (entries: unknown[]) => void) => void;
   historyFile: (dir: string) => string;
+  /** A separate live process that takes the real history lock and keeps it for `ms`, so a run can meet a busy writer. */
+  holdLock: (dir: string, ms: number) => Promise<{ done: Promise<void> }>;
 }
 
 /** Real-process harness: isolated HOME and git config, throwaway projects, the built CLI. */
@@ -99,7 +105,7 @@ export function createHistoryHarness(prefix: string): HistoryHarness {
     NO_COLOR: "1",
   });
   const git = (dir: string, args: readonly string[]): string =>
-    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.email=test@example.com", "-c", "user.name=Test User", ...args], {
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", `user.email=${GIT_EMAIL}`, "-c", `user.name=${GIT_NAME}`, ...args], {
       cwd: dir,
       env: env(),
       encoding: "utf-8",
@@ -163,5 +169,26 @@ export function createHistoryHarness(prefix: string): HistoryHarness {
       fs.writeFileSync(historyFile(dir), `${JSON.stringify(entries, null, 2)}\n`);
     },
     historyFile,
+    holdLock: async (dir, ms) => {
+      const lock = `${historyFile(dir)}.lock`;
+      const script = path.join(home, "hold-lock.mjs");
+      const store = pathToFileURL(path.join(repoRoot, "dist", "history", "store.js")).href;
+      fs.writeFileSync(
+        script,
+        `import { withHistoryLock } from ${JSON.stringify(store)};
+const [file, ms] = process.argv.slice(2);
+withHistoryLock(file, () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(ms)); });
+`,
+      );
+      const child = spawn(process.execPath, [script, historyFile(dir), String(ms)], { stdio: "ignore", env: env() });
+      const done = new Promise<void>((resolve) => {
+        child.on("exit", () => {
+          resolve();
+        });
+      });
+      for (let attempt = 0; attempt < 500 && !fs.existsSync(lock); attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (!fs.existsSync(lock)) throw new Error("the lock holder never took the lock");
+      return { done };
+    },
   };
 }

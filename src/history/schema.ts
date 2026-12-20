@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FindingHistoryEntry, FindingHistoryEntryV2 } from "../types/index.js";
+import { refId } from "./identity.js";
 
 const verdictSchema = z.enum(["pass", "warn", "fail"]);
 const binaryVerdictSchema = z.enum(["pass", "fail"]);
@@ -23,6 +24,11 @@ const legacyFields = {
 
 const legacyEntrySchema: z.ZodType<FindingHistoryEntry> = z.object(legacyFields);
 
+/** A hashed ref. A plaintext name from an earlier entry is hashed on read, so it never reaches a comparison or output. */
+const refIdSchema = z.union([z.object({ kind: z.enum(["sha", "ref"]), hash: z.string() }), z.string().transform(refId)]);
+
+const gitRefsSchema = z.object({ remoteBranches: z.enum(["none", "one", "many"]), tags: z.enum(["none", "some"]) });
+
 const basisSchema = z.object({
   toolVersion: z.string(),
   analysisMode: z.enum(["full-program", "ast-only"]),
@@ -30,14 +36,16 @@ const basisSchema = z.object({
   config: z.object({ analysis: z.string(), rules: z.string() }),
   baseline: z.object({ hash: z.string().nullable(), ignored: z.number() }),
   git: z.enum(["non-git", "shallow", "full"]),
+  gitRefs: gitRefsSchema.nullable().default(null),
   scope: z.object({
     gate: z.enum(["all", "new-only"]),
-    base: z.string().nullable(),
-    changedSince: z.string().nullable(),
+    base: refIdSchema.nullable(),
+    changedSince: refIdSchema.nullable(),
     diffFile: z.boolean(),
     changedWorkspaces: z.boolean(),
     production: z.boolean(),
     fellBack: z.array(fallbackSchema),
+    ranges: z.string().nullable().default(null),
   }),
   gates: z.object({
     failOn: z.enum(["error", "warn", "never"]),
@@ -64,7 +72,12 @@ const entryV2Schema: z.ZodType<FindingHistoryEntryV2> = z.object({
   identities: z.array(
     z.object({ ruleId: z.string(), file: z.string(), messageHash: z.string(), analyzed: z.boolean(), count: z.number() }),
   ),
-  scopeFiles: z.object({ analyzed: z.array(z.string()), filtered: z.array(z.string()).nullable() }),
+  scopeFiles: z.object({
+    analyzed: z.array(z.string()),
+    filtered: z.array(z.string()).nullable(),
+    ranges: z.record(z.string(), z.string()).nullable().optional(),
+    contents: z.record(z.string(), z.string()).optional(),
+  }),
   basis: basisSchema,
 });
 

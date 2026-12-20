@@ -151,6 +151,22 @@ export function isTestOrDevPath(file: string): boolean {
     || normalized.endsWith(".d.ts");
 }
 
+/** Per-file ranges with overlapping and touching ranges merged, so equal coverage always compares equal. */
+function normalizeRanges(ranges: ChangedRanges, files: ReadonlySet<string>): NonNullable<CheckScope["ranges"]> {
+  const normalized: NonNullable<CheckScope["ranges"]> = {};
+  for (const file of [...files].sort()) {
+    const sorted = [...(ranges.get(file) ?? [])].sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged: ChangedRange[] = [];
+    for (const range of sorted) {
+      const last = merged.at(-1);
+      if (last && range.start <= last.end + 1) last.end = Math.max(last.end, range.end);
+      else merged.push({ ...range });
+    }
+    normalized[file] = merged;
+  }
+  return normalized;
+}
+
 function findingInRanges(finding: Finding, ranges: ChangedRanges): boolean {
   const list = ranges.get(toPosix(finding.file));
   if (!list) return false;
@@ -268,16 +284,18 @@ export function runCheck(
     process.stderr.write(`Warning: could not read diff file '${overrides.diffFile}'; running full check.\n`);
     fellBack.push("diff-file");
   }
-  if (overrides?.changedSince && diffRanges === null) {
+  if (overrides?.changedSince && !overrides.diffFile && diffRanges === null) {
     process.stderr.write(`Warning: could not diff against '${overrides.changedSince}'; running full check.\n`);
     fellBack.push("changed-since");
   }
+  let appliedRanges: CheckScope["ranges"] = null;
   if (diffRanges) {
     findings = findings.filter((f) => findingInRanges(f, diffRanges));
     suppressions = suppressions.filter((suppression) => suppressionsInRanges(suppression, diffRanges));
     const rangedFiles = [...diffRanges.keys()];
     const narrowedBy = keptFiles;
     keptFiles = new Set(narrowedBy ? rangedFiles.filter((file) => narrowedBy.has(file)) : rangedFiles);
+    appliedRanges = normalizeRanges(diffRanges, keptFiles);
   }
 
   if (config.ci?.production === true) {
@@ -297,11 +315,12 @@ export function runCheck(
     scope: {
       gate: config.ci?.gate === "new-only" ? "new-only" : "all",
       base: config.ci?.gate === "new-only" ? config.ci.base ?? null : null,
-      changedSince: overrides.changedSince ?? null,
+      changedSince: overrides.diffFile === undefined ? overrides.changedSince ?? null : null,
       diffFile: overrides.diffFile !== undefined,
       production: config.ci?.production === true,
       fellBack,
       files: keptFiles ? [...keptFiles].sort() : null,
+      ranges: appliedRanges,
     },
   });
   return {
