@@ -29,9 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compile cache (`module.enableCompileCache()`) and then runs `dist/cli.js`. After the
   first run, Node reuses compiled code for the CLI and its dependencies instead of
   recompiling it. Output and exit codes are unchanged. On older Node versions the entry
-  only loads the CLI. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off;
-  `NODE_COMPILE_CACHE=<dir>` picks its directory. `dist/cli.js` still works when run
-  directly, without the cache.
+  only loads the CLI. Setting `NODE_DISABLE_COMPILE_CACHE` (to any value) turns the
+  cache off; `NODE_COMPILE_CACHE=<dir>` picks its directory. Node writes the cache when
+  the process exits normally (including stdin EOF and Ctrl-C), not when it is killed
+  with SIGTERM. `dist/cli.js` still works when run with `node`, without the cache.
+- **Commands other than MCP mode no longer load the MCP SDK.** `src/cli.ts` imports
+  the MCP server module only when it starts MCP mode, so `--version`, `--help`,
+  `overview`, `health` and the other commands skip `@modelcontextprotocol/sdk` and its
+  JSON Schema validator (about 80 fewer modules resolved). MCP mode is unchanged.
 
 ### Added
 
