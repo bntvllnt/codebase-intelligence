@@ -36,6 +36,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Configured gates are honoured, or rejected, instead of being silently skipped.**
+  `schema.json` documented gates that the config accepted and no code read, so a run
+  reported PASS where the config said FAIL: this repository's own
+  `thresholds.health.minScore: 80` let `ci` pass at health 64.81, and
+  `{"ci":{"minScore":99,"maxNew":0}}` passed with 169 warnings. Every setting now uses
+  the first value that is set: the flag, then the command's own config key, then the
+  shared key, then the default.
+  - `ci` health minimum: `--min-score`, `ci.minScore`, `thresholds.health.minScore`,
+    default 0. `health`: `--min-score`, `thresholds.health.minScore`, default 70.
+  - `ci` max new findings: `--max-new`, then `ci.maxNew`. Baseline: `--baseline`, then
+    `baseline`. Mode: `--all` or `--new-only`, then `ci.gate`. Base ref: `--base`, then
+    `ci.base`, then `origin/main`. The last two were overridden by the `ci` command and
+    never reached the check.
+  - **Visibility:** JSON gates carry `threshold` and `thresholdSource` (`flag`,
+    `config:ci.minScore`, `config:thresholds.health.minScore`, `config:ci.maxNew` or
+    `default`); `health` and `get_health_score` report `minScoreSource`;
+    `baseline.source` names the baseline. Compact, text and markdown output name the
+    config key when the config set a limit. Output for a flag or the default is unchanged.
+  - **Breaking for configs that were being ignored:** a project that sets one of these keys now
+    gets the gate it asked for. Projects with no settings keep the same scores, verdicts
+    and exit codes (`health` 70, `ci` 0).
+  - **Validation:** config values follow the flag rules: `minScore` is a number from 0 to
+    100 (fractions allowed, as the flag already allowed; `schema.json` said integer),
+    `maxNew` a non-negative safe integer, `baseline` a non-empty path. A bad value exits 2
+    with the field path.
+  - **`ci.tolerance` is rejected** (exit 2, pointing at `ci.maxNew`) and removed from
+    `schema.json`. It was documented as a percent growth allowance and never read; percent
+    of what, and net or new growth, has no single safe meaning next to a baseline.
+  - **`--baseline <missing file>` and a config `baseline` pointing at a missing, non-JSON or
+    wrongly shaped file now exit 2** instead of acting like an empty baseline or crashing
+    with exit 3. `ci --comment <other than markdown>` and `ci --all --new-only` exit 2
+    instead of being silently ignored.
+  - `get_health_score` applies `thresholds.health.minScore` from the project config. Tool
+    names and parameters are unchanged.
+
 - **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
   `--min-score` takes a decimal number from 0 to 100, with an optional sign and
   fraction (`72.5`, `.5` and `+90` are accepted). `--max-new` takes digits only, so

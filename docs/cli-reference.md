@@ -204,7 +204,7 @@ In JSON, inspect `feedback.signals` alongside the verdict. The same fields appea
 
 | Signal | How to respond |
 | --- | --- |
-| `threshold-disabled` | Supply the project's minimum explicitly. A zero minimum always passes. |
+| `threshold-disabled` | Set `thresholds.health.minScore` or pass `--min-score`. A zero minimum always passes. |
 | `below-minimum` | Review the highest-risk files. `feedback.scoreGap` gives the points needed to reach the first passing two-decimal score. |
 | `no-scored-files` | Check the scan root, language support and file selection before relying on the score. |
 | `static-coverage` | Generate Istanbul statement counts for the analyzed directory. All coverage values are estimates. |
@@ -213,6 +213,8 @@ In JSON, inspect `feedback.signals` alongside the verdict. The same fields appea
 `coverage.measuredFiles` counts files with statement data, including files with zero hits. `coverage.estimatedFiles` counts static test associations and their absence. These add up to `coverage.totalFiles`. The older `coveredFiles` counter includes positive estimates. Regenerate coverage after edits, then pass `feedback.recheckArgs` to the CLI from the analyzed directory to recompute health at the same minimum.
 
 **Exit codes:** `0` when score is at least `minScore`; `1` when score is below `minScore`; `2` for invalid input.
+
+**Threshold:** the first one set wins: `--min-score`, then `thresholds.health.minScore` from the project config, then the built-in default of `70`. `ci.minScore` belongs to the `ci` command and is not read here. `minScoreSource` in the JSON (and in the MCP `get_health_score` result) says which one applied: `flag`, `config:thresholds.health.minScore` or `default`. Text output names the config key when the config set the threshold, for example `Min score: 80 (config:thresholds.health.minScore)`. The threshold judges the score as computed, so it applies the same way to static test estimates and to a real Istanbul coverage report. A config value outside 0 to 100 exits `2` with the field path.
 
 ### boundaries
 
@@ -331,6 +333,24 @@ codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on e
 **Numeric flags:** `--min-score <n>` takes a decimal number from 0 to 100: digits with an optional leading sign and fraction, such as `72.5`, `.5` or `+90`. `--max-new <n>` takes digits only, such as `0` or `12` (at most 2^53−1), so a sign such as `+1` is rejected. Both flags reject anything else (`typo`, `-1`, `1e2`, `0x10`, `50%`, `Infinity`, `NaN`, an empty value), as does a `--min-score` above 100 such as `101`, and exit `2` before analysis. A large `--max-new` such as `101` is a valid limit. `health --min-score` follows the same rule as `ci --min-score`.
 
 **Verdict:** the overall verdict is `fail` when any gate (`check`, `health`, `max-new`) fails, otherwise `pass`. The exit code, the JSON `verdict`, and every output format report that same value. The `check` gate's own `warn` verdict stays in `gates` and `check.verdict`.
+
+**Gate settings:** each setting is read in one place, and the first one set wins (an explicit `0` counts as set). Flags beat the command's own config key, which beats the shared key, which beats the default.
+
+| Setting | 1st | 2nd | 3rd | Default |
+| --- | --- | --- | --- | --- |
+| Health minimum | `--min-score` | `ci.minScore` | `thresholds.health.minScore` | `0` (health gate off) |
+| Max new findings | `--max-new` | `ci.maxNew` | | no `max-new` gate |
+| Baseline file | `--baseline` | `baseline` | | no baseline |
+| Mode | `--all` or `--new-only` | `ci.gate` | | `new-only` |
+| Base ref | `--base` | `ci.base` | | `origin/main` |
+
+`ci` and `health` keep different defaults on purpose: `health` is the health gate and defaults to `70`, while `ci` only enforces a health floor once a flag or a config key asks for one. A project with no settings gets the same scores, verdicts and exit codes as before.
+
+**Visibility:** in JSON, each gate that has a limit carries `threshold` and `thresholdSource` (`flag`, `config:ci.minScore`, `config:thresholds.health.minScore`, `config:ci.maxNew` or `default`). `health.minScore` and `health.minScoreSource` repeat the health limit, and `baseline.path` and `baseline.source` (`flag` or `config:baseline`) say which baseline was read. Compact, text and markdown output show the limit that was applied, and add the config key in parentheses when the config set it, for example `health 64.81/80 (config:thresholds.health.minScore)`. Annotations add `[config:...=80]` to a gate whose limit came from the config. A limit set by a flag or by the default prints exactly as before.
+
+**Config errors:** a config value that breaks the flag rules exits `2` with the field path and nothing on stdout: `ci.minScore` and `thresholds.health.minScore` must be numbers from 0 to 100, `ci.maxNew` a non-negative safe integer, `baseline` a non-empty path. `ci.tolerance` is rejected with a message that points to `ci.maxNew`: a percent growth allowance has no single safe meaning next to a baseline and `maxNew`, and it was never read.
+
+**Usage errors (exit `2`):** `--comment` accepts only `markdown`, `--all` with `--new-only` is ambiguous, and `--baseline` (or a config `baseline`) must name an existing file that holds fingerprints. A missing, unreadable, non-JSON or wrongly shaped baseline is an error and never an empty baseline. Paths are read relative to the analyzed directory.
 
 **Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings.
 

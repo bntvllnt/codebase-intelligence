@@ -46,6 +46,7 @@ src/
   operations/formatters.ts <- Result-object text formatters for CLI commands
   duplication/index.ts <- Duplicate family detection + trace evidence
   config/index.ts      <- Config discovery + zod validation
+  config/gates.ts      <- Gate precedence (flag > command key > shared key > default) and shared score/count rules
   rules/index.ts       <- Rules engine + registry (check command + MCP check tool)
   map/index.ts         <- Focused codebase maps + token-bounded context packs
   drift/               <- Content drift scoring, profiles, findings, tokens, and stable evidence

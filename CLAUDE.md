@@ -22,6 +22,7 @@ src/
   persistence/index.ts <- Graph export/import to .code-visualizer/
   install/index.ts    <- Agent adoption: managed-block engine + per-agent files + skill (init)
   config/index.ts     <- Config discovery + zod validation (codebase-intelligence.json)
+  config/gates.ts     <- Gate precedence + shared score/count validation (flag > command key > shared key > default)
   rules/index.ts      <- Rules engine + registry (check command + MCP check tool)
   cli.ts              <- CLI entry point (commander)
 docs/

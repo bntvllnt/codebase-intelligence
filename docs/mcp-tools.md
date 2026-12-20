@@ -214,9 +214,9 @@ Detect report-only mismatch between declared file/folder intent and observed beh
 Compute a CI-gateable codebase health score.
 
 **Input:** `{ minScore?: number, score?: boolean }`
-**Returns:** score, minScore, verdict, components, coverage source/counts, files[] (maintainabilityIndex, crapScore, riskScore, metrics, evidence), hotspots[], actions[], summary
+**Returns:** score, minScore, minScoreSource, verdict, components, coverage source/counts, files[] (maintainabilityIndex, crapScore, riskScore, metrics, evidence), hotspots[], actions[], summary
 
-Read `feedback.signals` before accepting a pass. Compare `coverage.measuredFiles` and `coverage.estimatedFiles` to judge how much of the score relies on test associations. The [health reference](cli-reference.md#health) describes the signal codes, score gap and recheck arguments.
+The threshold is `minScore` when given, else `thresholds.health.minScore` from the project config, else `70`; `minScoreSource` reports which (`flag` for an explicit argument, `config:thresholds.health.minScore` or `default`). An invalid config value returns an error that names the field. Read `feedback.signals` before accepting a pass. Compare `coverage.measuredFiles` and `coverage.estimatedFiles` to judge how much of the score relies on test associations. The [health reference](cli-reference.md#health) describes the signal codes, score gap and recheck arguments.
 
 **Use when:** Gating PR quality, ranking complexity/churn/coupling/size hotspots, or tracking maintainability.
 **Not for:** Route discipline (use analyze_highways) or naming drift (use detect_content_drift).
