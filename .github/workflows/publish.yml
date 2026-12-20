@@ -3,20 +3,14 @@ name: Publish
 on:
   push:
     branches: [main]
-    paths:
-      - "src/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/publish.yml"
   workflow_dispatch: {}
 
 concurrency:
-  group: publish-${{ github.event_name }}
-  cancel-in-progress: true
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
   quality:
@@ -49,7 +43,7 @@ jobs:
   canary:
     name: Publish Canary
     needs: quality
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && vars.CANARY_ENABLED != 'false'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -70,132 +64,51 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Check package contents
-        working-directory: ${{ github.workspace }}
-        run: bash scripts/check-package-contents.sh
-      - name: Publish canary
+      - name: Stamp the canary
         run: |
-          sed -i '/_authToken/d' "$NPM_CONFIG_USERCONFIG"
-          unset NODE_AUTH_TOKEN
-          PKG=$(node -p "require('./package.json').name")
-          BASE_VERSION=$(node -p "require('./package.json').version")
-          LATEST=$(npm view "${PKG}" dist-tags.latest 2>/dev/null || true)
-          # A canary must sort above the current stable (npm latest) and above any
-          # already-published copy of package.json's version.
-          if [ -n "$(npm view "${PKG}@${BASE_VERSION}" version 2>/dev/null || true)" ] || \
-             { [ -n "$LATEST" ] && [ "$BASE_VERSION" = "$LATEST" ]; }; then
-            BASE_VERSION=$(node -e "const v=require('./package.json').version.split('.').map(Number); console.log(v[0]+'.'+v[1]+'.'+(v[2]+1))")
-          fi
-          if [ -n "$LATEST" ] && [[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            BASE_VERSION=$(node -e '
-              const [b,l]=process.argv.slice(1).map(v=>v.split(".").map(Number));
-              const less=b[0]<l[0]||(b[0]===l[0]&&(b[1]<l[1]||(b[1]===l[1]&&b[2]<=l[2])));
-              console.log(less? `${l[0]}.${l[1]}.${l[2]+1}` : process.argv[1]);
-            ' "$BASE_VERSION" "$LATEST")
-          fi
-          SHORT_SHA=$(echo "$GITHUB_SHA" | cut -c1-7)
-          CANARY_VERSION="${BASE_VERSION}-canary.${SHORT_SHA}"
-          npm version "$CANARY_VERSION" --no-git-tag-version --ignore-scripts
-          TARBALL=$(pnpm pack --pack-destination /tmp | tail -1)
-          npx --yes npm@latest publish "$TARBALL" --tag canary --provenance --access public
-
-  release:
-    name: Publish Release
-    needs: quality
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm build
-
-      - name: Read version + guard against retag
-        id: version
-        run: |
+          set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
-            echo "::error::Tag v${VERSION} already exists. Bump package.json on main via a PR before dispatching release."
-            exit 1
+          [[ "$VERSION" == "3.0.0-canary.0" ]]
+          SHORT_SHA=${GITHUB_SHA::7}
+          # SemVer forbids leading zeroes on numeric identifiers.
+          if [[ "$SHORT_SHA" =~ ^0[0-9]+$ ]]; then
+            SHORT_SHA="g$SHORT_SHA"
           fi
-
-      - name: Generate changelog
-        id: changelog
-        run: |
-          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          if [ -z "$LAST_TAG" ]; then
-            RANGE="HEAD"
-          else
-            RANGE="${LAST_TAG}..HEAD"
-          fi
-
-          {
-            echo "body<<CHANGELOG_EOF"
-
-            FEATS=$(git log "$RANGE" --pretty=format:"%s" --grep="^feat" 2>/dev/null || true)
-            if [ -n "$FEATS" ]; then
-              echo "### Features"
-              echo "$FEATS" | sed 's/^/- /'
-              echo ""
-            fi
-
-            FIXES=$(git log "$RANGE" --pretty=format:"%s" --grep="^fix" 2>/dev/null || true)
-            if [ -n "$FIXES" ]; then
-              echo "### Bug Fixes"
-              echo "$FIXES" | sed 's/^/- /'
-              echo ""
-            fi
-
-            OTHERS=$(git log "$RANGE" --pretty=format:"%s" --invert-grep --grep="^feat" --grep="^fix" 2>/dev/null || true)
-            if [ -n "$OTHERS" ]; then
-              echo "### Other Changes"
-              echo "$OTHERS" | sed 's/^/- /'
-              echo ""
-            fi
-
-            echo "CHANGELOG_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Tag release
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "v${{ steps.version.outputs.version }}" -m "v${{ steps.version.outputs.version }}"
-          git push origin "v${{ steps.version.outputs.version }}"
+          npm version "${VERSION%.*}.$SHORT_SHA" --no-git-tag-version --ignore-scripts
 
       - name: Check package contents
-        working-directory: ${{ github.workspace }}
         run: bash scripts/check-package-contents.sh
-      - name: Publish to npm
-        run: |
-          sed -i '/_authToken/d' "$NPM_CONFIG_USERCONFIG"
-          unset NODE_AUTH_TOKEN
-          TARBALL=$(pnpm pack --pack-destination /tmp | tail -1)
-          npx --yes npm@latest publish "$TARBALL" --tag latest --provenance --access public
 
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pack and verify CLI
         run: |
-          cat <<'NOTES_EOF' > /tmp/release-notes.md
-          ${{ steps.changelog.outputs.body }}
-          NOTES_EOF
-          gh release create "v${{ steps.version.outputs.version }}" \
-            --title "v${{ steps.version.outputs.version }}" \
-            --notes-file /tmp/release-notes.md
+          set -euo pipefail
+          TARBALL=$(pnpm pack --pack-destination "$RUNNER_TEMP" | tail -1)
+          SMOKE=$(mktemp -d)
+          npm install --prefix "$SMOKE" --ignore-scripts --no-audit --no-fund "$TARBALL"
+          CLI="$SMOKE/node_modules/.bin/codebase-intelligence"
+          test "$("$CLI" --version)" = "$(node -p "require('./package.json').version")"
+          "$CLI" overview src/health --force --json > "$SMOKE/overview.json"
+          node -e 'if (!(require(process.argv[1]).totalFiles > 0)) process.exit(1)' "$SMOKE/overview.json"
+          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
+
+      - name: Publish canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$MAIN_SHA" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit superseded this run."
+            exit 0
+          fi
+          PKG=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$PKG/$VERSION")
+          case "$STATUS" in
+            200) echo "$PKG@$VERSION already exists." ; exit 1 ;;
+            404) ;;
+            *) echo "Registry lookup failed ($STATUS)." ; exit 1 ;;
+          esac
+          sed -i '/_authToken/d' "$NPM_CONFIG_USERCONFIG"
+          unset NODE_AUTH_TOKEN GH_TOKEN
+          npx --yes npm@latest publish "$TARBALL" --tag canary --provenance --access public

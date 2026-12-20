@@ -307,24 +307,23 @@ release notes.
 - `CI` workflow runs on every PR and push to `main`:
   - lint → typecheck → build → test
 
-### Canary publish
+### 3.0.0 canary
 
-- Pushes to `main` trigger a canary publish.
-- The package is published to npm with the `canary` tag.
-- Canary versions are derived from the current package version plus the short commit SHA.
+Every push to `main` runs the quality checks. The Publish workflow packs the CLI,
+installs the tarball in a temporary project, checks its version and analyzes
+`src/health`. A current, passing build publishes `3.0.0-canary.<short-sha>` to
+npm with trusted publishing and provenance. A numeric SHA starting with zero
+gets a `g` prefix for SemVer compatibility.
 
-### Create a release
+```sh
+npx codebase-intelligence@canary --version
+npx codebase-intelligence@canary health . --json
+```
 
-1. Bump `package.json` version in a normal PR.
-2. Merge that PR to `main`.
-3. Run the `Publish` workflow manually from GitHub Actions.
-4. The workflow will:
-   - verify the tag does not already exist
-   - create and push `vX.Y.Z`
-   - publish to npm with provenance via OIDC
-   - create a GitHub Release with generated notes
-
-No PAT is required for npm publish. The workflow uses GitHub repository permissions for tagging and OIDC for npm publishing.
+Manual runs on `main` use the same canary channel. Duplicate versions fail
+before publication. Set the repository variable `CANARY_ENABLED` to `false`
+to pause publication. Stable installs use `latest`. Resuming stable releases
+requires a separate workflow change.
 
 ## Security
 
