@@ -103,6 +103,28 @@ printf 'Contact admin@example.com\n' > "$REPO/README.md"
 commit_tree
 run "reserved example.com email in packed README passes" 0
 
+plant_skill() {
+  mkdir -p "$REPO/skills/codebase-intelligence"
+  printf -- '---\nname: demo\nmetadata:\n  version: "%s"\n---\nBody\n' "$1" > "$REPO/skills/codebase-intelligence/SKILL.md"
+}
+
+# A package that ships skills/ must contain the skill, stamped for its own version
+write_pkg '{"name":"fixture-pack","version":"1.2.3","files":["dist","skills"]}'
+plant_skill "1.2.3"
+commit_tree
+run "packed skill stamped for the package version passes" 0
+
+plant_skill "1.2.0"
+commit_tree
+run "packed skill stamped for another version fails" 1
+grep -q 'records version 1.2.0 but package.json is 1.2.3' <<< "$LAST_OUTPUT" || { echo "FAIL version mismatch not reported" >&2; failures=$((failures + 1)); }
+
+rm -f "$REPO/skills/codebase-intelligence/SKILL.md"
+printf 'notes\n' > "$REPO/skills/codebase-intelligence/notes.md"
+commit_tree
+run "package that lists skills but lacks SKILL.md fails" 1
+grep -q 'skills/codebase-intelligence/SKILL.md is missing from the package' <<< "$LAST_OUTPUT" || { echo "FAIL missing skill not reported" >&2; failures=$((failures + 1)); }
+
 if [[ "$failures" -ne 0 ]]; then
   echo "FAILED $failures test-check-package-contents case(s)" >&2
   exit 1

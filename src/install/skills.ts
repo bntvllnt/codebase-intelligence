@@ -1,0 +1,603 @@
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import type {
+  ShippedSkill,
+  SkillAction,
+  SkillAgentId,
+  SkillEntry,
+  SkillEntryKind,
+  SkillManagedBy,
+  SkillScope,
+  SkillsApplyReport,
+  SkillsStatusReport,
+  SkillState,
+  SkillTargetResult,
+  SkillTargetStatus,
+} from "../types/index.js";
+
+// ── Agent skill engine ──────────────────────────────────────
+//
+// One authoritative skill file ships in the package at
+// `skills/codebase-intelligence/SKILL.md`. This module reads that file at
+// runtime and copies it, byte for byte, into the skill directories agents
+// scan. It never touches `os` or the environment: the caller injects the base
+// directory (repo root or home), the working directory and `XDG_STATE_HOME`,
+// so tests and `init` stay isolated.
+//
+// Version rule. "Outdated" is not "installed version < shipped version":
+// canary versions are `3.0.0-canary.<sha>`, and SHAs have no order. The
+// frontmatter carries two markers under `metadata`:
+//   version         kept equal to package.json by a test and by the publish job
+//   content-sha256  hash of the file with these two lines removed
+// An untouched copy is one whose recomputed hash equals its own marker (or the
+// hash of the pre-marker legacy text). Against the file this CLI ships:
+//   - same bytes, or same body and same version  -> current
+//   - any other untouched copy                   -> outdated, whether its
+//     version is lower, higher or unrelated; `upgrade` aligns the install with
+//     the CLI you run (run `npx codebase-intelligence@canary skills upgrade`
+//     for the newest)
+//   - a hash mismatch means someone edited it    -> customized, never
+//     overwritten without `--force`
+//
+// Write safety. Every path from the base to SKILL.md is checked with lstat
+// before anything is written. A link, a dangling link or an unexpected file
+// anywhere on that path makes the target `symlink`/`blocked`, and nothing is
+// written through it. Files are replaced by writing a temp file in the same
+// directory and renaming it over the target.
+//
+// Coexistence. The Vercel `skills` CLI keeps its own lock file; an install it
+// owns is left to it unless the caller opts in with `force`.
+
+export const SKILL_NAME = "codebase-intelligence";
+
+export const SKILL_AGENT_IDS: readonly SkillAgentId[] = ["agents", "claude"];
+
+const SKILL_AGENT_DIRS: Readonly<Record<SkillAgentId, string>> = {
+  agents: ".agents",
+  claude: ".claude",
+};
+
+/**
+ * Hash of the only SKILL.md content that shipped before the version markers
+ * existed (the copy `init --skill` embedded). Installs of it are untouched
+ * older releases, so `upgrade` may replace them.
+ */
+const LEGACY_SKILL_SHA256: readonly string[] = [
+  "881473f3b8233405b5372102b4e051c8994f419fd33e360a5a846cde1c8c3447",
+];
+
+const SHIPPED_SKILL_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "skills",
+  SKILL_NAME,
+  "SKILL.md",
+);
+
+const VERSION_LINE = /^ {2}version: "?([^"\n]*?)"?[ \t]*$/;
+const HASH_LINE = /^ {2}content-sha256: "?([0-9a-f]{64})"?[ \t]*$/;
+
+/** Runtime guard: is `value` a skill scope? */
+export function isSkillScope(value: string): value is SkillScope {
+  return value === "project" || value === "user";
+}
+
+/** Runtime guard: is `value` an agent id that has a skill directory? */
+export function isSkillAgentId(value: string): value is SkillAgentId {
+  return SKILL_AGENT_IDS.some((id) => id === value);
+}
+
+function sha256(text: string): string {
+  return crypto.createHash("sha256").update(text, "utf-8").digest("hex");
+}
+
+interface SkillParts {
+  head: string[];
+  frontmatter: string[];
+  tail: string[];
+}
+
+function splitSkill(content: string): SkillParts | null {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  if (lines[0] !== "---") return null;
+  const close = lines.indexOf("---", 1);
+  if (close === -1) return null;
+  return { head: [lines[0]], frontmatter: lines.slice(1, close), tail: lines.slice(close) };
+}
+
+function withoutMarkers(frontmatter: readonly string[]): string[] {
+  return frontmatter.filter((line) => !VERSION_LINE.test(line) && !HASH_LINE.test(line));
+}
+
+interface SkillFacts {
+  version: string | null;
+  embeddedSha256: string | null;
+  canonicalSha256: string;
+}
+
+function readSkillFacts(content: string): SkillFacts {
+  const parts = splitSkill(content);
+  if (parts === null) {
+    return { version: null, embeddedSha256: null, canonicalSha256: sha256(content.replace(/\r\n/g, "\n")) };
+  }
+  let version: string | null = null;
+  let embeddedSha256: string | null = null;
+  for (const line of parts.frontmatter) {
+    version = VERSION_LINE.exec(line)?.[1] ?? version;
+    embeddedSha256 = HASH_LINE.exec(line)?.[1] ?? embeddedSha256;
+  }
+  const canonical = [...parts.head, ...withoutMarkers(parts.frontmatter), ...parts.tail].join("\n");
+  return { version, embeddedSha256, canonicalSha256: sha256(canonical) };
+}
+
+/**
+ * Write the version and content-hash markers into the frontmatter, creating a
+ * `metadata:` block when absent. Idempotent: stamping a stamped file returns it
+ * unchanged. `name` and `description` keep their place at the top.
+ *
+ * @param content - Full SKILL.md text.
+ * @param version - Version to record (the package version).
+ * @returns The stamped SKILL.md text.
+ * @example stampSkill(readFileSync("SKILL.md", "utf-8"), "3.0.0")
+ */
+export function stampSkill(content: string, version: string): string {
+  const parts = splitSkill(content);
+  if (parts === null) throw new Error("SKILL.md must start with a --- frontmatter block");
+
+  const base = withoutMarkers(parts.frontmatter);
+  const metadataAt = base.indexOf("metadata:");
+  const withMetadata = metadataAt === -1 ? [...base, "metadata:"] : base;
+  const insertAt = withMetadata.indexOf("metadata:") + 1;
+
+  const canonical = [...parts.head, ...withMetadata, ...parts.tail].join("\n");
+  const markers = [`  version: "${version}"`, `  content-sha256: "${sha256(canonical)}"`];
+  const frontmatter = [...withMetadata.slice(0, insertAt), ...markers, ...withMetadata.slice(insertAt)];
+  return [...parts.head, ...frontmatter, ...parts.tail].join("\n");
+}
+
+/**
+ * Load the SKILL.md that ships inside the installed package.
+ *
+ * @param filePath - Override for tests; defaults to `<package>/skills/codebase-intelligence/SKILL.md`.
+ * @returns The skill text with its version marker and canonical hash.
+ * @throws When the file is missing or carries no version marker.
+ */
+export function loadShippedSkill(filePath: string = SHIPPED_SKILL_PATH): ShippedSkill {
+  const content = fs.readFileSync(filePath, "utf-8");
+  const facts = readSkillFacts(content);
+  if (facts.version === null || facts.version === "") {
+    throw new Error(`Shipped skill has no metadata.version marker: ${filePath}`);
+  }
+  return { version: facts.version, sha256: facts.canonicalSha256, source: filePath, content };
+}
+
+/**
+ * Check that a SKILL.md carries current markers for `version`.
+ *
+ * @param content - Full SKILL.md text.
+ * @param version - Version the markers must record.
+ * @returns True when stamping would change nothing.
+ */
+export function isSkillStamped(content: string, version: string): boolean {
+  return stampSkill(content, version) === content.replace(/\r\n/g, "\n");
+}
+
+export interface SkillsOptions {
+  scope: SkillScope;
+  /** Directory the skill dirs live under: the repo root (project) or the home directory (user). */
+  base: string;
+  /** Subset of agents to target, duplicates ignored. Defaults to every skill agent. */
+  agents?: readonly SkillAgentId[];
+  /** Directory the caller runs from. Recommended project commands name `base` unless it equals this. */
+  cwd?: string;
+  /** `XDG_STATE_HOME` as the caller sees it. The skills CLI keeps its global lock there when it is set. */
+  xdgStateHome?: string;
+}
+
+interface TargetInspection {
+  agent: SkillAgentId;
+  dir: string;
+  file: string;
+  state: SkillState;
+  installedVersion: string | null;
+  entry: SkillEntry | null;
+  /** Permission bits of the existing file, kept when it is replaced. */
+  mode: number | null;
+}
+
+function errorCode(err: unknown): string | null {
+  return typeof err === "object" && err !== null && "code" in err && typeof err.code === "string" ? err.code : null;
+}
+
+function lstatOrNull(target: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(target);
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function statOrNull(target: string): fs.Stats | null {
+  try {
+    return fs.statSync(target);
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw err;
+  }
+}
+
+function classifyContent(
+  shipped: ShippedSkill,
+  content: string,
+): { state: "current" | "outdated" | "customized"; version: string | null } {
+  if (content === shipped.content) return { state: "current", version: shipped.version };
+
+  const facts = readSkillFacts(content);
+  if (facts.canonicalSha256 === shipped.sha256) {
+    return { state: facts.version === shipped.version ? "current" : "outdated", version: facts.version };
+  }
+  const untouched = facts.embeddedSha256 === facts.canonicalSha256 || LEGACY_SKILL_SHA256.includes(facts.canonicalSha256);
+  return { state: untouched ? "outdated" : "customized", version: facts.version };
+}
+
+function linkKind(link: string, file: string): SkillEntryKind {
+  if (statOrNull(file)?.isFile() === true) return "symlink";
+  return statOrNull(link) === null ? "dangling-symlink" : "symlink-without-skill";
+}
+
+type Walk =
+  | { outcome: "missing" }
+  | { outcome: "file"; mode: number }
+  | { outcome: "entry"; state: "symlink" | "blocked"; entry: SkillEntry };
+
+/**
+ * Follow `<base>/<agent dir>/skills/codebase-intelligence/SKILL.md` one
+ * component at a time with lstat, stopping at the first link or odd entry.
+ */
+function walkToSkill(base: string, agent: SkillAgentId, file: string): Walk {
+  const parts = [SKILL_AGENT_DIRS[agent], "skills", SKILL_NAME, "SKILL.md"];
+  let current = base;
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part);
+    try {
+      const stat = lstatOrNull(current);
+      if (stat === null) return { outcome: "missing" };
+      if (stat.isSymbolicLink()) {
+        return { outcome: "entry", state: "symlink", entry: { path: current, kind: linkKind(current, file), detail: fs.readlinkSync(current) } };
+      }
+      const isLast = index === parts.length - 1;
+      if (isLast ? !stat.isFile() : !stat.isDirectory()) {
+        return { outcome: "entry", state: "blocked", entry: { path: current, kind: "unexpected-type", detail: null } };
+      }
+      if (isLast) return { outcome: "file", mode: stat.mode & 0o777 };
+    } catch (err) {
+      return { outcome: "entry", state: "blocked", entry: { path: current, kind: "unreadable", detail: errorCode(err) } };
+    }
+  }
+  return { outcome: "missing" };
+}
+
+function inspectTarget(shipped: ShippedSkill, agent: SkillAgentId, base: string): TargetInspection {
+  const dir = path.join(base, SKILL_AGENT_DIRS[agent], "skills", SKILL_NAME);
+  const file = path.join(dir, "SKILL.md");
+  const result = (state: SkillState, extra: Partial<Pick<TargetInspection, "installedVersion" | "entry" | "mode">> = {}): TargetInspection => ({
+    agent,
+    dir,
+    file,
+    state,
+    installedVersion: null,
+    entry: null,
+    mode: null,
+    ...extra,
+  });
+
+  const walked = walkToSkill(base, agent, file);
+  if (walked.outcome === "missing") return result("missing");
+  if (walked.outcome === "entry") return result(walked.state, { entry: walked.entry });
+
+  try {
+    const { state, version } = classifyContent(shipped, fs.readFileSync(file, "utf-8"));
+    return result(state, { installedVersion: version, mode: walked.mode });
+  } catch (err) {
+    return result("blocked", { entry: { path: file, kind: "unreadable", detail: errorCode(err) } });
+  }
+}
+
+function selectedAgents(options: SkillsOptions): readonly SkillAgentId[] {
+  return [...new Set(options.agents ?? SKILL_AGENT_IDS)];
+}
+
+function inspectAll(shipped: ShippedSkill, options: SkillsOptions): TargetInspection[] {
+  return selectedAgents(options).map((agent) => inspectTarget(shipped, agent, options.base));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * Where the Vercel `skills` CLI (skills@1.10) records installs: the project
+ * keeps `skills-lock.json` at the repo root; a global install keeps
+ * `~/.agents/.skill-lock.json`, or `$XDG_STATE_HOME/skills/.skill-lock.json`
+ * instead when that variable is set.
+ *
+ * @param options - Scope, base directory and `XDG_STATE_HOME`.
+ * @returns Absolute path of the lock file for that scope.
+ */
+export function skillsCliLockFile(options: Pick<SkillsOptions, "scope" | "base" | "xdgStateHome">): string {
+  if (options.scope === "project") return path.join(options.base, "skills-lock.json");
+  if (options.xdgStateHome !== undefined && options.xdgStateHome !== "") {
+    return path.join(options.xdgStateHome, "skills", ".skill-lock.json");
+  }
+  return path.join(options.base, ".agents", ".skill-lock.json");
+}
+
+function readManagedBy(options: SkillsOptions): SkillManagedBy | null {
+  const lockFile = skillsCliLockFile(options);
+  try {
+    const lock: unknown = JSON.parse(fs.readFileSync(lockFile, "utf-8"));
+    if (!isRecord(lock) || !isRecord(lock.skills)) return null;
+    const entry = lock.skills[SKILL_NAME];
+    if (!isRecord(entry)) return null;
+    return { tool: "skills-cli", lockFile, sourceType: stringOrNull(entry.sourceType), source: stringOrNull(entry.source) };
+  } catch {
+    return null;
+  }
+}
+
+function shippedInfo(shipped: ShippedSkill): SkillsStatusReport["shipped"] {
+  return { version: shipped.version, sha256: shipped.sha256, source: shipped.source };
+}
+
+function targetStatus(item: TargetInspection): SkillTargetStatus {
+  return { agent: item.agent, path: item.file, state: item.state, installedVersion: item.installedVersion, entry: item.entry };
+}
+
+function countStates(targets: readonly SkillTargetStatus[]): Record<SkillState, number> {
+  const counts: Record<SkillState, number> = { missing: 0, current: 0, outdated: 0, customized: 0, symlink: 0, blocked: 0 };
+  for (const target of targets) counts[target.state] += 1;
+  return counts;
+}
+
+function countActions(targets: readonly SkillTargetResult[]): Record<SkillAction, number> {
+  const counts: Record<SkillAction, number> = { created: 0, updated: 0, unchanged: 0, skipped: 0 };
+  for (const target of targets) counts[target.action] += 1;
+  return counts;
+}
+
+// ── Recommended commands ────────────────────────────────────
+
+export interface SkillFixContext {
+  scope: SkillScope;
+  base: string;
+  cwd?: string;
+  managedBy: SkillManagedBy | null;
+}
+
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function runsAtBase(context: SkillFixContext): boolean {
+  return context.scope === "user" || context.cwd === undefined || path.resolve(context.cwd) === context.base;
+}
+
+function skillsCliPrefix(context: SkillFixContext): string {
+  return runsAtBase(context) ? "" : `cd ${shellQuote(context.base)} && `;
+}
+
+type ManagedContext = SkillFixContext & { managedBy: SkillManagedBy };
+
+/**
+ * The skills CLI command that re-adds an install from the source its lock
+ * records: `sync` for `node_modules` sources, `add <source>` otherwise. `add`
+ * rewrites the copy and the lock together, which `update` does not do for a
+ * copy that was changed by hand: it reports "up to date" and keeps the copy.
+ *
+ * @param context - Scope, base directory, working directory and the lock facts of the install.
+ * @returns A command runnable as printed from the directory the caller runs in, or null when the lock names no source.
+ * @example skillsCliResync({ scope: "project", base: "/repo", managedBy })
+ */
+export function skillsCliResync(context: ManagedContext): string | null {
+  const { managedBy } = context;
+  const prefix = skillsCliPrefix(context);
+  if (managedBy.sourceType === "node_modules" && context.scope === "project") return `${prefix}npx skills sync --yes`;
+  if (managedBy.source === null) return null;
+  const source = managedBy.sourceType === "local" ? path.resolve(context.base, managedBy.source) : managedBy.source;
+  const global = context.scope === "user" ? " --global" : "";
+  return `${prefix}npx skills add ${shellQuote(source)} --skill ${SKILL_NAME}${global} --yes`;
+}
+
+/**
+ * The command that brings an install the skills CLI owns up to date: its
+ * `update` for remote sources, a re-add for `local` and `node_modules`
+ * sources, which `update` does not refresh.
+ */
+function skillsCliRefresh(context: ManagedContext): string {
+  if (context.managedBy.sourceType === "node_modules" || context.managedBy.sourceType === "local") {
+    const resync = skillsCliResync(context);
+    if (resync !== null) return resync;
+  }
+  const flag = context.scope === "project" ? "--project" : "--global";
+  return `${skillsCliPrefix(context)}npx skills update ${SKILL_NAME} ${flag} --yes`;
+}
+
+function managedFixes(targets: readonly SkillTargetStatus[], context: ManagedContext): string[] {
+  if (targets.some((target) => target.state === "outdated")) return [skillsCliRefresh(context)];
+
+  if (targets.length > 0 && targets.every((target) => target.state === "missing")) {
+    if (context.scope === "project") return [`${skillsCliPrefix(context)}npx skills install`];
+    const resync = skillsCliResync(context);
+    return resync === null ? [] : [resync];
+  }
+  return [];
+}
+
+/**
+ * Commands that repair what can be repaired, each runnable exactly as printed
+ * from the directory the caller runs in. Linked and unexpected entries get no
+ * command (they are never written through); a dangling link gets an `rm` of
+ * the link first; an install owned by the skills CLI gets that tool's command.
+ *
+ * @param targets - Target states, before or after a write.
+ * @param context - Scope, base directory, working directory and lock facts.
+ * @returns Zero or more shell commands.
+ * @example skillFixes(report.targets, { scope: "project", base: "/repo", managedBy: null })
+ */
+export function skillFixes(targets: readonly SkillTargetStatus[], context: SkillFixContext): string[] {
+  const { managedBy } = context;
+  if (managedBy !== null) return managedFixes(targets, { ...context, managedBy });
+
+  const command = (verb: "install" | "upgrade", list: readonly SkillTargetStatus[]): string => {
+    const where = runsAtBase(context) ? [] : [shellQuote(context.base)];
+    return ["codebase-intelligence", "skills", verb, ...where, "--scope", context.scope, "--agents", list.map((target) => target.agent).join(",")].join(" ");
+  };
+
+  const dangling = targets.flatMap((target) => (target.entry?.kind === "dangling-symlink" ? [shellQuote(target.entry.path)] : []));
+  const toInstall = targets.filter((target) => target.state === "missing" || target.entry?.kind === "dangling-symlink");
+  const toUpgrade = targets.filter((target) => target.state === "outdated");
+
+  const fixes: string[] = [];
+  if (toInstall.length > 0) {
+    const removal = dangling.length > 0 ? `rm ${dangling.join(" ")} && ` : "";
+    fixes.push(`${removal}${command("install", toInstall)}`);
+  }
+  if (toUpgrade.length > 0) fixes.push(command("upgrade", toUpgrade));
+  return fixes;
+}
+
+function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
+  return { scope: options.scope, base: options.base, cwd: options.cwd, managedBy };
+}
+
+/**
+ * Report the state of the skill in every selected target. Read-only.
+ *
+ * @param shipped - The skill shipped in the package.
+ * @param options - Scope, base directory and agents to inspect.
+ * @returns Per-target state, a count per state, who manages the install and the commands that repair it.
+ */
+export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): SkillsStatusReport {
+  const targets = inspectAll(shipped, options).map(targetStatus);
+  const managedBy = readManagedBy(options);
+  return {
+    scope: options.scope,
+    root: options.base,
+    shipped: shippedInfo(shipped),
+    targets,
+    summary: countStates(targets),
+    managedBy,
+    fixes: skillFixes(targets, fixContext(options, managedBy)),
+  };
+}
+
+export interface SkillsApplyOptions extends SkillsOptions {
+  /** Write targets that are missing. */
+  create: boolean;
+  /** Replace untouched older copies. */
+  update: boolean;
+  /**
+   * Also replace customized copies and copies owned by the skills CLI. Never
+   * applies to symlinks or blocked targets.
+   */
+  force: boolean;
+}
+
+function writeAtomic(file: string, content: string, mode: number | null): void {
+  const temp = path.join(path.dirname(file), `.SKILL.md.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(temp, content, { encoding: "utf-8", flag: "wx" });
+    if (mode !== null) fs.chmodSync(temp, mode);
+    fs.renameSync(temp, file);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    throw err;
+  }
+}
+
+function applyTarget(
+  shipped: ShippedSkill,
+  item: TargetInspection,
+  options: SkillsApplyOptions,
+  managedBy: SkillManagedBy | null,
+): SkillTargetResult {
+  const done = (action: SkillAction, state: SkillState = item.state): SkillTargetResult => ({
+    ...targetStatus(item),
+    state,
+    installedVersion: state === "current" && action !== "unchanged" ? shipped.version : item.installedVersion,
+    entry: state === "current" ? null : item.entry,
+    action,
+  });
+
+  const write = (action: "created" | "updated"): SkillTargetResult => {
+    if (managedBy !== null && !options.force) return done("skipped");
+    if (action === "created") fs.mkdirSync(item.dir, { recursive: true });
+    writeAtomic(item.file, shipped.content, item.mode);
+    return done(action, "current");
+  };
+
+  switch (item.state) {
+    case "missing":
+      return options.create ? write("created") : done("unchanged");
+    case "outdated":
+      return options.update ? write("updated") : done("unchanged");
+    case "customized":
+      if (!options.update) return done("unchanged");
+      return options.force ? write("updated") : done("skipped");
+    case "current":
+      return done("unchanged");
+    case "symlink":
+    case "blocked":
+      return done(options.create || options.update ? "skipped" : "unchanged");
+  }
+}
+
+/**
+ * Apply the requested writes to every selected target. Only the
+ * `<skills dir>/codebase-intelligence/SKILL.md` files are written; links and
+ * unexpected entries anywhere on the path are reported and left alone, installs
+ * owned by the skills CLI are left to it unless `force` is set, and the shipped
+ * bytes are copied unchanged.
+ *
+ * @param shipped - The skill shipped in the package.
+ * @param options - Targets plus which kinds of write are allowed.
+ * @returns Per-target action and resulting state, plus the commands that repair what is left.
+ */
+export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions): SkillsApplyReport {
+  const managedBy = readManagedBy(options);
+  const targets = inspectAll(shipped, options).map((item) => applyTarget(shipped, item, options, managedBy));
+  return {
+    scope: options.scope,
+    root: options.base,
+    shipped: shippedInfo(shipped),
+    targets,
+    summary: countActions(targets),
+    managedBy,
+    fixes: skillFixes(targets, fixContext(options, managedBy)),
+  };
+}
+
+/**
+ * Find the git repository containing `start`.
+ *
+ * @param start - Any path inside the repository.
+ * @returns The repository root, or null when `start` is not inside one.
+ */
+export function findRepoRoot(start: string): string | null {
+  let current = path.resolve(start);
+  for (;;) {
+    if (fs.existsSync(path.join(current, ".git"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}

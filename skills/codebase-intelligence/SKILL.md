@@ -1,6 +1,9 @@
 ---
 name: codebase-intelligence
-description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question.
+description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
+metadata:
+  version: "3.0.0-canary.0"
+  content-sha256: "ead1f2a184633b6035d5e68cc53a0eceab1ce6fe801296a11f6e9cd5a4859942"
 ---
 
 # Codebase Intelligence
@@ -28,5 +31,58 @@ scanning files one by one.
 - Run `overview` first to orient, then drill down (hotspots → file/symbol → impact).
 - Always pass `--json` in automation/subagents for structured output.
 - Use `impact`/`dependents` BEFORE editing to gauge blast radius.
-- No global install? Prefix any command with `npx codebase-intelligence@latest`.
+- No global install? Prefix any command with `npx codebase-intelligence@canary`.
 - Full reference: `codebase-intelligence --help`.
+
+## Gates: read the evidence, not the exit code
+
+Use `health` and `ci` for quality gates. A zero exit only means "no check failed".
+
+- **Always pass the floor.** `codebase-intelligence health . --min-score <project floor> --json`
+  and `codebase-intelligence ci . --min-score <project floor> --json`. Without the flag,
+  `health` uses 70 and `ci` uses 0 (a zero floor always passes). The config key
+  `thresholds.health.minScore` is not applied to either command.
+- **Read the JSON.** Check `minScore` and `verdict` (on `ci`, under `health`; its top-level
+  `verdict` and `gates[]` also matter), plus `feedback.signals`:
+  `threshold-disabled`, `below-minimum`, `no-scored-files`, `static-coverage`, `partial-coverage`.
+  `feedback.scoreGap` is the points still missing. Re-run with `feedback.recheckArgs`.
+- **Report coverage by source.** `coverage.source` is `istanbul` (real statement coverage, read
+  from `coverage/coverage-final.json` or `coverage/coverage.json`) or `static-tests` (a guess from
+  test files). `coverage.measuredFiles` counts statement data; `coverage.estimatedFiles` counts
+  guesses. Each file in `files[]` has its own `coverageSource`. Never call static numbers "coverage".
+  A report that cannot be read falls back to `static-tests` and sets `coverage.warning`.
+- **Exit 0 does not prove a rule ran.** A rule can be `off` in `codebase-intelligence.json`
+  (`no-secrets` is off by default), have its findings suppressed, or not exist.
+  `check` JSON: `summary.rules` counts only rules that produced findings;
+  `summary.suppressed` and `suppressions` show what was hidden; `configPath` shows which
+  config applied. `codebase-intelligence explain <rule-id> --json` returns `found` and
+  `defaultSeverity`.
+
+## Keep this skill current
+
+- `codebase-intelligence skills status --json` shows each target as `missing`, `current`,
+  `outdated`, `customized`, `symlink`, or `blocked`, plus `managedBy` and `fixes`. `fixes`
+  are commands that work as printed from where you ran status: run them, do not invent paths.
+- `outdated`: `codebase-intelligence skills upgrade`, or without a global install
+  `npx codebase-intelligence@canary skills upgrade`. `missing`: `skills install`.
+- **Outdated means "differs from the CLI you run", not "older".** Canary versions
+  (`3.0.0-canary.<sha>`) have no order, so a copy from another canary is outdated in either
+  direction, and `upgrade` aligns it with the CLI you ran. Run `@canary` for the newest.
+- Edited copies (`customized`) are kept and links (`symlink`) are never written through.
+  Never pass `--force` without the user's say-so.
+- Installed with the Vercel skills CLI (`npx skills add`)? `status` shows `managedBy` and its
+  update command in `fixes`; run that. `upgrade` leaves such installs alone, and
+  `upgrade --force` rewrites the copy and leaves its lock file stale.
+- Scope is `project` by default: the repo root, or the given directory outside git. `--scope user`
+  writes only `~/.agents/skills` (Codex) and `~/.claude/skills` (Claude Code). For other agents'
+  user folders (Cursor, Gemini CLI, Copilot) use `npx skills add -g`.
+
+## After upgrading the canary
+
+A new canary can change scores and checks. Recheck, then compare with the previous run:
+
+1. `codebase-intelligence --version` and `codebase-intelligence skills status --json`.
+2. `codebase-intelligence doctor . --json` — read `status` and every `checks[]` entry
+   with `level` other than `pass`.
+3. `codebase-intelligence health . --min-score <project floor> --json` — compare `score`,
+   `verdict`, `feedback.signals`, and `coverage.source`.

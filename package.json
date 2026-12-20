@@ -19,6 +19,7 @@
     "test:run": "vitest run --no-cache --pool threads --maxWorkers=50%",
     "test:shard": "vitest run --no-cache --pool threads --maxWorkers=2",
     "test:coverage": "pnpm build && vitest run --coverage --pool threads --no-file-parallelism --exclude 'tests/*.e2e.test.ts'",
+    "skill:stamp": "pnpm build && node tools/stamp-skill.mjs",
     "verify:cli-real": "pnpm build && node tools/verify-cli-real-codebases.mjs",
     "verify:cli-real:heavy": "pnpm build && CBI_REAL_PROFILE=heavy node tools/verify-cli-real-codebases.mjs",
     "test:watch": "vitest",
@@ -74,6 +75,7 @@
   "files": [
     "dist",
     "docs",
+    "skills",
     "AGENTS.md",
     "llms.txt",
     "llms-full.txt"

@@ -491,3 +491,80 @@ export interface CheckResult {
   verdict: Verdict;
   configPath: string | null;
 }
+
+export type SkillAgentId = "agents" | "claude";
+export type SkillScope = "project" | "user";
+export type SkillState = "missing" | "current" | "outdated" | "customized" | "symlink" | "blocked";
+export type SkillAction = "created" | "updated" | "unchanged" | "skipped";
+
+export interface ShippedSkill {
+  version: string;
+  sha256: string;
+  source: string;
+  content: string;
+}
+
+export interface ShippedSkillInfo {
+  version: string;
+  sha256: string;
+  source: string;
+}
+
+/**
+ * Why a target is `symlink` or `blocked`: the first path on the way to the
+ * skill file that is not a plain directory or file.
+ * - symlink: a link that leads to a real SKILL.md (left to its owner)
+ * - symlink-without-skill: a link to something that exists but holds no skill
+ * - dangling-symlink: a link whose destination does not exist
+ * - unexpected-type: a path that is neither a regular file nor a directory
+ * - unreadable: lstat failed (permissions, I/O); `detail` is the error code
+ */
+export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-symlink" | "unexpected-type" | "unreadable";
+
+export interface SkillEntry {
+  path: string;
+  kind: SkillEntryKind;
+  /** Link destination as stored in the link, or the error code for `unreadable`. */
+  detail: string | null;
+}
+
+/** An install owned by the Vercel `skills` CLI, recognised from its lock file. */
+export interface SkillManagedBy {
+  tool: "skills-cli";
+  lockFile: string;
+  sourceType: string | null;
+  source: string | null;
+}
+
+export interface SkillTargetStatus {
+  agent: SkillAgentId;
+  path: string;
+  state: SkillState;
+  installedVersion: string | null;
+  entry: SkillEntry | null;
+}
+
+export interface SkillTargetResult extends SkillTargetStatus {
+  action: SkillAction;
+}
+
+export interface SkillsStatusReport {
+  scope: SkillScope;
+  root: string;
+  shipped: ShippedSkillInfo;
+  targets: SkillTargetStatus[];
+  summary: Record<SkillState, number>;
+  managedBy: SkillManagedBy | null;
+  /** Commands that repair what is repairable, each runnable exactly as printed. */
+  fixes: string[];
+}
+
+export interface SkillsApplyReport {
+  scope: SkillScope;
+  root: string;
+  shipped: ShippedSkillInfo;
+  targets: SkillTargetResult[];
+  summary: Record<SkillAction, number>;
+  managedBy: SkillManagedBy | null;
+  fixes: string[];
+}

@@ -1,13 +1,11 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   upsertManagedBlock,
   ensurePreamble,
   renderBlock,
-  renderSkill,
   installRepoFiles,
   installGitignoreEntry,
   installGlobalSkill,
@@ -18,9 +16,7 @@ import {
   DEFAULT_AGENTS,
   DEFAULT_MARKERS,
 } from "./index.js";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..", "..");
+import { loadShippedSkill } from "./skills.js";
 
 describe("upsertManagedBlock", () => {
   it("wraps the block with markers for empty input", () => {
@@ -74,7 +70,7 @@ describe("ensurePreamble", () => {
   });
 });
 
-describe("renderBlock / renderSkill content", () => {
+describe("renderBlock / shipped skill content", () => {
   it("block states the discovery-first mandate and key commands", () => {
     const block = renderBlock();
     expect(block).toMatch(/BEFORE grep\/read/i);
@@ -84,19 +80,17 @@ describe("renderBlock / renderSkill content", () => {
     expect(block).toContain("--json");
   });
 
+  it("block points no-install users at the canary tag the package is published on", () => {
+    const block = renderBlock();
+    expect(block).toContain("npx codebase-intelligence@canary");
+    expect(block).not.toContain("@latest");
+  });
+
   it("skill has valid registry frontmatter and prefers CLI over grep", () => {
-    const skill = renderSkill();
+    const skill = loadShippedSkill().content;
     expect(skill.startsWith("---\n")).toBe(true);
     expect(skill).toMatch(/name: codebase-intelligence/);
     expect(skill).toMatch(/Prefer it over grep\/read/i);
-  });
-});
-
-describe("registry skill file stays in sync with renderSkill()", () => {
-  it("committed skills/codebase-intelligence/SKILL.md equals renderSkill() output", () => {
-    const skillPath = path.join(repoRoot, "skills", "codebase-intelligence", "SKILL.md");
-    const onDisk = fs.readFileSync(skillPath, "utf-8");
-    expect(onDisk).toBe(renderSkill());
   });
 });
 
@@ -209,7 +203,7 @@ describe("installGlobalSkill", () => {
     const skillPath = path.join(home, ".claude", "skills", "codebase-intelligence", "SKILL.md");
     expect(first.action).toBe("created");
     expect(first.path).toBe(skillPath);
-    expect(fs.readFileSync(skillPath, "utf-8")).toBe(renderSkill());
+    expect(fs.readFileSync(skillPath, "utf-8")).toBe(loadShippedSkill().content);
 
     const second = installGlobalSkill(home);
     expect(second.action).toBe("unchanged");
