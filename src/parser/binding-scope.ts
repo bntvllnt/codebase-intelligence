@@ -4,7 +4,8 @@ import ts from "typescript";
  * Syntactic scope resolution for one variable. It needs no type checker, so the answer is
  * the same in full-program and AST-only analysis. It models parameters, `var` hoisting,
  * block-scoped declarations, `for` heads, `catch` variables, module-level declarations and
- * the names of function and class expressions. It does not model `eval` or `with`.
+ * the names of function and class expressions. A function's names are visible in its parameters,
+ * return type and body only, not in its computed name or decorators. It does not model `eval` or `with`.
  */
 
 type ForLoop = ts.ForStatement | ts.ForInStatement | ts.ForOfStatement;
@@ -126,17 +127,39 @@ function hoistedNames(fn: ts.Node): ReadonlySet<string> {
   });
 }
 
-function declares(scope: ts.Node, from: ts.Node, name: string): boolean {
-  if (scopeNames(scope).has(name)) return true;
-  return ts.isFunctionLike(scope) && !ts.isParameter(from) && hoistedNames(scope).has(name);
+function functionBody(fn: ts.SignatureDeclaration): ts.Node | undefined {
+  return "body" in fn ? fn.body : undefined;
+}
+
+/**
+ * Whether `scope` declares `name` for a use that reaches it through the child `from`, which the use
+ * reached through `via`. A function declares its parameters and body names only for its parameters,
+ * return type and body. Its own name (a computed method name), the decorators of the function and of
+ * its parameters, and its type parameters are evaluated in the enclosing scope.
+ */
+function declares(scope: ts.Node, from: ts.Node, via: ts.Node, name: string): boolean {
+  if (!ts.isFunctionLike(scope)) return scopeNames(scope).has(name);
+  if ((ts.isParameter(from) && !ts.isDecorator(via)) || from === scope.type) return scopeNames(scope).has(name);
+  return from === functionBody(scope) && (scopeNames(scope).has(name) || hoistedNames(scope).has(name));
+}
+
+/** The parts of `scope` in which `binding` is visible, so reads in a computed name or a parameter default are not attributed to a body `var`. */
+function visibleRoots(binding: ts.Identifier, scope: ts.Node): ts.Node[] {
+  if (!ts.isFunctionLike(scope)) return [scope];
+  const body = functionBody(scope);
+  const bodyRoots = body === undefined ? [] : [body];
+  if (!ts.isParameter(binding.parent)) return bodyRoots;
+  return [...scope.parameters, ...(scope.type === undefined ? [] : [scope.type]), ...bodyRoots];
 }
 
 /** Whether some scope between `use` and `boundary` (exclusive; the whole chain when undefined) declares its name. */
 function isDeclaredInside(use: ts.Identifier, boundary: ts.Node | undefined): boolean {
+  let via: ts.Node = use;
   let from: ts.Node = use;
   let scope: ts.Node | undefined = use.parent;
   while (scope !== undefined && scope !== boundary) {
-    if (declares(scope, from, use.text)) return true;
+    if (declares(scope, from, via, use.text)) return true;
+    via = from;
     from = scope;
     scope = ts.isSourceFile(scope) ? undefined : scope.parent;
   }
@@ -218,6 +241,6 @@ export function referencesTo(binding: ts.Identifier, scope: ts.Node): ts.Identif
     ts.forEachChild(node, visit);
   }
 
-  visit(scope);
+  for (const root of visibleRoots(binding, scope)) visit(root);
   return references;
 }

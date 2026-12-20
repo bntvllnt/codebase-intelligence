@@ -576,10 +576,131 @@ const GLOBAL_UNDEFINED: Array<[string, string]> = [
   ["null when a local undefined exists", `async function load(undefined: number) { const { used } = await import("./lib.js").then(null); return used + undefined; }\nawait load(1);`],
 ];
 
+const COMPUTED_NAMES: Array<[string, string]> = [
+  [
+    "case b0: an object literal method with a same-named parameter",
+    `const m = await import("./lib.js");\nconst obj = { [m.used](m: number) { return m; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "case b1: a class method with a same-named parameter",
+    `const m = await import("./lib.js");\nclass C { [m.used](m: number) { return m; } }\nconsole.log(Object.getOwnPropertyNames(C.prototype)[1]);`,
+  ],
+  [
+    "case b2: an object literal method with a same-named body var",
+    `const m = await import("./lib.js");\nconst obj = { [m.used]() { var m = 0; return m; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "case b5: a same-named parameter that is read in the body",
+    `const m = await import("./lib.js");\nconst obj = { [m.used](m: { sibling: number }) { return m.sibling; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "a class getter with a body var",
+    `const m = await import("./lib.js");\nclass C { get [m.used]() { var m = 0; return m; } }\nconsole.log(Object.getOwnPropertyNames(C.prototype)[1]);`,
+  ],
+  [
+    "a class setter with a same-named parameter",
+    `const m = await import("./lib.js");\nclass C { set [m.used](m: number) { console.log(m); } }\nconsole.log(Object.getOwnPropertyNames(C.prototype)[1]);`,
+  ],
+  [
+    "a static class method",
+    `const m = await import("./lib.js");\nclass C { static [m.used](m: number) { return m; } }\nconsole.log(Object.getOwnPropertyNames(C)[3]);`,
+  ],
+  [
+    "an object literal getter",
+    `const m = await import("./lib.js");\nconst obj = { get [m.used]() { var m = 0; return m; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "an object literal setter",
+    `const m = await import("./lib.js");\nconst obj = { set [m.used](m: number) { console.log(m); } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "an async generator method",
+    `const m = await import("./lib.js");\nconst obj = { async *[m.used](m: number) { yield m; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "a decorator on a method with a same-named parameter",
+    `declare function tag(value: number): MethodDecorator;\nconst m = await import("./lib.js");\nclass K { @tag(m.used) read(m: number) { return m; } }\nconsole.log(new K().read(1));`,
+  ],
+  [
+    "a decorator on a parameter with the same name",
+    `declare function tag(value: number): ParameterDecorator;\nconst m = await import("./lib.js");\nclass K { read(@tag(m.used) m: number) { return m; } }\nconsole.log(new K().read(1));`,
+  ],
+];
+
+const COMPUTED_NAME_CONTROLS: Array<[string, string]> = [
+  [
+    "case b3: a differently named parameter",
+    `const m = await import("./lib.js");\nconst obj = { [m.used](n: number) { return n; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+  [
+    "case b4: a method parameter that shadows only inside the method",
+    `const m = await import("./lib.js");\nconst obj = { method(m: { sibling: number }) { return m.sibling; } };\nconsole.log(m.used, obj);`,
+  ],
+  [
+    "a class property with an arrow initializer",
+    `const m = await import("./lib.js");\nclass C { [m.used] = (m: number) => m; }\nconsole.log(new C());`,
+  ],
+  [
+    "an object property with an arrow value",
+    `const m = await import("./lib.js");\nconst obj = { [m.used]: (m: number) => m };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+];
+
+const COMPUTED_NAME_READS: Array<[string, string]> = [
+  [
+    "case b6: a parameter default reads the namespace of the enclosing scope",
+    `const m = await import("./lib.js");\nconst obj = { [m.used](arg = m.sibling) { return arg; } };\nconsole.log(Object.keys(obj)[0]);`,
+  ],
+];
+
+const READS_OUTSIDE_BODY_VAR_SCOPE: Array<[string, string]> = [
+  [
+    "a parameter default that reads another variable of the same spelling",
+    `const m = { sibling: 10 };\nasync function read(arg = m.sibling) { var m = await import("./lib.js"); return arg + m.used; }\nconsole.log(read());`,
+  ],
+  [
+    "a class method whose computed name reads another variable of the same spelling",
+    `const m = { sibling: 10 };\nclass K { async [m.sibling]() { var m = await import("./lib.js"); return m.used; } }\nconsole.log(new K());`,
+  ],
+  [
+    "an object literal method whose computed name reads another variable of the same spelling",
+    `const m = { sibling: 10 };\nconst obj = { async [m.sibling]() { var m = await import("./lib.js"); return m.used; } };\nconsole.log(obj);`,
+  ],
+];
+
 describe.each(MODES)("dynamic import scope edges (%s analysis)", (_mode, limit) => {
   beforeEach(() => {
     if (limit === undefined) delete process.env.CBI_FULL_PROGRAM_FILE_LIMIT;
     else process.env.CBI_FULL_PROGRAM_FILE_LIMIT = limit;
+  });
+
+  it.each(COMPUTED_NAMES)("a computed member name is evaluated outside the member's own scope: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(COMPUTED_NAME_CONTROLS)("members next to a computed name keep their scopes: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(COMPUTED_NAME_READS)("a computed name and a parameter default both read the namespace: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect([...(importsOf(analysis, "app.ts")[0]?.importedSymbols ?? [])].sort()).toEqual(["sibling", "used"]);
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each(READS_OUTSIDE_BODY_VAR_SCOPE)("a body var is not credited with reads outside its own body: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
   });
 
   it.each(LOOP_HEAD_NAMESPACES)("a namespace declared in a loop head is not shadowed by its own loop: %s", (_name, source) => {
