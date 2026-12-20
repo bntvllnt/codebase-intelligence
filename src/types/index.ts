@@ -69,6 +69,10 @@ export interface ParsedImport {
   importedSymbols?: string[];
   isStarReExport?: boolean;
   isTypeOnly: boolean;
+  /** True for a literal `import("...")` expression; absent for static imports and re-exports. */
+  isDynamic?: boolean;
+  /** Dynamic imports only: the module namespace escapes static analysis, so every export of the target counts as consumed. */
+  consumesAllExports?: boolean;
 }
 
 export interface GraphNode {
@@ -87,6 +91,8 @@ export interface GraphEdge {
   target: string;
   symbols: string[];
   isTypeOnly: boolean;
+  /** Set only when every import behind this edge is a dynamic `import()`; a static import of the same file clears it. */
+  isDynamic?: boolean;
   weight: number;
 }
 
