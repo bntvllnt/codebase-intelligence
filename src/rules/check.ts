@@ -179,6 +179,12 @@ function withActions(findings: Finding[]): Finding[] {
   });
 }
 
+/** Config overrides plus run-time inputs that filter findings before the verdict is computed. */
+interface CheckOptions extends ConfigOverrides {
+  /** Fingerprints of known findings to drop. The verdict is computed from what remains. */
+  baseline?: ReadonlySet<string>;
+}
+
 /**
  * Run the rules engine against an analyzed graph and return findings + verdict.
  * Loads config (discovery or overrides.configPath) — throws ConfigError on bad config.
@@ -186,11 +192,15 @@ function withActions(findings: Finding[]): Finding[] {
  * When config.ci.gate is "new-only", findings are filtered to files changed since
  * config.ci.base (file-level new-vs-base gating; assumes rootDir is the repo root).
  * Source reads are confined to rootDir (symlinks resolving outside are dropped).
+ *
+ * When overrides.baseline is given, matching findings are dropped before the summary and
+ * verdict are computed, so config.ci.failOn and config.ci.maxWarnings (and CLI overrides of
+ * them) apply to the findings that remain. result.baselineIgnored counts the dropped findings.
  */
 export function runCheck(
   graph: CodebaseGraph,
   rootDir: string,
-  overrides?: ConfigOverrides,
+  overrides?: CheckOptions,
 ): CheckResult {
   const { config, configPath } = loadConfig(rootDir, overrides);
   const resolvedRoot = path.resolve(rootDir);
@@ -260,10 +270,21 @@ export function runCheck(
     suppressions = suppressions.filter((suppression) => !isTestOrDevPath(suppression.file));
   }
 
+  const baseline = overrides?.baseline;
+  const beforeBaseline = findings.length;
+  if (baseline) findings = findings.filter((f) => !baseline.has(f.fingerprint));
+
   findings = withActions(findings);
   const summary = summarize(findings, suppressions);
   const verdict = computeVerdict(summary, config);
-  return { findings, suppressions, summary, verdict, configPath };
+  return {
+    findings,
+    suppressions,
+    summary,
+    verdict,
+    configPath,
+    ...(baseline ? { baselineIgnored: beforeBaseline - findings.length } : {}),
+  };
 }
 
 /** Process exit code for a check result: 1 on fail, 0 otherwise. (Config errors → 2, handled by the CLI.) */

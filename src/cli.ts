@@ -17,6 +17,7 @@ import { Command } from "commander";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
 import { runCi, formatCiResult, type CiFormat } from "./ci/index.js";
+import { parseCountFlag, parseScoreFlag, type FlagParse } from "./cli-args.js";
 import { runDoctor, formatDoctorText, type DoctorAgent, type DoctorProfile } from "./doctor/index.js";
 import { explainRule, formatRuleExplanationText } from "./explain/index.js";
 import { installHooks, formatHooksText } from "./hooks/index.js";
@@ -86,6 +87,12 @@ function optionalNumberInput(value: string | undefined): unknown {
   if (value === undefined) return undefined;
   const parsed = Number(value);
   return Number.isNaN(parsed) ? value : parsed;
+}
+
+function validatedFlag(parsed: FlagParse): number | undefined {
+  if (parsed.ok) return parsed.value;
+  process.stderr.write(`Error: ${parsed.error}\n`);
+  return process.exit(2);
 }
 
 function printOperationError(result: { error: string; data?: unknown }): never {
@@ -558,7 +565,7 @@ program
   .description("Find unused exports across the codebase")
   .argument("<path>", "Path to TypeScript codebase")
   .option("--module <module>", "Filter by module path")
-  .option("--limit <n>", "Max results (default: 20)")
+  .option("--limit <n>", "Max files (default: 20)")
   .option("--json", "Output as JSON")
   .option("--force", "Re-index even if HEAD unchanged")
   .action((targetPath: string, options: DeadExportsOptions) => {
@@ -820,7 +827,7 @@ program
   .option("--force", "Re-index even if HEAD unchanged")
   .action((targetPath: string, options: HealthOptions) => {
     const input = parseCliOperationInput(operations.health, {
-      minScore: optionalNumberInput(options.minScore),
+      minScore: validatedFlag(parseScoreFlag("--min-score", options.minScore)),
       score: options.score,
     });
     const { graph } = loadGraph(targetPath, forceOption(options));
@@ -1217,6 +1224,8 @@ program
       process.stderr.write("Error: --fail-on must be one of: error, warn, never\n");
       process.exit(2);
     }
+    const minScore = validatedFlag(parseScoreFlag("--min-score", options.minScore));
+    const maxNew = validatedFlag(parseCountFlag("--max-new", options.maxNew));
 
     try {
       const rootDir = path.resolve(targetPath);
@@ -1226,8 +1235,8 @@ program
         base: options.base,
         newOnly: options.all === true ? false : true,
         failOn,
-        minScore: optionalNumberInput(options.minScore) as number | undefined,
-        maxNew: optionalIntegerInput(options.maxNew) as number | undefined,
+        minScore,
+        maxNew,
         baseline: options.baseline,
         format,
         output: options.output,
