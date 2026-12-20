@@ -25,7 +25,7 @@ Core (shared computation)
   |     typed descriptors, input schemas, CLI/MCP adapters, result wrappers, text formatters
   v
 MCP (stdio)                    CLI (terminal/CI)
-  | 29 tools, 2 prompts,        | 35 commands with text + JSON
+  | 29 tools, 2 prompts,        | 36 commands with text + JSON
   | 3 resources for LLMs        | output for humans and CI
 ```
 
@@ -72,7 +72,8 @@ src/
   persistence/index.ts <- Graph export/import to .codebase-intelligence/
   persistence/index-dir.ts <- Canonical cache path + legacy .code-visualizer/ migration
   persistence/cache-key.ts <- Cache signature from HEAD, worktree content, CLI version, parser settings
-  install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets + skill
+  install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets
+  install/skills.ts    <- Agent skill engine: shipped skills/ SKILL.md -> .agents/.claude skill dirs (status/install/upgrade); pure of os/env, the CLI injects home, cwd and XDG state
   server/graph-store.ts <- Global graph state (shared by CLI + MCP)
   cli.ts               <- Entry point, CLI commands + MCP fallback
 ```

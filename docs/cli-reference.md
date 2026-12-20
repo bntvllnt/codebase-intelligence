@@ -1,6 +1,6 @@
 # CLI Reference
 
-35 commands for terminal and CI use. Graph-backed analysis commands have MCP parity and auto-cache the index to `.codebase-intelligence/`; workflow commands cover `check`, `ci`, `doctor`, local hooks/history, config migration, and agent adoption.
+36 commands for terminal and CI use. Graph-backed analysis commands have MCP parity and auto-cache the index to `.codebase-intelligence/`; workflow commands cover `check`, `ci`, `doctor`, local hooks/history, config migration, and agent adoption (`init`, `skills`).
 
 ## Commands
 
@@ -338,7 +338,9 @@ Read-only setup auditor.
 codebase-intelligence doctor [path] [--profile local|ci|agent|mcp] [--agent codex|claude|cursor|generic] [--json]
 ```
 
-**Output:** status, checks, evidence, exact fix commands, and docs links. Doctor checks runtime, package manager, config schema, graph build, cache path, CLI help, MCP registry, CI workflow, and agent instructions.
+**Output:** status, checks, evidence, exact fix commands, and docs links. Doctor checks runtime, package manager, config schema, graph build, cache path, CLI help, MCP registry, CI workflow, and agent instructions, and whether the agent skill is installed and current (`agent.skill`).
+
+`agent.skill` passes when at least one target in the project or user scope is usable (`current`, `customized`, or a live symlink) and nothing is `outdated` or a dangling link. It warns when a copy is outdated, a link is dangling, or no scope has the skill. The evidence lists `scope/agent: state` for each target, and a skill managed by the `skills` CLI is labelled with its lock file. The fix is the same command `skills status` prints for those targets (`skills install`/`skills upgrade` with the real `--scope` and `--agents`, an `rm` for a dangling link first, or the `npx skills …` command for a managed install); no fix is offered for a state that only you can resolve, such as an edited copy.
 
 ### explain
 
@@ -396,19 +398,145 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 
 **Output:** per-file actions (created / updated / unchanged), optional `.gitignore` action, skill install status, and cache facts in JSON mode.
 
+`--skill` uses the same engine as `skills` for the user-scope Claude copy (`~/.claude/skills/codebase-intelligence/SKILL.md`): it creates a missing skill and replaces an unedited outdated copy, but leaves an edited copy, a symlink (including a symlinked parent directory) and an install owned by the `skills` CLI alone (reported as `unchanged`). To update that copy later, run `codebase-intelligence skills upgrade --scope user --agents claude`.
+
+### skills
+
+Detect, install, and upgrade the agent skill that ships in this package
+(`skills/codebase-intelligence/SKILL.md`). The CLI reads that one file from the installed
+package at run time, so the skill always matches the CLI you run.
+
+```bash
+codebase-intelligence skills <status|install|upgrade> [path] [--scope project|user] [--agents <list>] [--force] [--json]
+```
+
+| Scope | `agents` target | `claude` target (Claude Code) |
+|---|---|---|
+| `project` (default) | `<repo>/.agents/skills/codebase-intelligence/SKILL.md`, the shared directory Codex, Cursor, Gemini CLI, GitHub Copilot and others read | `<repo>/.claude/skills/codebase-intelligence/SKILL.md` |
+| `user` | `~/.agents/skills/codebase-intelligence/SKILL.md` (Codex only) | `~/.claude/skills/codebase-intelligence/SKILL.md` |
+
+`--scope` defaults to `project`, always. The project root is the git repository containing `[path]`
+(default: the current directory); outside a repository, `[path]` itself is the root, so an
+explicit non-git directory is written to and reported as that directory, never as your home.
+`--scope user` targets the home directory and only the two paths above. Cursor, Gemini CLI and
+Copilot use other user folders that this command does not manage; install there with
+`npx skills add -g`. A missing `[path]` exits `2`.
+`--agents` takes the ids `agents` and `claude` (default: both); a repeated id counts once, and
+the other `init` agents have no skill directory and are rejected.
+
+| Action | What it does |
+|---|---|
+| `status` | Read-only. Reports one state per target, plus the exact fix command. Exits `0` unless the input is invalid (`2`). |
+| `install` | Writes missing targets. Idempotent: a second run reports `unchanged` and leaves the files byte-identical. Never changes an existing file. |
+| `upgrade` | Replaces `outdated` targets. `customized` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. |
+
+| State | Meaning |
+|---|---|
+| `missing` | No `SKILL.md` at the target. |
+| `current` | Matches the shipped skill. |
+| `outdated` | An unedited copy whose version marker differs from the shipped one, in either direction, or an unedited copy written by an earlier release. Safe to replace. |
+| `customized` | Edited, or not recognisable as an untouched copy of any release. Replaced only by `upgrade --force`. |
+| `symlink` | A link on the path: the `codebase-intelligence` directory, its `SKILL.md`, or a parent directory (`.agents`, `.claude`, `skills`). Never followed or replaced, with or without `--force`; the link target is not touched. A link whose destination is gone is reported as `dangling-symlink`. |
+| `blocked` | A non-directory is in the way, or the file cannot be read. Left alone. |
+
+Every directory on the way to `SKILL.md` is checked with `lstat` before anything is written, so
+a symlinked parent is reported and skipped, not written through. A replacement is written to a
+temporary file in the same directory and renamed over the old one; the old file's permissions
+are kept.
+
+**When a copy is outdated.** The skill's frontmatter carries `metadata.version` and
+`metadata.content-sha256`, the hash of the file without those two lines. The rule uses content,
+not version order:
+
+| Installed copy | State |
+|---|---|
+| Identical bytes | `current` |
+| Same body hash and same `metadata.version` | `current` |
+| Its own marker matches its content (an untouched release), but the version differs from the shipped one, lower or higher | `outdated` |
+| Unmarked text written by earlier releases (known hash) | `outdated` |
+| Marker present, but the content no longer hashes to it | `customized` |
+
+Canary versions are `3.0.0-canary.<sha>`, and commit hashes have no order, so `upgrade` aligns
+the copy with the CLI you run: a stable CLI replaces an untouched canary copy, and the canary CLI
+replaces an untouched stable one. After editing `SKILL.md` or bumping the version, run
+`pnpm skill:stamp`; the publish workflow stamps the canary version the same way.
+
+**Installs owned by the `skills` CLI.** [`skills`](https://github.com/vercel-labs/skills)
+(`npx skills add`) records what it installs in `<repo>/skills-lock.json` (project) or
+`~/.agents/.skill-lock.json` (global; `$XDG_STATE_HOME/skills/.skill-lock.json` when that
+variable is set and non-empty). When the lock lists `codebase-intelligence`, `status` reports it
+as `managedBy`, `install` and `upgrade` skip it (`action: "skipped"`), and `fixes` holds the
+command that tool expects, for example `npx skills update codebase-intelligence --project --yes`
+(`--global` for user scope), `npx skills add <source> --skill codebase-intelligence --yes` for a
+local source, or `npx skills sync --yes` for a `node_modules` source. `skills add` links
+`.claude/skills` to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`.
+Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content,
+and `npx skills update` reports it as up to date, so the text output also prints the `npx skills
+add <source> --skill codebase-intelligence --yes` command that hands it back. An unreadable or
+non-object lock is ignored.
+
+**`fixes`.** Each command is runnable as printed from the directory you ran in, shell-quoted when
+a path needs it, and is only listed when it would succeed: missing or outdated targets get
+`codebase-intelligence skills install|upgrade --scope <scope> --agents <ids>` (plus the base path
+when you ran from another directory), dangling links get an `rm` of the link first, and
+customized copies, live links and blocked entries get no command because only you can decide
+(`upgrade --force` for an edited copy). The text output prints each as `Fix: <command>`.
+
+**JSON (`--json`)** — stable keys, in this order:
+
+```json
+{
+  "cliVersion": "3.0.0",
+  "command": "status",
+  "scope": "project",
+  "root": "/path/to/repo",
+  "shipped": {
+    "version": "3.0.0",
+    "sha256": "<64 hex chars>",
+    "source": "/path/to/node_modules/codebase-intelligence/skills/codebase-intelligence/SKILL.md"
+  },
+  "targets": [
+    {
+      "agent": "agents",
+      "path": "/path/to/repo/.agents/skills/codebase-intelligence/SKILL.md",
+      "state": "missing",
+      "installedVersion": null,
+      "entry": null
+    }
+  ],
+  "summary": { "missing": 1, "current": 0, "outdated": 0, "customized": 0, "symlink": 0, "blocked": 0 },
+  "managedBy": null,
+  "fixes": ["codebase-intelligence skills install --scope project --agents agents"]
+}
+```
+
+- `command` is `status`, `install`, or `upgrade`. `root` is the project root or the home directory (user).
+- `shipped.version` is the version marker of the shipped file; `cliVersion` is the CLI's own version (canaries carry a commit suffix).
+- `installedVersion` is the version marker found in the target, or `null` (missing, link, or a copy without markers).
+- `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
+- `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
+- `install` and `upgrade` add `action` to every target (`created`, `updated`, `unchanged`, `skipped`) and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` without `--force`, `symlink`, `blocked`, managed). `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`) instead of states.
+- Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading or writing prints `Error: <message>` and exits `1`.
+
+```bash
+codebase-intelligence skills status --json
+codebase-intelligence skills install --scope user
+codebase-intelligence skills upgrade --scope user --agents claude
+```
+
 ## Flags
 
 | Flag | Available On | Description |
 |------|-------------|-------------|
 | `--json` | All commands | Output stable JSON to stdout |
-| `--force` | All commands | Re-parse even if cached index matches HEAD |
+| `--force` | All commands | Re-parse even if cached index matches HEAD. On `skills upgrade`: also replace edited skills and installs owned by the `skills` CLI |
 | `--metric <m>` | hotspots | Metric to rank by (default: coupling) |
 | `--limit <n>` | hotspots, search, dead-exports, opportunities, processes | Max results |
 | `--mode <m>` | duplicates | Clone mode: strict, mild, weak |
 | `--min-tokens <n>` | duplicates | Minimum function body token count (default: 30) |
 | `--skip-local` | duplicates | Ignore families confined to one file |
 | `--trace <id>` | duplicates, highways | Return evidence for one family/opportunity id |
-| `--scope <s>` | changes, map, drift | Git diff scope for `changes`; directory/module scope for `map` and `drift` |
+| `--scope <s>` | changes, map, drift, skills | Git diff scope for `changes`; directory/module scope for `map` and `drift`; `project` or `user` for `skills` |
 | `--depth <n>` | dependents, map | Max traversal depth |
 | `--cohesion <n>` | forces | Min cohesion threshold (default: 0.6) |
 | `--tension <n>` | forces | Min tension threshold (default: 0.3) |
@@ -433,7 +561,7 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 | `--base <ref>` | check | Base git ref for new-only gating |
 | `--quiet` | check | Suppress output when the result passes |
 | `--summary` | check | Print summary counts only |
-| `--agents <list>` | init | Comma-separated agents, non-interactive (default: agents,claude) |
+| `--agents <list>` | init, skills | Comma-separated agents, non-interactive (`init` default: agents,claude; `skills` default: both skill targets) |
 | `--all` | init | Target every agent (non-interactive) |
 | `--skill` | init | Also install the global Claude skill (opt-in) |
 | `--gitignore` | init | Add `.codebase-intelligence/` to `.gitignore` idempotently |

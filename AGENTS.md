@@ -48,6 +48,18 @@ codebase-intelligence clusters ./src              # File clusters
 
 Add `--json` for machine-readable output. All commands auto-cache the index.
 
+### Agent skill
+
+The skill ships at `skills/codebase-intelligence/SKILL.md` and is installed by the CLI:
+
+```bash
+codebase-intelligence skills status --json   # missing | current | outdated | customized | symlink | blocked
+codebase-intelligence skills install         # .agents/skills + .claude/skills (--scope user: ~/.agents/skills (Codex) + ~/.claude/skills)
+codebase-intelligence skills upgrade         # replace outdated, unedited copies (--force for edited)
+```
+
+Check `skills status` for staleness before relying on the skill; it prints a `Fix:` command that works as printed. "Outdated" means the copy differs from the CLI you run, not that it is older. On the canary channel use `npx codebase-intelligence@canary skills upgrade`, then recheck with `doctor` and `health --min-score <project floor> --json`. Installs made with the Vercel `skills` CLI (`npx skills add bntvllnt/codebase-intelligence --skill codebase-intelligence`) are recognised from its lock file and left to it: status prints `npx skills update codebase-intelligence --project --yes`, and only `upgrade --force` rewrites them.
+
 ### Tool Selection
 
 | Question | MCP Tool | CLI Command |
@@ -74,7 +86,7 @@ Add `--json` for machine-readable output. All commands auto-cache the index.
 - `docs/data-model.md` — All TypeScript interfaces
 - `docs/metrics.md` — Per-file and module metrics, force analysis
 - `docs/mcp-tools.md` — 15 MCP tools with inputs, outputs, use cases
-- `docs/cli-reference.md` — CLI commands with examples
+- `docs/cli-reference.md` — CLI commands with examples (incl. `skills` and its JSON shape)
 - `llms.txt` — AI-consumable doc index
 - `llms-full.txt` — Full documentation for context injection
 
@@ -102,4 +114,5 @@ src/
   process/index.ts    Entry point + call chain tracing
   community/index.ts  Louvain clustering
   persistence/index.ts Graph cache (.code-visualizer/)
+  install/skills.ts   Agent skill engine (skills status/install/upgrade)
 ```

@@ -24,6 +24,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The agent skill now ships in the package and the CLI manages it.**
+  `skills/codebase-intelligence/SKILL.md` is the single copy (the embedded duplicate
+  is gone) and is in the npm `files`. New `skills status|install|upgrade` (with `--json`,
+  `--scope project|user`, `--agents agents,claude`) detects missing, current, outdated,
+  customized, symlinked and blocked skills in `.agents/skills` and `.claude/skills`, never
+  overwrites edited files without `--force`, and never writes through a link: every directory
+  on the way to `SKILL.md` is checked, links (including symlinked or dangling parents) are
+  reported and skipped, and replacements are written to a temp file and renamed. `doctor`
+  gains an `agent.skill` check, and `init --skill` uses the same engine.
+  - The scope is `project` unless you pass `--scope user`; outside a Git repository the path
+    you give is the project root, so a non-Git directory is never silently written to the
+    home directory. User scope writes only `~/.agents/skills` (Codex) and `~/.claude/skills`
+    (Claude Code).
+  - "Outdated" means the copy's version marker differs from the CLI you run, in either
+    direction, so a stable and a canary build can each align an untouched copy. Edited copies
+    stay `customized`; copies written by earlier releases are recognised and upgraded.
+  - Installs made with the Vercel `skills` CLI are detected from its lock files
+    (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
+    reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and
+    only `upgrade --force` rewrites them.
+  - `skills status --json` gains `managedBy`, `fixes[]` and a per-target `entry`. Every
+    recommended fix (`status`, `doctor`) is a command that runs as printed for the real scope,
+    agents and path.
+  - The canary publish flow stamps the skill with the canary version, and the package-contents
+    check fails when `SKILL.md` is missing. The generated agent block now points to
+    `npx codebase-intelligence@canary`.
+  - The skill also tells agents to pass an explicit `--min-score` to `health` and `ci`, read
+    `feedback.signals`, report static versus Istanbul coverage separately, and not infer rule
+    coverage from exit 0.
 - **MCP contract coverage now exercises the remaining explicit todo stories.**
   Search responses are verified as file-grouped with symbol locations and
   `nextSteps`; `symbol_context` is verified for `AuthService`; `detect_changes`
