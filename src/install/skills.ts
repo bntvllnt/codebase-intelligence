@@ -189,17 +189,6 @@ export function loadShippedSkill(filePath: string = SHIPPED_SKILL_PATH): Shipped
   return { version: facts.version, sha256: facts.canonicalSha256, source: filePath, content };
 }
 
-/**
- * Check that a SKILL.md carries current markers for `version`.
- *
- * @param content - Full SKILL.md text.
- * @param version - Version the markers must record.
- * @returns True when stamping would change nothing.
- */
-export function isSkillStamped(content: string, version: string): boolean {
-  return stampSkill(content, version) === content.replace(/\r\n/g, "\n");
-}
-
 interface SkillsOptions {
   scope: SkillScope;
   /** Directory the skill dirs live under: the repo root (project) or the home directory (user). */

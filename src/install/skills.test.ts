@@ -11,7 +11,6 @@ import {
   findRepoRoot,
   isSkillAgentId,
   isSkillScope,
-  isSkillStamped,
   loadShippedSkill,
   skillsCliLockFile,
   skillsStatus,
@@ -50,11 +49,12 @@ describe("the shipped skill file", () => {
 
   it("records the package version (fails when package.json moves without `pnpm skill:stamp`)", () => {
     expect(shipped.version).toBe(pkg.version);
-    expect(isSkillStamped(shipped.content, pkg.version)).toBe(true);
+    expect(stampSkill(shipped.content, pkg.version)).toBe(shipped.content);
   });
 
   it("detects a body edit that was not re-stamped", () => {
-    expect(isSkillStamped(`${shipped.content}\nunstamped edit\n`, pkg.version)).toBe(false);
+    const edited = `${shipped.content}\nunstamped edit\n`;
+    expect(stampSkill(edited, pkg.version)).not.toBe(edited);
   });
 
   it("tells agents how to check staleness and recheck the canary", () => {
