@@ -65,7 +65,7 @@ src/
   watch/               <- Watch readiness snapshots and debounce-aware change reporting
   migration/           <- Dry-run-first config migration into codebase-intelligence.json
   hooks/               <- Dry-run-first local hook install/uninstall for the same CI gate
-  history/             <- Local finding-history fingerprints under .codebase-intelligence/
+  history/             <- Comparable run snapshots (finding identities, per-metric comparability) under .codebase-intelligence/
   explain/             <- Rule explanations and action hints
   mcp/index.ts         <- 29 MCP tools for LLM integration
   mcp/hints.ts         <- Operation-keyed next-step hints for MCP tool responses
@@ -662,7 +662,7 @@ Keep analysis warm while editing; use `--once` for CI-safe readiness snapshots.
 ```bash
 codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on error|warn|never] [--min-score <n>] [--max-new <n>] [--baseline <path>] [--format <fmt>] [--output <path>] [--comment markdown] [--summary] [--production] [--changed-since <ref>] [--diff-file <path>] [--changed-workspaces] [--history] [--json] [--force]
 ```
-One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. `--min-score` takes a decimal from 0 to 100 (optional sign and fraction, such as `72.5` or `+90`) and `--max-new` takes digits only (`+1` is rejected); anything else exits 2. The overall verdict is fail when any gate fails, and every format reports that same verdict as the exit code (codeclimate has no verdict field; use the exit code). A `--baseline` drops known findings before `ci.failOn` and `ci.maxWarnings` are applied. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact.
+One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. `--min-score` takes a decimal from 0 to 100 (optional sign and fraction, such as `72.5` or `+90`) and `--max-new` takes digits only (`+1` is rejected); anything else exits 2. The overall verdict is fail when any gate fails, and every format reports that same verdict as the exit code (codeclimate has no verdict field; use the exit code). A `--baseline` drops known findings before `ci.failOn` and `ci.maxWarnings` are applied. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact. `--history` is opt-in and appends a comparable snapshot to `.codebase-intelligence/history.json`; it never changes the output or exit code.
 
 ### doctor
 ```bash
@@ -693,7 +693,7 @@ Plan or install local hooks that run the same CI gate. Default is dry-run.
 ```bash
 codebase-intelligence history [path] [--json]
 ```
-Read local finding-history fingerprints and counts from `.codebase-intelligence/history.json`.
+Compare the latest two runs recorded by `ci --history` in `.codebase-intelligence/history.json`. Schema 2 entries store the ci, health and check verdicts separately, health score/floor/gap and coverage counts, hashed line-insensitive finding identities (rule + file + message hash, with duplicate counts), and a comparability basis (tool version, analysis mode, coverage source, config hashes, baseline, git shape, effective scope, gate thresholds). No finding messages, source text or config contents are stored. Output reports comparability per metric (health, findings, gates) with reasons, verdict changes, a health delta only when comparable, and findings as `added`, `persisting`, `noLongerSeen`, `outOfScope` and `newlyInScope` (a finding whose file left the scope is never called fixed, one whose file only entered the scope is never called new); raw fingerprint differences are labelled `newlySeenFingerprints` and `noLongerSeenFingerprints` and are observations only. Legacy entries are preserved and compare as `unknown`. Writes are atomic and lock-protected; an unreadable history file is moved aside, never overwritten. JSON keeps `path`, `entries`, `trend`, `summary` and adds `comparison` and `warnings`.
 
 ### init
 ```bash

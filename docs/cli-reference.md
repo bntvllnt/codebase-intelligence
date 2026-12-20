@@ -334,7 +334,7 @@ codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on e
 
 **Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings.
 
-**Formats:** same as `check`, with the overall verdict added: compact and text start with `CI <VERDICT> [...]`, markdown and PR comments have one `**Verdict:**` line, the badge is `pass`/`fail`, SARIF sets `runs[0].properties.verdict`, and annotations end with a `::error` or `::notice` line. `codeclimate` is a bare issue array with no verdict field, so its exit code is the verdict. `--comment markdown` emits a PR-comment-safe markdown envelope. `--changed-workspaces` includes changed workspace and cross-package cycle facts in JSON output. `--history` writes finding fingerprints and counts to `.codebase-intelligence/history.json`.
+**Formats:** same as `check`, with the overall verdict added: compact and text start with `CI <VERDICT> [...]`, markdown and PR comments have one `**Verdict:**` line, the badge is `pass`/`fail`, SARIF sets `runs[0].properties.verdict`, and annotations end with a `::error` or `::notice` line. `codeclimate` is a bare issue array with no verdict field, so its exit code is the verdict. `--comment markdown` emits a PR-comment-safe markdown envelope. `--changed-workspaces` includes changed workspace and cross-package cycle facts in JSON output. `--history` appends one snapshot to `.codebase-intelligence/history.json` (see [history](#history)); it is opt-in, and `ci` output and exit code are unchanged with or without it. A failed history write prints a warning on stderr and never changes the gate result.
 
 ### doctor
 
@@ -377,11 +377,51 @@ Default is dry-run. Use `--apply` to write `.git/hooks/pre-commit`.
 
 ### history
 
-Read local finding history.
+Compare the latest two runs recorded by `ci --history`.
 
 ```bash
 codebase-intelligence history [path] [--json]
 ```
+
+`ci --history` writes one entry per run to `.codebase-intelligence/history.json`. New entries are `schema: 2`:
+
+| Field | Meaning |
+|---|---|
+| `overallVerdict`, `healthVerdict`, `checkVerdict` | The CI, health and check verdicts, named separately. Legacy `verdict` stays the **check** verdict. |
+| `health` | `score`, `minScore` (the floor), `scoreGap`, and coverage evidence `{source, measured, estimated, total}` (counts only). |
+| `summary`, `fingerprints` | Check counts, and the raw finding fingerprints (they include line numbers). |
+| `identities` | Line-insensitive finding identities: rule + forward-slash file path + hash of the message, with a count for duplicates. |
+| `scopeFiles` | Hashes of the files the run analyzed, and of the files the new-only/diff filter kept (null when unfiltered). |
+| `basis` | What a run was measured against: tool version, analysis mode, coverage source and basis (`static`, `partial`, `measured`), hashes of the effective analysis and rule config, baseline hash and ignored count, git shape (`non-git`, `shallow`, `full`), the effective scope, and the effective gate thresholds with the overrides passed. |
+
+Entries hold hashes and counts, never finding messages, source text or config contents. File paths and rule ids are stored (the same facts SARIF and baselines carry).
+
+**Comparison.** `history` compares the latest entry with the one before it, whether or not they are comparable, and decides comparability per metric, with `reasons[]`:
+
+| Metric | Not comparable when this changed |
+|---|---|
+| `health` | tool version, analysis mode, coverage source or basis, effective scope, analysis config (`include`/`exclude`/`entry`/`ignore`), git shape (it changes churn) |
+| `findings` | tool version, analysis mode, effective scope, baseline, effective rule config, analysis config |
+| `gates` | effective `failOn`, `maxWarnings`, `--min-score`, `--max-new` |
+
+Each verdict change also carries a `status` built only from the metrics it depends on (the check verdict from findings and its own thresholds, the health verdict from health and the min score). A health `delta` is reported only when health is comparable. Ordinary HEAD progress never changes comparability: `--new-only` records the base ref name, not its SHA, and no ref tips are fingerprinted. Effective scope means what actually ran: a `--new-only`, `--changed-since` or `--diff-file` run that fell back to a full check is recorded as such and compares equal to an `--all` run. Two `--diff-file` runs compare as the same scope even when the diff differs. `--changed-workspaces` only adds a summary to `ci` output, so it never affects comparability. A single clone shape is assumed for `full`: a single-branch and an all-refs clone both record `full`.
+
+**Finding changes** are keyed by identity, with multiplicity, and totals are always complete (lists show at most 20 items):
+
+| Field | Meaning |
+|---|---|
+| `added` | Identity count that grew, in a file the previous run covered or a file that did not exist before. |
+| `persisting` | Identity count present in both runs, even if the line moved. |
+| `noLongerSeen` | Identity count that shrank while its file was still in scope. This is an observation, not proof of a fix. |
+| `outOfScope` | Findings whose file the latest run could not report (not in the new-only/diff filter, deleted, no longer analyzed, or dropped by `--production`). Dropped from scope is not fixed. |
+| `newlyInScope` | Findings in the latest run whose file already existed but was outside the previous run's scope (for example a file that only entered a `--new-only` diff). Entering the scope is not a new finding. |
+| `observations.newlySeenFingerprints`, `observations.noLongerSeenFingerprints` | Raw fingerprint set differences. They include line numbers, so they are observations and never resolutions. |
+
+**Unknown, not guessed.** Legacy entries (no `schema`) are read and never rewritten. Any comparison involving one reports `unknown` for the evidence it lacks (health, identities, gate thresholds), `findings` is `null`, and no delta is reported.
+
+**JSON** keeps `path`, `entries`, `trend` and `summary`, and adds `comparison` (`null` until two entries exist) and `warnings`. Text output starts with the original `summary`, `path=` and `delta=` lines, then a short comparison.
+
+**Write safety.** Writes are atomic (temp file in the same directory, flushed, renamed) and serialized by a lock file with retry and backoff, with the file re-read inside the lock, so concurrent `ci --history` runs keep every entry and an interrupted write cannot leave a partial history. A lock or temp file left by a dead process is reclaimed after about 10 seconds or 1 minute. If the existing file is not a JSON array it is never overwritten: it is moved to `history.json.corrupt-<timestamp>` and a new history starts, with a warning on stderr. If it cannot be read at all (for example it is a directory), recording fails with a warning and `history` reports it.
 
 ### init
 

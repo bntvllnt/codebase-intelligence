@@ -555,6 +555,36 @@ CiResult {
 }
 ```
 
+## History Snapshots
+
+Types live in `src/types/index.ts`. `.codebase-intelligence/history.json` is a JSON array of entries. `ci --history` appends schema 2 entries; entries without `schema` are legacy and are never rewritten.
+
+```typescript
+interface FindingHistoryEntry {            // legacy shape, also the base of schema 2
+  timestamp: string;
+  verdict: Verdict;                        // the check verdict
+  summary: CheckSummary;
+  fingerprints: string[];                  // include line numbers
+}
+
+interface FindingHistoryEntryV2 extends FindingHistoryEntry {
+  schema: 2;
+  overallVerdict: "pass" | "fail";
+  healthVerdict: "pass" | "fail";
+  checkVerdict: Verdict;
+  gates: Array<{ name: string; verdict: Verdict }>;
+  health: { score: number; minScore: number; scoreGap: number;
+            coverage: { source: CoverageSource; measured: number; estimated: number; total: number } };
+  identities: HistoryIdentity[];           // { ruleId, file (posix), messageHash, analyzed, count }
+  scopeFiles: { analyzed: string[]; filtered: string[] | null };   // file hashes
+  basis: HistoryBasis;                     // tool version, analysis mode, coverage, config hashes, baseline, git shape, scope, gates
+}
+```
+
+`HistoryComparison` (from `history --json`) holds `latest`/`previous` summaries, per-metric `HistoryMetricComparison` (`status`: `comparable | not-comparable | unknown`, `reasons[]`) for `health`, `findings` and `gates`, `verdicts` (overall, health, check, each with `previous`, `current`, `changed`, `status`), the `health` score `delta` (null unless comparable), `findings` (`added`, `persisting`, `noLongerSeen`, `outOfScope`, `newlyInScope`; null when an entry has no identities), and fingerprint `observations`.
+
+`CheckScope` and `CheckObservation` are the scope facts a check run applied (including fallbacks to a full check). `runCi` passes them to an optional `observe` callback; they are not part of `CiResult`.
+
 ## Doctor Result
 
 ```typescript

@@ -24,6 +24,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ci --history` records comparable v2 snapshots, and `history` compares them.**
+  New entries carry `schema: 2`, the CI, health and check verdicts under separate names
+  (legacy `verdict` stays the check verdict), the health score, floor, gap and coverage counts,
+  hashed line-insensitive finding identities (rule + file + message hash, with duplicate counts),
+  and the basis a run was measured against: tool version, analysis mode, coverage source,
+  effective config hashes, baseline, git shape, the effective scope (new-only base ref and any
+  fallback, `--changed-since`, `--diff-file`, `--production`) and gate thresholds. No finding
+  messages, source text or config contents are stored. `history [--json]` compares the latest
+  entry with the one before it: comparability per metric (health, findings, gates) with reasons,
+  verdict changes, a health delta only when comparable, and findings as `added`, `persisting`,
+  `noLongerSeen`, `outOfScope` and `newlyInScope`. A finding whose file left the scope is never called fixed, a finding whose file only entered the scope is never called new, and
+  raw fingerprint differences are reported only as `newlySeenFingerprints` and
+  `noLongerSeenFingerprints` observations. Legacy entries are kept untouched and compare as
+  `unknown`. History writing stays opt-in and `ci` output is unchanged without `--history`.
+- **History writes are atomic and concurrency-safe.** Entries go through a temp file and rename
+  under a lock with retry and backoff, so parallel `ci --history` runs keep every entry and an
+  interrupted write cannot leave a partial file. An unreadable history file is moved aside to
+  `history.json.corrupt-<timestamp>` with a warning instead of being overwritten.
 - **MCP contract coverage now exercises the remaining explicit todo stories.**
   Search responses are verified as file-grouped with symbol locations and
   `nextSteps`; `symbol_context` is verified for `AuthService`; `detect_changes`
@@ -35,6 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   picker is exercised through a pseudo-terminal.
 
 ### Fixed
+
+- **`history` no longer reports "no change" when findings were replaced.** It compared only
+  fingerprint counts, so swapping one unused dependency for another showed `previous 1 / current 1 /
+  delta 0` while both runs failed the same gates. Findings are now compared by identity, with
+  `added` and `noLongerSeen` counted separately, and each entry names its CI, health and check
+  verdicts instead of storing only the check verdict.
+- **`ci --history` no longer silently overwrites an unreadable history file or loses concurrent
+  entries.** The previous read-modify-write could drop entries when runs overlapped, an interrupted
+  write could leave truncated JSON, and a corrupt file was replaced without a message.
 
 - **`dead-exports --limit` reports true totals.** With `--limit 1` the summary said
   "117 unused exports across 1 files": the export count covered every file while

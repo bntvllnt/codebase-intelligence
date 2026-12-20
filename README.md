@@ -132,7 +132,7 @@ codebase-intelligence <command> <path> [options]
 | `explain` | Explain one analyzer rule and next action |
 | `migrate-config` | Dry-run config migration to `codebase-intelligence.json` |
 | `hooks` | Plan or install local hooks that run the same CI gate |
-| `history` | Read local finding history from `.codebase-intelligence/` |
+| `history` | Compare the latest two `ci --history` runs from `.codebase-intelligence/`, per metric |
 | `init` | Set up AI agents to use CI — writes per-agent instruction files (skill opt-in via `--skill`) |
 
 ### Useful flags
