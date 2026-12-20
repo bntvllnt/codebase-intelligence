@@ -242,9 +242,11 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       it.each([
         ["is not valid JSON", "{ not json"],
         ["is not a JSON object", "[]"],
+        ["has no skills map", '{"version":2}'],
+        ["has no skills map", "{}"],
         ["has a skills value that is not an object", '{"version":2,"skills":[]}'],
         ["lists codebase-intelligence as something other than an object", '{"version":2,"skills":{"codebase-intelligence":true}}'],
-      ])("upgrade leaves an outdated copy alone when the lock %s, and says why", (reason, text) => {
+      ])("upgrade leaves an outdated copy alone when the lock %s (%s), and hands it to a person", (reason, text) => {
         put(skillAt(project, ".agents"), older);
         fs.writeFileSync(lockPath(), text);
 
@@ -254,11 +256,13 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
         expect(json.lockProblem).toEqual(problemFor(reason));
         expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
         expect(json.fixes).toEqual([]);
+        expect(json.manualReview).toHaveLength(1);
+        expect(json.manualReview[0]).toContain(`The skills lock ${lockPath()} ${reason}.`);
         expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(older);
 
         const textOut = run(["skills", "upgrade", "--agents", "agents"], project, home).stdout;
-        expect(textOut).toContain(`Lock: ${lockPath()} ${reason}`);
-        expect(textOut).toContain("--force");
+        expect(textOut).toContain(`Review: The skills lock ${lockPath()} ${reason}.`);
+        expect(textOut).not.toMatch(/--force|Lock:|Fix:|\brm\b|npx/);
       });
 
       (asRoot ? it.skip : it)("upgrade leaves the copy alone when the lock is a valid file the user cannot read", () => {
@@ -308,16 +312,16 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
         expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
       });
 
-      it("doctor warns and names the lock instead of recommending a command that would be skipped", () => {
+      it("doctor warns and lists the lock for manual review instead of recommending a command that would be skipped", () => {
         put(skillAt(project, ".agents"), older);
         fs.writeFileSync(lockPath(), "{ not json");
         const res = run(["doctor", project, "--json"], project, home);
         const parsed: { checks: Array<{ id: string; level: string; fix?: string; evidence: string[] }> } = JSON.parse(res.stdout);
         const check = parsed.checks.find((c) => c.id === "agent.skill");
         expect(check?.level).toBe("warn");
-        expect(check?.evidence).toContain(`project: skills lock ${lockPath()} is not valid JSON`);
-        expect(check?.fix).toContain(lockPath());
-        expect(check?.fix).toContain("--force");
+        expect(check?.evidence).toContainEqual(expect.stringMatching(new RegExp(`^project: needs a manual review: The skills lock .*skills-lock\\.json is not valid JSON\\.`)));
+        expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
+        expect(check?.fix).not.toMatch(/--force|skills (install|upgrade)|\brm\b/);
       });
 
       it("treats a missing lock file as not managed, and still upgrades", () => {
@@ -413,6 +417,127 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       put(skillAt(home, ".agents"), older);
       fs.writeFileSync(path.join(home, "skills-lock.json"), `${JSON.stringify({ skills: { [SKILL]: githubEntry }, version: 2 })}\n`);
       expect(runJson(["skills", "status", "--scope", "user"], project, home).json.managedBy).toBeNull();
+    });
+  });
+
+  describe("a lock with no skills map", () => {
+    type Control = [name: string, lock: string];
+    const scopes = [
+      {
+        name: "project",
+        flags: [] as string[],
+        base: (): string => project,
+        lock: (): string => path.join(project, "skills-lock.json"),
+        env: (): Record<string, string> => ({}),
+        versionOnly: '{"version":2}',
+        controls: [
+          ["a valid empty skills map", '{"version":2,"skills":{}}'],
+          ["another skill only", `{"version":2,"skills":{"some-other-skill":${JSON.stringify(githubEntry)}}}`],
+        ] satisfies Control[],
+      },
+      {
+        name: "user, home lock",
+        flags: ["--scope", "user"],
+        base: (): string => home,
+        lock: (): string => path.join(home, ".agents", ".skill-lock.json"),
+        env: (): Record<string, string> => ({}),
+        versionOnly: '{"version":3}',
+        controls: [
+          ["a valid empty skills map", '{"version":3,"skills":{}}'],
+          ["another skill only", `{"version":3,"skills":{"some-other-skill":${JSON.stringify(globalGithubEntry)}}}`],
+        ] satisfies Control[],
+      },
+      {
+        name: "user, XDG lock",
+        flags: ["--scope", "user"],
+        base: (): string => home,
+        lock: (): string => path.join(home, "state", "skills", ".skill-lock.json"),
+        env: (): Record<string, string> => ({ XDG_STATE_HOME: path.join(home, "state") }),
+        versionOnly: '{"version":3}',
+        controls: [
+          ["a valid empty skills map", '{"version":3,"skills":{}}'],
+          ["another skill only", `{"version":3,"skills":{"some-other-skill":${JSON.stringify(globalGithubEntry)}}}`],
+        ] satisfies Control[],
+      },
+    ];
+
+    describe.each(scopes)("$name", (scope) => {
+      const seed = (lockText: string | null): string => {
+        const file = skillAt(scope.base(), ".agents");
+        put(file, older);
+        if (lockText !== null) {
+          fs.mkdirSync(path.dirname(scope.lock()), { recursive: true });
+          fs.writeFileSync(scope.lock(), lockText);
+        }
+        return file;
+      };
+      const skills = (action: string, ...rest: string[]): ReturnType<typeof runJson> =>
+        runJson(["skills", action, ...scope.flags, "--agents", "agents", ...rest], project, home, scope.env());
+
+      it.each([
+        ["a version and no skills map", (): string => scope.versionOnly],
+        ["an empty object", (): string => "{}"],
+      ])("fails closed on %s: status and upgrade report it, nothing is overwritten and no repair is suggested", (_name, text) => {
+        const file = seed(text());
+        const lockBytes = fs.readFileSync(scope.lock(), "utf-8");
+        const reason = "has no skills map";
+
+        const status = skills("status");
+        expect(status.result.status).toBe(0);
+        expect(status.json.managedBy).toBeNull();
+        expect(status.json.lockProblem).toEqual({ lockFile: scope.lock(), reason });
+        expect(status.json.targets[0]).toMatchObject({ state: "outdated" });
+        expect(status.json.fixes).toEqual([]);
+        expect(status.json.manualReview).toHaveLength(1);
+        expect(status.json.manualReview[0]).toContain(`The skills lock ${scope.lock()} ${reason}.`);
+        expect(status.json.manualReview[0]).not.toMatch(/--force|\brm\b|npx/);
+
+        const statusText = run(["skills", "status", ...scope.flags, "--agents", "agents"], project, home, scope.env()).stdout;
+        expect(statusText).toContain(`Review: The skills lock ${scope.lock()} ${reason}.`);
+        expect(statusText).not.toMatch(/--force|Lock:|Fix:|\brm\b|npx/);
+
+        const upgrade = skills("upgrade");
+        expect(upgrade.result.status).toBe(0);
+        expect(upgrade.json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
+        expect(upgrade.json.lockProblem).toEqual({ lockFile: scope.lock(), reason });
+        expect(upgrade.json.fixes).toEqual([]);
+        expect(fs.readFileSync(file, "utf-8")).toBe(older);
+        expect(fs.readFileSync(scope.lock(), "utf-8")).toBe(lockBytes);
+      });
+
+      it("install does not create a missing copy either, and upgrade --force is the only override", () => {
+        seed(scope.versionOnly);
+        const install = runJson(["skills", "install", ...scope.flags, "--agents", "claude"], project, home, scope.env());
+        expect(install.json.targets[0]).toMatchObject({ state: "missing", action: "skipped" });
+        expect(fs.existsSync(path.join(scope.base(), ".claude"))).toBe(false);
+
+        const forced = skills("upgrade", "--force");
+        expect(forced.json.targets[0]).toMatchObject({ action: "updated" });
+        expect(fs.readFileSync(skillAt(scope.base(), ".agents"), "utf-8")).toBe(shipped.content);
+        expect(fs.readFileSync(scope.lock(), "utf-8")).toBe(scope.versionOnly);
+      });
+
+      it("doctor warns, lists the lock for manual review and recommends no command", () => {
+        seed(scope.versionOnly);
+        const res = run(["doctor", project, "--json"], project, home, scope.env());
+        const parsed: { checks: Array<{ id: string; level: string; fix?: string; evidence: string[] }> } = JSON.parse(res.stdout);
+        const check = parsed.checks.find((c) => c.id === "agent.skill");
+        expect(check?.level).toBe("warn");
+        const scopeName = scope.flags.length === 0 ? "project" : "user";
+        expect(check?.evidence).toContainEqual(expect.stringContaining(`${scopeName}: needs a manual review: The skills lock ${scope.lock()} has no skills map.`));
+        expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
+        expect(check?.fix).not.toMatch(/--force|skills (install|upgrade)|\brm\b|--scope/);
+        expect(fs.readFileSync(skillAt(scope.base(), ".agents"), "utf-8")).toBe(older);
+      });
+
+      it.each<[string, string | null]>([["no lock file", null], ...scope.controls])("still upgrades with %s", (_name, lockText) => {
+        const file = seed(lockText);
+        const upgrade = skills("upgrade");
+        expect(upgrade.json.lockProblem).toBeNull();
+        expect(upgrade.json.manualReview).toEqual([]);
+        expect(upgrade.json.targets[0]).toMatchObject({ action: "updated" });
+        expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+      });
     });
   });
 });

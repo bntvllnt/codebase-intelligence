@@ -73,8 +73,11 @@ describe("the shipped skill file", () => {
     const text = shipped.content.replace(/\s+/g, " ");
     expect(text).toContain("`fixes` are safe, non-destructive commands");
     expect(text).toContain("`npx codebase-intelligence@canary skills …`");
-    expect(text).toContain("`manualReview` lists links");
-    expect(text).toContain("never delete, move or replace a link or directory to clear one, never run `rm` for it");
+    expect(text).toContain("`manualReview` lists what the CLI never changes and a person must resolve: links");
+    expect(text).toContain("and a skills lock file");
+    expect(text).toContain("which includes one with no `skills` map");
+    expect(text).toContain("While one is listed, `fixes` is empty and writes are skipped");
+    expect(text).toContain("never delete, move, edit or replace a link, directory or lock file to clear one, never run `rm` for it");
     expect(text).not.toMatch(/(^|[;&|]\s*)rm\s+-/);
   });
 
@@ -734,6 +737,8 @@ describe("installs owned by the skills CLI", () => {
   };
   const status = (extra: { scope?: "project" | "user"; cwd?: string; xdgStateHome?: string } = {}): SkillsStatusReport =>
     skillsStatus(shipped, { scope: "project", base: fixture.base, agents: ["agents"], ...extra });
+  const lockReview = (lockFile: string, reason: string): string =>
+    `The skills lock ${lockFile} ${reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`;
 
   it("finds the lock exactly where the skills CLI writes it", () => {
     const repo = path.join(fixture.base, "repo");
@@ -757,7 +762,6 @@ describe("installs owned by the skills CLI", () => {
 
   it.each([
     ["no lock file", undefined],
-    ["a lock without a skills map", JSON.stringify({ version: 2 })],
     ["a lock whose skills map is empty", JSON.stringify({ version: 2, skills: {} })],
     ["a lock with another skill only", JSON.stringify({ version: 2, skills: { other: entry } })],
   ])("treats %s as not managed, so upgrade works as usual", (_name, lock) => {
@@ -773,6 +777,8 @@ describe("installs owned by the skills CLI", () => {
   it.each([
     ["a lock that is not JSON", "{ nope", "is not valid JSON"],
     ["a lock that is an array", "[]", "is not a JSON object"],
+    ["a lock with a version and no skills map", JSON.stringify({ version: 2 }), "has no skills map"],
+    ["a lock that is an empty object", "{}", "has no skills map"],
     ["a lock whose skills value is an array", JSON.stringify({ version: 2, skills: [] }), "has a skills value that is not an object"],
     [
       "a lock whose entry is not an object",
@@ -785,17 +791,72 @@ describe("installs owned by the skills CLI", () => {
     const apply = (force: boolean): SkillsApplyReport =>
       applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force });
 
+    const review = lockReview(projectLock(), reason);
+
     expect(status().managedBy).toBeNull();
     expect(status().lockProblem).toEqual({ lockFile: projectLock(), reason });
     expect(status().fixes).toEqual([]);
+    expect(status().manualReview).toEqual([review]);
 
     const skipped = apply(false);
     expect(skipped.targets[0].action).toBe("skipped");
     expect(skipped.lockProblem).toEqual({ lockFile: projectLock(), reason });
+    expect(skipped.fixes).toEqual([]);
+    expect(skipped.manualReview).toEqual([review]);
     expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    expect(review).not.toMatch(/--force|\brm\b|npx/);
 
     expect(apply(true).targets[0].action).toBe("updated");
     expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+  });
+
+  it.each([
+    ["a lock with a version and no skills map", JSON.stringify({ version: 3 })],
+    ["a lock that is an empty object", "{}"],
+  ])("fails closed in user scope on %s, in the home lock and in the XDG lock", (_name, text) => {
+    const xdgStateHome = path.join(fixture.base, "state");
+    const locations = [
+      { xdg: undefined, lock: path.join(fixture.base, ".agents", ".skill-lock.json") },
+      { xdg: xdgStateHome, lock: path.join(xdgStateHome, "skills", ".skill-lock.json") },
+    ];
+    for (const { xdg, lock } of locations) {
+      writeLock(lock, text);
+      const file = installOlder();
+      const options = { scope: "user", base: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
+
+      const report = skillsStatus(shipped, options);
+      expect(report.lockProblem).toEqual({ lockFile: lock, reason: "has no skills map" });
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview).toEqual([lockReview(lock, "has no skills map")]);
+
+      const applied = applySkills(shipped, { ...options, create: true, update: true, force: false });
+      expect(applied.targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      fs.rmSync(lock);
+    }
+  });
+
+  it.each([
+    ["no lock file", undefined],
+    ["a lock whose skills map is empty", JSON.stringify({ version: 3, skills: {} })],
+    ["a lock with another skill only", JSON.stringify({ version: 3, skills: { other: entry } })],
+  ])("still treats %s as not managed in user scope, in the home lock and in the XDG lock", (_name, text) => {
+    const xdgStateHome = path.join(fixture.base, "state");
+    const locations = [
+      { xdg: undefined, lock: path.join(fixture.base, ".agents", ".skill-lock.json") },
+      { xdg: xdgStateHome, lock: path.join(xdgStateHome, "skills", ".skill-lock.json") },
+    ];
+    for (const { xdg, lock } of locations) {
+      if (text !== undefined) writeLock(lock, text);
+      const file = installOlder();
+      const options = { scope: "user", base: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
+
+      expect(skillsStatus(shipped, options).lockProblem).toBeNull();
+      expect(skillsStatus(shipped, options).manualReview).toEqual([]);
+      expect(applySkills(shipped, { ...options, create: true, update: true, force: false }).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+      fs.rmSync(lock, { force: true });
+    }
   });
 
   it("fails closed when the lock path is a directory (a read error other than a missing file)", () => {

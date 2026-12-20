@@ -303,10 +303,10 @@ describe("canary publish flow", () => {
     });
 
     const cliOf = (dir: string): string => path.join(dir, "dist", "cli.js");
-    const exec = (cli: string, args: string[]): { status: number | null; stdout: string; stderr: string } =>
+    const exec = (cli: string, args: string[], env: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string } =>
       spawnSync("node", [cli, ...args], {
         cwd: project,
-        env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "" },
+        env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "", ...env },
         encoding: "utf-8",
       });
     const skillsJson = (cli: string, ...args: string[]): SkillsJson => {
@@ -410,6 +410,99 @@ describe("canary publish flow", () => {
         expect(skillsJson(cliOf(release.packageDir), "upgrade").targets[0]).toMatchObject({ action: "skipped", state: "customized" });
         expect(fs.readFileSync(agentsCopy(), "utf-8")).toBe(edited);
       }, 180_000);
+    });
+
+    describe("a skills lock with no skills map", () => {
+      const olderCopy = stampSkill(repoSkill.replace("## Rules", "## Older Rules"), "0.9.0");
+      const layouts = [
+        {
+          name: "project",
+          flags: [] as string[],
+          scopeName: "project",
+          base: (): string => project,
+          lock: (): string => path.join(project, "skills-lock.json"),
+          env: (): Record<string, string> => ({}),
+          versionOnly: '{"version":2}',
+          emptyMap: '{"version":2,"skills":{}}',
+        },
+        {
+          name: "user, home lock",
+          flags: ["--scope", "user"],
+          scopeName: "user",
+          base: (): string => home,
+          lock: (): string => path.join(home, ".agents", ".skill-lock.json"),
+          env: (): Record<string, string> => ({}),
+          versionOnly: '{"version":3}',
+          emptyMap: '{"version":3,"skills":{}}',
+        },
+        {
+          name: "user, XDG lock",
+          flags: ["--scope", "user"],
+          scopeName: "user",
+          base: (): string => home,
+          lock: (): string => path.join(home, "state", "skills", ".skill-lock.json"),
+          env: (): Record<string, string> => ({ XDG_STATE_HOME: path.join(home, "state") }),
+          versionOnly: '{"version":3}',
+          emptyMap: '{"version":3,"skills":{}}',
+        },
+      ];
+
+      describe.each(layouts)("$name", (layout) => {
+        const copy = (): string => path.join(layout.base(), ".agents", "skills", "codebase-intelligence", "SKILL.md");
+        const seed = (lockText: string | null): void => {
+          fs.mkdirSync(path.dirname(copy()), { recursive: true });
+          fs.writeFileSync(copy(), olderCopy);
+          if (lockText === null) return;
+          fs.mkdirSync(path.dirname(layout.lock()), { recursive: true });
+          fs.writeFileSync(layout.lock(), lockText);
+        };
+        const json = (action: string, ...extra: string[]): SkillsJson => {
+          const res = exec(cliOf(release.packageDir), ["skills", action, ...layout.flags, "--agents", "agents", ...extra, "--json"], layout.env());
+          expect(res.status, res.stderr).toBe(0);
+          return JSON.parse(res.stdout);
+        };
+
+        it.each([
+          ["a version and no skills map", (): string => layout.versionOnly],
+          ["an empty object", (): string => "{}"],
+        ])("fails closed on %s: status, upgrade and doctor leave the copy alone and suggest no repair", (_name, text) => {
+          seed(text());
+          const reason = "has no skills map";
+
+          const status = json("status");
+          expect(status.shipped.version).toBe(release.packageVersion);
+          expect(status.lockProblem).toEqual({ lockFile: layout.lock(), reason });
+          expect(status.targets[0]).toMatchObject({ state: "outdated", installedVersion: "0.9.0" });
+          expect(status.fixes).toEqual([]);
+          expect(status.manualReview).toHaveLength(1);
+          expect(status.manualReview[0]).not.toMatch(/--force|\brm\b|npx/);
+
+          expect(json("upgrade").targets[0]).toMatchObject({ action: "skipped", state: "outdated" });
+          expect(fs.readFileSync(copy(), "utf-8")).toBe(olderCopy);
+
+          const res = exec(cliOf(release.packageDir), ["doctor", ".", "--json"], layout.env());
+          const parsed: { checks: Array<{ id: string; level: string; evidence: string[]; fix?: string }> } = JSON.parse(res.stdout);
+          const check = parsed.checks.find((c) => c.id === "agent.skill");
+          expect(check?.level).toBe("warn");
+          expect(check?.evidence).toContainEqual(expect.stringContaining(`${layout.scopeName}: needs a manual review: The skills lock ${layout.lock()} ${reason}.`));
+          expect(check?.fix).not.toMatch(/--force|skills (install|upgrade)|\brm\b|--scope/);
+          expect(fs.readFileSync(copy(), "utf-8")).toBe(olderCopy);
+
+          expect(json("upgrade", "--force").targets[0]).toMatchObject({ action: "updated" });
+          expect(loadShippedSkill(copy()).version).toBe(release.packageVersion);
+        }, 180_000);
+
+        it.each([
+          ["no lock file", (): null => null],
+          ["a valid empty skills map", (): string => layout.emptyMap],
+        ])("still upgrades with %s", (_name, text) => {
+          seed(text());
+          const upgrade = json("upgrade");
+          expect(upgrade.lockProblem).toBeNull();
+          expect(upgrade.targets[0]).toMatchObject({ action: "updated" });
+          expect(loadShippedSkill(copy()).version).toBe(release.packageVersion);
+        }, 180_000);
+      });
     });
   });
 });

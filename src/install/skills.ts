@@ -394,7 +394,10 @@ interface LockFacts {
 /**
  * Read the skills CLI lock for the scope. Only a missing file (ENOENT) means
  * "not managed": a lock that exists but cannot be read or understood might
- * own the install, so it is reported as a problem and writes are skipped.
+ * own the install, so it is reported as a problem and writes are skipped. That
+ * includes a lock with no `skills` map at all; a valid empty map
+ * (`"skills": {}`) and a map that lists other skills only are understood, and
+ * mean "not managed".
  */
 function readLock(options: SkillsOptions): LockFacts {
   const lockFile = skillsCliLockFile(options);
@@ -416,8 +419,7 @@ function readLock(options: SkillsOptions): LockFacts {
     return problem("is not valid JSON");
   }
   if (!isRecord(lock)) return problem("is not a JSON object");
-  if (lock.skills === undefined) return unmanaged;
-  if (!isRecord(lock.skills)) return problem("has a skills value that is not an object");
+  if (!isRecord(lock.skills)) return problem(lock.skills === undefined ? "has no skills map" : "has a skills value that is not an object");
   const entry = lock.skills[SKILL_NAME];
   if (entry === undefined) return unmanaged;
   if (!isRecord(entry)) return problem(`lists ${SKILL_NAME} as something other than an object`);
@@ -572,6 +574,25 @@ function skillManualReviews(targets: readonly SkillTargetStatus[]): string[] {
   });
 }
 
+/**
+ * Everything a person must resolve before this CLI can act again: first the
+ * skills lock when it cannot be read or understood (the skills CLI owns that
+ * file, so nothing here edits, removes or overrides it), then each broken link.
+ *
+ * @param targets - Target states, before or after a write.
+ * @param lockProblem - What is wrong with the skills lock, or null.
+ * @returns One sentence per item, never a command.
+ */
+function manualReviews(targets: readonly SkillTargetStatus[], lockProblem: SkillLockProblem | null): string[] {
+  const lock =
+    lockProblem === null
+      ? []
+      : [
+          `The skills lock ${lockProblem.lockFile} ${lockProblem.reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`,
+        ];
+  return [...lock, ...skillManualReviews(targets)];
+}
+
 function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
   return { scope: options.scope, base: options.base, cwd: options.cwd, managedBy };
 }
@@ -603,7 +624,7 @@ export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): Ski
     managedBy,
     lockProblem,
     fixes: repairs(targets, fixContext(options, managedBy), lockProblem),
-    manualReview: skillManualReviews(targets),
+    manualReview: manualReviews(targets, lockProblem),
   };
 }
 
@@ -746,7 +767,7 @@ export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions):
     managedBy: lock.managedBy,
     lockProblem: lock.lockProblem,
     fixes: repairs(targets, fixContext(options, lock.managedBy), lock.lockProblem),
-    manualReview: skillManualReviews(targets),
+    manualReview: manualReviews(targets, lock.lockProblem),
   };
 }
 

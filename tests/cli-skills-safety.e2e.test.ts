@@ -634,7 +634,7 @@ describe("skills safety (e2e)", () => {
       expect(check.evidence).toContain("project/agents: symlink (dangling-symlink)");
       expect(check.evidence).toContain("project/claude: symlink (symlink-loop)");
       expect(check.evidence.filter((line) => line.startsWith("project: needs a manual review: "))).toHaveLength(2);
-      expect(check.fix).toMatch(/^Review the linked or unexpected paths in the evidence yourself/);
+      expect(check.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
       expect(check.fix).not.toMatch(/\brm\b/);
     });
 

@@ -122,7 +122,8 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const broken = targets.some(needsSkillFix);
 
     const fixes = reports.flatMap(({ report, fixesFor }) => fixesFor(report.targets.filter(needsSkillFix)));
-    if (!usable && fixes.length === 0) {
+    const lockBlocked = reports.some(({ report }) => report.lockProblem !== null);
+    if (!usable && fixes.length === 0 && !lockBlocked) {
       const install = reports.map(({ report, fixesFor }) => fixesFor(report.targets.filter((target) => target.state === "missing")));
       fixes.push(...(install.find((commands) => commands.length > 0) ?? []));
     }
@@ -130,23 +131,14 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const evidence = reports.flatMap(({ scope, report }) => [
       ...report.targets.map((target) => skillEvidence(scope, target)),
       ...(report.managedBy === null ? [] : [`${scope}: managed by the skills CLI (${report.managedBy.lockFile})`]),
-      ...(report.lockProblem === null ? [] : [`${scope}: skills lock ${report.lockProblem.lockFile} ${report.lockProblem.reason}`]),
       ...report.manualReview.map((review) => `${scope}: needs a manual review: ${review}`),
     ]);
 
     if (usable && !broken) return check("agent.skill", "pass", title, evidence, undefined, docs);
-    const lockFixes = reports.flatMap(({ report }) =>
-      report.lockProblem === null
-        ? []
-        : [
-            `Repair or remove ${report.lockProblem.lockFile} (it ${report.lockProblem.reason}); writes are skipped until then, and \`skills upgrade --force\` replaces a copy anyway.`,
-          ],
-    );
-    const allFixes = [...fixes, ...lockFixes];
     const fix =
-      allFixes.length > 0
-        ? allFixes.join("; ")
-        : "Review the linked or unexpected paths in the evidence yourself (they are never written through or removed), then run `npx codebase-intelligence@canary skills status`.";
+      fixes.length > 0
+        ? fixes.join("; ")
+        : "Review what the evidence marks as needing a manual review yourself (links, unexpected paths and the skills lock are never written through, removed or repaired automatically), then run `npx codebase-intelligence@canary skills status`.";
     return check("agent.skill", "warn", title, evidence, fix, docs);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

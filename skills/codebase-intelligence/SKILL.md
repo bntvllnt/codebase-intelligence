@@ -3,7 +3,7 @@ name: codebase-intelligence
 description: Query the codebase-intelligence CLI to understand TypeScript architecture, dependencies, blast radius, and risk before reading files. Use for any "how is this structured", "what breaks if I change X", "where is the complexity" question, for health, check, doctor and CI quality-gate tasks (health --min-score, ci), and to detect, install or upgrade this skill (skills status, skills install, skills upgrade).
 metadata:
   version: "3.0.0-canary.0"
-  content-sha256: "75579dd961438c2ccbbda5d8edbd0cb9a62b0a30b709d4e71504cd3e31219ea2"
+  content-sha256: "0fd503c6ecc3df9e7da05ce3ac13eff85a1288fba6262e906e841fbeae2551b2"
 ---
 
 # Codebase Intelligence
@@ -66,9 +66,12 @@ Use `health` and `ci` for quality gates. A zero exit only means "no check failed
 - `fixes` are safe, non-destructive commands that work as printed from where you ran status, on
   a machine with only `npx` (`npx codebase-intelligence@canary skills …`): run them, do not invent
   paths. They only install a missing copy or upgrade an unedited one.
-- `manualReview` lists links (dangling or looping, anywhere on the path, even `.claude` itself)
-  that the CLI never changes. Show them to the user and stop: never delete, move or replace a
-  link or directory to clear one, never run `rm` for it, and never add `--force` to get past it.
+- `manualReview` lists what the CLI never changes and a person must resolve: links (dangling or
+  looping, anywhere on the path, even `.claude` itself) and a skills lock file (the Vercel skills
+  CLI's `skills-lock.json` or `.skill-lock.json`) that is unreadable or malformed, which includes
+  one with no `skills` map. While one is listed, `fixes` is empty and writes are skipped. Show them
+  to the user and stop: never delete, move, edit or replace a link, directory or lock file to clear
+  one, never run `rm` for it, and never add `--force` to get past it.
 - `outdated`: `npx codebase-intelligence@canary skills upgrade` (`codebase-intelligence skills
   upgrade` with a global install). `missing`: `skills install`.
 - **Outdated means "the content differs from this CLI's", not "older".** The check compares
