@@ -42,6 +42,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Package contract
+        run: |
+          set -euo pipefail
+          bash scripts/test-check-package-contents.sh
+          bash scripts/check-package-contents.sh
+
       - name: Codebase Intelligence CI
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
