@@ -294,13 +294,16 @@ CiResult {
   exitCode: 0 | 1
   base: string
   newOnly: boolean
-  gates: Array<{ name: string; verdict: "pass" | "warn" | "fail"; summary: string }>
+  gates: Array<{ name: string; verdict: "pass" | "warn" | "fail"; summary: string; threshold?: number; thresholdSource?: GateSource }>
   check: CheckResult
   health: HealthResult
   changes: ChangesResult
   workspaces?: WorkspacesResult
-  baseline: { path?: string; ignoredFindings: number }
+  baseline: { path?: string; source?: GateSource; ignoredFindings: number }
+  appliedBaseline?: { path: string; source: GateSource; file: string; fingerprints: ReadonlySet<string> }   // in-process only, never in output
 }
+
+GateSource = "flag" | "config:ci.minScore" | "config:thresholds.health.minScore" | "config:ci.maxNew" | "config:baseline" | "default"
 
 DoctorResult {
   status: "pass" | "warn" | "fail"
@@ -428,7 +431,7 @@ Token-bounded context pack from the same map result. Input: same as `get_codebas
 Content drift. Input: `{ focus?: string, scope?: string, minScore?: number }`. Returns: report-only findings with stable IDs, kind, score, severity, declaredIntent, actualBehavior, evidence, recommendation, actions, and baseline status.
 
 ## 21. get_health_score
-Health score. Input: `{ minScore?: number, score?: boolean }`. Returns: score, minScore, verdict, components, coverage source/counts, per-file maintainabilityIndex, crapScore, riskScore, hotspots, actions, and summary.
+Health score. Input: `{ minScore?: number, score?: boolean }`; the threshold is `minScore`, else `thresholds.health.minScore` from the project config, else 70. Returns: score, minScore, minScoreSource (`flag`, `config:thresholds.health.minScore` or `default`), verdict, components, coverage source/counts, per-file maintainabilityIndex, crapScore, riskScore, hotspots, actions, and summary.
 
 ## 22. check_boundaries
 Architecture boundaries. Input: `{ preset?: "bulletproof" | "layered" | "hexagonal" | "feature-sliced", list?: boolean }`. Returns: preset, zones, rules, summary, verdict, and stable violations with kind, source/target files, zones, symbols, evidence, and advisory actions.
@@ -608,7 +611,7 @@ Report-only content drift findings. Returns stable `drift-*` IDs, drift kind, sc
 ```bash
 codebase-intelligence health <path> [--score] [--min-score <n>] [--json] [--force]
 ```
-CI-gateable health score. Returns score/verdict, components, root-local Istanbul or static-test coverage source, per-file maintainabilityIndex, crapScore, riskScore, hotspots, evidence, and actions. Exits 1 when score is below `--min-score`.
+CI-gateable health score. Returns score/verdict, components, root-local Istanbul or static-test coverage source, per-file maintainabilityIndex, crapScore, riskScore, hotspots, evidence, and actions. Exits 1 when score is below the minimum: `--min-score`, then `thresholds.health.minScore` from the config, then 70. JSON reports `minScoreSource`; text names the config key when the config set the minimum. `health` and the MCP `get_health_score` validate the whole config, so an invalid value anywhere in it exits 2 (CLI, before any graph is loaded) or returns an error (MCP).
 
 ### boundaries
 ```bash
@@ -662,7 +665,7 @@ Keep analysis warm while editing; use `--once` for CI-safe readiness snapshots.
 ```bash
 codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on error|warn|never] [--min-score <n>] [--max-new <n>] [--baseline <path>] [--format <fmt>] [--output <path>] [--comment markdown] [--summary] [--production] [--changed-since <ref>] [--diff-file <path>] [--changed-workspaces] [--history] [--json] [--force]
 ```
-One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. `--min-score` takes a decimal from 0 to 100 (optional sign and fraction, such as `72.5` or `+90`) and `--max-new` takes digits only (`+1` is rejected); anything else exits 2. The overall verdict is fail when any gate fails, and every format reports that same verdict as the exit code (codeclimate has no verdict field; use the exit code). A `--baseline` drops known findings before `ci.failOn` and `ci.maxWarnings` are applied. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact.
+One PR-friendly quality gate around `check`, `changes`, health, baselines, local history, and optional changed-workspace summaries. Exit codes: 0 pass, 1 gate failed, 2 config/usage error, 3 analyzer error. `--min-score` takes a decimal from 0 to 100 (optional sign and fraction, such as `72.5` or `+90`) and `--max-new` takes digits only (`+1` is rejected); anything else exits 2. The overall verdict is fail when any gate fails, and every format reports that same verdict as the exit code (codeclimate has no verdict field; use the exit code). A `--baseline` drops known findings before `ci.failOn` and `ci.maxWarnings` are applied. Every gate setting uses the first value that is set: the flag, then the command's config key, then the shared key, then the default. Health minimum: `--min-score`, `ci.minScore`, `thresholds.health.minScore`, default 0 (the `health` command defaults to 70 and reads only `thresholds.health.minScore`). Max new findings: `--max-new`, `ci.maxNew`, no gate. Baseline: `--baseline`, `baseline`, none. Mode: `--all`/`--new-only`, `ci.gate`, new-only. Base ref: `--base`, `ci.base`, origin/main. JSON gates carry `threshold` and `thresholdSource` (`flag`, `config:ci.minScore`, `config:thresholds.health.minScore`, `config:ci.maxNew`, `default`), and `baseline.source`. Text, compact and markdown add the config key in parentheses when the config set a limit. Config values follow the flag rules (`minScore` 0 to 100, `maxNew` a non-negative integer) and an invalid one exits 2 with the field path. `ci.tolerance` is deprecated: still accepted (a number, 0 or more), ignored, and reported by one stderr warning per process; use `ci.maxNew` for an allowance. A baseline must be an existing regular file whose entries are all valid (an array of fingerprints, `{ "fingerprints": [...] }` or `{ "findings": [{ "fingerprint": ... }] }`, non-blank strings, an empty list is valid), and one invalid entry rejects the whole file. `ci.gate` is shared with `check` and now applies to `ci`; `--new-only` and `--all` still win. A missing or unusable baseline file, `--comment` other than `markdown`, and `--all` with `--new-only` exit 2. Formats: text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact.
 
 ### doctor
 ```bash

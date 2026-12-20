@@ -423,6 +423,7 @@ export interface CodebaseIntelligenceConfig {
     failOn?: FindingSeverity | "never";
     maxWarnings?: number;
     maxNew?: number;
+    /** @deprecated Has no effect. A percent tolerance has never been enforced; use `maxNew`, an absolute count of new findings. */
     tolerance?: number;
     base?: string;
     minScore?: number;

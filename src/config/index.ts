@@ -2,6 +2,28 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import type { CodebaseIntelligenceConfig, OutputFormat } from "../types/index.js";
+import { maxNewSchema, minScoreSchema } from "./gates.js";
+
+/**
+ * Config files that already warned in this process. `ci.tolerance` was documented as "percent growth
+ * in findings vs baseline" and accepted by earlier releases, but no code ever read it. It stays valid
+ * and does nothing, so each config file warns once per process however many times it is loaded.
+ */
+const warnedConfigFiles = new Set<string>();
+
+const PATH_EXPECTED = { error: "expected a non-empty path" };
+const TOLERANCE_EXPECTED = { error: "expected a non-negative number" };
+
+function warnDeprecatedKeys(config: z.infer<typeof configSchema>, configPath: string | null): void {
+  if (config.ci?.tolerance === undefined) return;
+  const key = configPath ?? "";
+  if (warnedConfigFiles.has(key)) return;
+  warnedConfigFiles.add(key);
+  const file = configPath ? path.basename(configPath) : "the config";
+  process.stderr.write(
+    `warning: ci.tolerance in ${file} is deprecated and has no effect. A percent tolerance has never been enforced; ci.maxNew is an absolute count of new findings.\n`,
+  );
+}
 
 /** Thrown on missing/invalid config. The CLI maps this to exit code 2. */
 export class ConfigError extends Error {
@@ -94,7 +116,7 @@ const configSchema = z
       .strict()
       .optional(),
     thresholds: z
-      .object({ health: z.object({ minScore: z.number() }).strict().optional() })
+      .object({ health: z.object({ minScore: minScoreSchema.optional() }).strict().optional() })
       .strict()
       .optional(),
     output: z
@@ -105,16 +127,16 @@ const configSchema = z
       })
       .strict()
       .optional(),
-    baseline: z.string().optional(),
+    baseline: z.string(PATH_EXPECTED).min(1, PATH_EXPECTED).optional(),
     ci: z
       .object({
         gate: z.enum(["all", "new-only"]).optional(),
         failOn: z.enum(["error", "warn", "never"]).optional(),
         maxWarnings: z.number().optional(),
-        maxNew: z.number().optional(),
-        tolerance: z.number().optional(),
+        maxNew: maxNewSchema.optional(),
+        tolerance: z.number(TOLERANCE_EXPECTED).min(0, TOLERANCE_EXPECTED).optional(),
         base: z.string().optional(),
-        minScore: z.number().optional(),
+        minScore: minScoreSchema.optional(),
         production: z.boolean().optional(),
       })
       .strict()
@@ -151,6 +173,12 @@ export function findConfigFile(startDir: string): string | null {
   }
 }
 
+/** A validated config and the file it came from, or null when the project has no config file. */
+export interface LoadedConfig {
+  config: CodebaseIntelligenceConfig;
+  configPath: string | null;
+}
+
 function applyOverrides(
   config: CodebaseIntelligenceConfig,
   overrides: ConfigOverrides | undefined,
@@ -171,6 +199,14 @@ function applyOverrides(
 }
 
 /**
+ * Apply flag overrides to a config that was already loaded and validated, so a command can read the
+ * config once before it does any work and still let its flags win.
+ */
+export function overrideLoadedConfig(loaded: LoadedConfig, overrides: ConfigOverrides | undefined): LoadedConfig {
+  return { config: applyOverrides(loaded.config, overrides), configPath: loaded.configPath };
+}
+
+/**
  * Load config for a project root. Discovers the file (or uses overrides.configPath),
  * parses JSON, validates with zod, and applies CLI overrides.
  * @throws {ConfigError} on missing file, invalid JSON, or schema violation.
@@ -178,7 +214,7 @@ function applyOverrides(
 export function loadConfig(
   rootDir: string,
   overrides?: ConfigOverrides,
-): { config: CodebaseIntelligenceConfig; configPath: string | null } {
+): LoadedConfig {
   const file = overrides?.configPath ? path.resolve(overrides.configPath) : findConfigFile(rootDir);
 
   let raw: unknown = {};
@@ -216,5 +252,6 @@ export function loadConfig(
     throw new ConfigError(`Invalid config${label}: ${where} — ${issue.message}`, configPath ?? undefined);
   }
 
+  warnDeprecatedKeys(result.data, configPath);
   return { config: applyOverrides(result.data, overrides), configPath };
 }

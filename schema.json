@@ -274,10 +274,10 @@
           "additionalProperties": false,
           "properties": {
             "minScore": {
-              "type": "integer",
+              "type": "number",
               "minimum": 0,
               "maximum": 100,
-              "description": "Fail if the 0-100 health score is below this."
+              "description": "Fail if the 0-100 health score is below this. Fractions are allowed. Used by `health` (default 70 when unset) and, unless `ci.minScore` is set, by `ci` (default 0 when unset). An explicit --min-score flag wins."
             }
           }
         }
@@ -298,7 +298,8 @@
     },
     "baseline": {
       "type": "string",
-      "description": "Path to a baseline file. When set, the CI gate fails only on findings not present in the baseline."
+      "minLength": 1,
+      "description": "Path to a baseline file, relative to the analyzed root. When set, the `ci` gate fails only on findings not present in the baseline. The file must exist and hold fingerprints (a JSON array, {\"fingerprints\": [...]} or {\"findings\": [{\"fingerprint\": ...}]}); a missing or unreadable file is a config error (exit 2), not an empty baseline. An explicit --baseline flag wins."
     },
     "ci": {
       "type": "object",
@@ -308,7 +309,7 @@
         "gate": {
           "enum": ["all", "new-only"],
           "default": "new-only",
-          "description": "Fail on all findings, or only on findings introduced since --base."
+          "description": "Fail on all findings, or only on findings introduced since the base ref. `ci` defaults to new-only and --all or --new-only win over this key; `check` gates all findings unless this is new-only."
         },
         "failOn": {
           "enum": ["error", "warn", "never"],
@@ -324,13 +325,13 @@
         "maxNew": {
           "type": "integer",
           "minimum": 0,
-          "description": "Fail first-class ci when new findings exceed this count."
+          "description": "`ci` adds a max-new gate that fails when more findings than this remain after the baseline. 0 means none allowed. An explicit --max-new flag wins. Unset means no max-new gate."
         },
         "minScore": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
           "maximum": 100,
-          "description": "Minimum health score for first-class ci when score gating is enabled."
+          "description": "Minimum health score for `ci`. Fractions are allowed. Wins over thresholds.health.minScore; an explicit --min-score flag wins over both. Unset falls back to thresholds.health.minScore, then 0 (health gate off). Ignored by `health`, which reads thresholds.health.minScore."
         },
         "production": {
           "type": "boolean",
@@ -341,11 +342,12 @@
           "type": "number",
           "minimum": 0,
           "default": 0,
-          "description": "Allowed percent growth in findings vs baseline before failing."
+          "deprecated": true,
+          "description": "Deprecated: has no effect. A percent tolerance has never been enforced. Each command prints one stderr warning when it is set. Use ci.maxNew, an absolute count of new findings."
         },
         "base": {
           "type": "string",
-          "description": "Git ref to diff against for new-only gating (e.g. origin/main). Overridable with --base."
+          "description": "Git ref to diff against for new-only gating (e.g. origin/main). Overridable with --base. Defaults to origin/main."
         }
       }
     }

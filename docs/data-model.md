@@ -308,12 +308,13 @@ ContentDriftEvidence {
 
 ## Health Result
 
-`health --json` and MCP `get_health_score` return a deterministic health envelope. CLI `health --min-score <n>` exits `1` when `score < minScore`.
+`health --json` and MCP `get_health_score` return a deterministic health envelope. CLI `health` exits `1` when `score < minScore`. `minScore` is the effective threshold and `minScoreSource` says where it came from (see `GateSource` under CI Result).
 
 ```typescript
 HealthResult {
   score: number
   minScore: number
+  minScoreSource: GateSource
   verdict: "pass" | "fail"
   summary: string
   components: {
@@ -549,14 +550,38 @@ CiResult {
   base: string
   newOnly: boolean
   summary: string
-  gates: Array<{ name: string; verdict: "pass" | "warn" | "fail"; summary: string }>
+  gates: Array<{
+    name: string
+    verdict: "pass" | "warn" | "fail"
+    summary: string
+    threshold?: number          // health: minimum score; max-new: finding limit
+    thresholdSource?: GateSource
+  }>
   check: CheckResult
   health: HealthResult
   changes: ChangesResult
   workspaces?: WorkspacesResult
-  baseline: { path?: string; ignoredFindings: number }
+  baseline: { path?: string; source?: GateSource; ignoredFindings: number }
+  appliedBaseline?: AppliedBaseline   // in-process only: left out of every output format
 }
+
+AppliedBaseline {
+  path: string                        // as written in --baseline or the baseline config key
+  source: GateSource
+  file: string                        // the file that was read
+  fingerprints: ReadonlySet<string>   // distinct ids, held in memory, never printed
+}
+
+GateSource =
+  | "flag"                                // explicit CLI flag or MCP tool argument
+  | "config:ci.minScore"
+  | "config:thresholds.health.minScore"
+  | "config:ci.maxNew"
+  | "config:baseline"
+  | "default"
 ```
+
+Each setting uses the first value that is set: flag, then the command's own config key, then the shared config key, then the default. `src/config/gates.ts` is the only place that decides this. `health` defaults to a minimum of `70` and `ci` to `0`; `check` and `max-new` have no default limit.
 
 ## Doctor Result
 

@@ -22,6 +22,7 @@ import {
 } from "../core/index.js";
 import { computeBoundaries } from "../boundaries/index.js";
 import { loadConfig } from "../config/index.js";
+import { resolveHealthMinScore } from "../config/gates.js";
 import { DUPLICATION_MODES } from "../duplication/index.js";
 import { computeHighways } from "../highways/index.js";
 import { computeHealth } from "../health/index.js";
@@ -31,7 +32,7 @@ import { computeContentDrift } from "../drift/index.js";
 import { computeOwnership } from "../ownership/index.js";
 import { computeArchitectureRecommendations } from "../recommendations/index.js";
 import { computeWorkspaces } from "../workspaces/index.js";
-import type { BoundaryPreset, BoundariesConfig, CodebaseGraph } from "../types/index.js";
+import type { BoundaryPreset, BoundariesConfig, CodebaseGraph, CodebaseIntelligenceConfig } from "../types/index.js";
 import {
   formatArchitectureRecommendationsText,
   formatBoundariesText,
@@ -95,6 +96,8 @@ export type OperationName = typeof operationNames[number];
 export interface OperationContext {
   rootDir?: string;
   configPath?: string;
+  /** A config the caller already loaded and validated. It is used as is, so the file is not read again. */
+  config?: CodebaseIntelligenceConfig;
 }
 
 export interface Operation<TInput extends object, TResult> {
@@ -201,7 +204,7 @@ const contentDriftInputShape = {
 } satisfies z.ZodRawShape;
 const contentDriftInputSchema = z.object(contentDriftInputShape).strict();
 const healthInputShape = {
-  minScore: z.number().min(0).max(100).optional().describe("Minimum health score before the result fails (default: 70)"),
+  minScore: z.number().min(0).max(100).optional().describe("Minimum health score before the result fails (default: thresholds.health.minScore from the project config, else 70). The result reports minScoreSource."),
   score: z.boolean().optional().describe("Request compact score output on the CLI"),
 } satisfies z.ZodRawShape;
 const healthInputSchema = z.object(healthInputShape).strict();
@@ -259,9 +262,18 @@ type ClustersInput = z.infer<typeof clustersInputSchema>;
 type OwnershipInput = z.infer<typeof ownershipInputSchema>;
 type WorkspacesInput = z.infer<typeof workspacesInputSchema>;
 
+/**
+ * The project config for an operation: the one the caller already validated, else the config loaded
+ * from the root or config path, else an empty config when the caller gave none of them.
+ */
+function loadContextConfig(context: OperationContext): CodebaseIntelligenceConfig {
+  if (context.config) return context.config;
+  if (!context.rootDir && !context.configPath) return {};
+  return loadConfig(context.rootDir ?? process.cwd(), { configPath: context.configPath }).config;
+}
+
 function loadBoundariesConfig(context: OperationContext): BoundariesConfig | undefined {
-  if (!context.rootDir && !context.configPath) return undefined;
-  return loadConfig(context.rootDir ?? process.cwd(), { configPath: context.configPath }).config.boundaries;
+  return loadContextConfig(context).boundaries;
 }
 
 export const operations = {
@@ -455,7 +467,10 @@ export const operations = {
     description: "Compute a CI-gateable codebase health score with per-file maintainability, CRAP, coverage reachability, and risk hotspots. Use when: gating PR quality, finding files that combine complexity/churn/coupling/size, or tracking maintainability over time. Not for: route discipline (use analyze_highways) or naming drift (use detect_content_drift)",
     inputShape: healthInputShape,
     inputSchema: healthInputSchema,
-    run: (graph: CodebaseGraph, input: HealthInput, context) => computeHealth(graph, input, context),
+    run: (graph: CodebaseGraph, input: HealthInput, context) => {
+      const minScore = resolveHealthMinScore(loadContextConfig(context), input.minScore);
+      return computeHealth(graph, { ...input, minScore: minScore.value, minScoreSource: minScore.source }, context);
+    },
     formatText: formatHealthText,
   } satisfies Operation<HealthInput, ReturnType<typeof computeHealth>>,
   boundaries: {

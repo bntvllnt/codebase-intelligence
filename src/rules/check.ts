@@ -11,7 +11,7 @@ import type {
   FindingAction,
   Verdict,
 } from "../types/index.js";
-import { loadConfig, type ConfigOverrides } from "../config/index.js";
+import { loadConfig, overrideLoadedConfig, type ConfigOverrides, type LoadedConfig } from "../config/index.js";
 import { runEngineWithSuppressions, type RuleContext } from "./engine.js";
 import { ALL_RULES } from "./registry.js";
 
@@ -183,11 +183,14 @@ function withActions(findings: Finding[]): Finding[] {
 interface CheckOptions extends ConfigOverrides {
   /** Fingerprints of known findings to drop. The verdict is computed from what remains. */
   baseline?: ReadonlySet<string>;
+  /** A config the caller already loaded and validated. The overrides still apply to it; the file is not read again. */
+  loaded?: LoadedConfig;
 }
 
 /**
  * Run the rules engine against an analyzed graph and return findings + verdict.
- * Loads config (discovery or overrides.configPath) — throws ConfigError on bad config.
+ * Loads config (discovery or overrides.configPath) — throws ConfigError on bad config. A caller
+ * that already loaded the config passes it as overrides.loaded and the file is not read again.
  *
  * When config.ci.gate is "new-only", findings are filtered to files changed since
  * config.ci.base (file-level new-vs-base gating; assumes rootDir is the repo root).
@@ -202,7 +205,9 @@ export function runCheck(
   rootDir: string,
   overrides?: CheckOptions,
 ): CheckResult {
-  const { config, configPath } = loadConfig(rootDir, overrides);
+  const { config, configPath } = overrides?.loaded
+    ? overrideLoadedConfig(overrides.loaded, overrides)
+    : loadConfig(rootDir, overrides);
   const resolvedRoot = path.resolve(rootDir);
   let realRoot = resolvedRoot;
   try {

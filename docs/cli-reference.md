@@ -204,7 +204,7 @@ In JSON, inspect `feedback.signals` alongside the verdict. The same fields appea
 
 | Signal | How to respond |
 | --- | --- |
-| `threshold-disabled` | Supply the project's minimum explicitly. A zero minimum always passes. |
+| `threshold-disabled` | Set `thresholds.health.minScore` or pass `--min-score`. A zero minimum always passes. |
 | `below-minimum` | Review the highest-risk files. `feedback.scoreGap` gives the points needed to reach the first passing two-decimal score. |
 | `no-scored-files` | Check the scan root, language support and file selection before relying on the score. |
 | `static-coverage` | Generate Istanbul statement counts for the analyzed directory. All coverage values are estimates. |
@@ -213,6 +213,8 @@ In JSON, inspect `feedback.signals` alongside the verdict. The same fields appea
 `coverage.measuredFiles` counts files with statement data, including files with zero hits. `coverage.estimatedFiles` counts static test associations and their absence. These add up to `coverage.totalFiles`. The older `coveredFiles` counter includes positive estimates. Regenerate coverage after edits, then pass `feedback.recheckArgs` to the CLI from the analyzed directory to recompute health at the same minimum.
 
 **Exit codes:** `0` when score is at least `minScore`; `1` when score is below `minScore`; `2` for invalid input.
+
+**Threshold:** the first one set wins: `--min-score`, then `thresholds.health.minScore` from the project config, then the built-in default of `70`. `ci.minScore` belongs to the `ci` command and is not read here. `minScoreSource` in the JSON (and in the MCP `get_health_score` result) says which one applied: `flag`, `config:thresholds.health.minScore` or `default`. Text output names the config key when the config set the threshold, for example `Min score: 80 (config:thresholds.health.minScore)`. The threshold judges the score as computed, so it applies the same way to static test estimates and to a real Istanbul coverage report. A config value outside 0 to 100 exits `2` with the field path.
 
 ### boundaries
 
@@ -332,7 +334,39 @@ codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on e
 
 **Verdict:** the overall verdict is `fail` when any gate (`check`, `health`, `max-new`) fails, otherwise `pass`. The exit code, the JSON `verdict`, and every output format report that same value. The `check` gate's own `warn` verdict stays in `gates` and `check.verdict`.
 
-**Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings.
+**Gate settings:** each setting is read in one place, and the first one set wins (an explicit `0` counts as set). Flags beat the command's own config key, which beats the shared key, which beats the default.
+
+| Setting | 1st | 2nd | 3rd | Default |
+| --- | --- | --- | --- | --- |
+| Health minimum | `--min-score` | `ci.minScore` | `thresholds.health.minScore` | `0` (health gate off) |
+| Max new findings | `--max-new` | `ci.maxNew` | | no `max-new` gate |
+| Baseline file | `--baseline` | `baseline` | | no baseline |
+| Mode | `--all` or `--new-only` | `ci.gate` | | `new-only` |
+| Base ref | `--base` | `ci.base` | | `origin/main` |
+
+`ci` and `health` keep different defaults on purpose: `health` is the health gate and defaults to `70`, while `ci` only enforces a health floor once a flag or a config key asks for one. A project with no settings gets the same scores, verdicts and exit codes as before.
+
+**`ci.gate` is shared with `check`:** the key sets the gate mode for both commands. `check` already read it; `ci` now does too, so `ci.gate: "all"` makes `ci` gate on every finding instead of only new ones. `--new-only` and `--all` still win over the config, so a command that passes `--new-only` keeps its mode.
+
+**Visibility:** in JSON, each gate that has a limit carries `threshold` and `thresholdSource` (`flag`, `config:ci.minScore`, `config:thresholds.health.minScore`, `config:ci.maxNew` or `default`). `health.minScore` and `health.minScoreSource` repeat the health limit, and `baseline.path` and `baseline.source` (`flag` or `config:baseline`) say which baseline was read. Compact, text and markdown output show the limit that was applied, and add the config key in parentheses when the config set it, for example `health 64.81/80 (config:thresholds.health.minScore)`. Annotations add `[config:...=80]` to a gate whose limit came from the config. A limit set by a flag or by the default prints exactly as before.
+
+**Config errors:** a config value that breaks the flag rules is an error that names the key and what is allowed, and never repeats the value: `ci.minScore` and `thresholds.health.minScore` must be numbers from 0 to 100, `ci.maxNew` a non-negative integer, `baseline` a non-empty path. Every command that loads the config reads the whole file, so a bad value anywhere in it fails the command, not only a bad value in a key the command uses. The exit code depends on the command:
+
+| Command | On an invalid config |
+|---|---|
+| `ci`, `check`, `health` | exit `2`, nothing on stdout. The config is read before the graph is loaded, and `ci` also reads the selected baseline first, so nothing is indexed, reported or recorded. |
+| `boundaries`, `doctor` | exit `1`, as for any other failure of these commands |
+| MCP `check`, `check_boundaries`, `get_health_score` | the tool returns `isError`; `get_health_score` fails even when `minScore` is passed |
+
+Other analysis commands do not read the config and are unaffected.
+
+**Deprecated `ci.tolerance`:** still accepted, as in earlier releases (a number, `0` or more), and still ignored. A percent tolerance has never been enforced and has no single safe meaning next to a baseline, so nothing converts it. Each command prints one warning on stderr, once per process, that it has no effect and that `ci.maxNew` is an absolute count of new findings. JSON output, MCP framing and exit codes do not change. Use `ci.maxNew` for an allowance.
+
+**Usage errors (exit `2`):** `--comment` accepts only `markdown`, `--all` with `--new-only` is ambiguous, and `--baseline` (or a config `baseline`) must name a usable baseline file (see below). A baseline that cannot be used is an error and never an empty baseline.
+
+**Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings. `baseline.path` and `baseline.source` (`flag` or `config:baseline`) name the file that was applied. The fingerprint ids themselves never appear in `ci` output; an in-process caller of `runCi` gets them on `result.appliedBaseline`.
+
+**Baseline file:** the path is read relative to the analyzed directory, and must be an existing regular file that holds JSON in one of three forms: an array of fingerprints, `{ "fingerprints": [...] }`, or `{ "findings": [{ "fingerprint": ... }] }` (the output of `check --format json` works as is, extra fields are ignored). A fingerprint is an opaque string with at least one non-blank character; its format is not checked. Every entry is validated, and one invalid entry (a number, `null`, a blank string, a finding with no `fingerprint`) rejects the whole file with exit `2` and the entry's location, so a typo cannot quietly shrink a baseline. An empty list is valid and matches nothing. An empty `baseline: ""` in the config is an error: remove the key or point it at a file.
 
 **Formats:** same as `check`, with the overall verdict added: compact and text start with `CI <VERDICT> [...]`, markdown and PR comments have one `**Verdict:**` line, the badge is `pass`/`fail`, SARIF sets `runs[0].properties.verdict`, and annotations end with a `::error` or `::notice` line. `codeclimate` is a bare issue array with no verdict field, so its exit code is the verdict. `--comment markdown` emits a PR-comment-safe markdown envelope. `--changed-workspaces` includes changed workspace and cross-package cycle facts in JSON output. `--history` writes finding fingerprints and counts to `.codebase-intelligence/history.json`.
 
@@ -424,7 +458,9 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 | `--entry <name>` | processes | Filter by entry point name |
 | `--focus <name>` | map, drift | Focus on one symbol, file, or scope |
 | `--context-budget <n>` | map | Approximate token budget for context pack |
-| `--min-score <n>` | drift, health | Minimum drift score to report; minimum health score before exit 1 |
+| `--min-score <n>` | drift, health, ci | Minimum drift score to report; minimum health score before exit 1. For health and ci the first value set wins: flag, then `ci.minScore` (ci only), then `thresholds.health.minScore`, then the default (health 70, ci 0) |
+| `--max-new <n>` | ci | Most new findings the `max-new` gate allows. Flag, then `ci.maxNew`; no gate when neither is set |
+| `--baseline <path>` | ci | Known-findings file that must exist and be valid. Flag, then `baseline` in the config; no baseline when neither is set |
 | `--score` | health | Print compact score text |
 | `--preset <name>` | boundaries | Preset: bulletproof, layered, hexagonal, feature-sliced |
 | `--list` | boundaries | List resolved zones and rules |

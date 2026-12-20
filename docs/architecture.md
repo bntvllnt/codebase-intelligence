@@ -48,6 +48,7 @@ src/
   operations/formatters.ts <- Result-object text formatters for CLI commands
   duplication/index.ts <- Duplicate family detection + trace evidence
   config/index.ts      <- Config discovery + zod validation
+  config/gates.ts      <- Gate precedence (flag > command key > shared key > default) and shared score/count rules
   rules/index.ts       <- Rules engine + registry (check command + MCP check tool)
   map/index.ts         <- Focused codebase maps + token-bounded context packs
   drift/               <- Content drift scoring, profiles, findings, tokens, and stable evidence
@@ -121,6 +122,7 @@ runOperation(operation, codebaseGraph, input, context)
 - **Architecture boundaries**: `boundaries` / `check_boundaries` evaluates graph import edges against preset or custom zones and directed allow/forbid rules. The `no-boundary-violations` check rule reuses the same analyzer so CLI, MCP, and CI emit one stable finding shape.
 - **CI + agent ergonomics**: `ci` wraps `check`, `changes`, and health into one PR-friendly contract with SARIF, annotations, PR markdown, compact summaries, baseline filtering, production filtering, and local finding history. `doctor` is read-only and emits exact fix commands for local, CI, MCP, and agent setup.
 - **Depth + ecosystem surfaces**: `hotspots`/`file`/`health` expose cognitive complexity alongside cyclomatic complexity. `owners`, `architecture`, `lsp`, `workspaces`, `watch`, `migrate-config`, `hooks`, `history`, and `explain` are read-only/advisory surfaces for 2.5.0 ergonomics and hardening.
+- **Validate before indexing**: `ci`, `check`, and `health` read the config before they load the graph, and `ci` also reads the selected baseline (`resolveCiInputs`), so a usage error exits 2 before anything is written to `.codebase-intelligence/`, a report, or the history. The validated input is passed on to `runCi`/`runCheck`, which do not read the files again; callers that pass nothing load them themselves. `runCi` returns the baseline it applied on `result.appliedBaseline` for in-process callers; no output format prints the ids.
 - **Shared graph-load pipeline**: CLI commands and MCP stdio startup both use `src/graph-loader/` for path checks, legacy cache migration, cache reuse, parse/build/analyze, optional persistence, and stderr progress events.
 - **graphology**: In-memory graph with O(1) neighbor lookup. PageRank and betweenness computed via graphology-metrics.
 - **Batch git churn**: Single `git log --all --name-only` call, parsed for all files. Avoids O(n) subprocess spawning.
