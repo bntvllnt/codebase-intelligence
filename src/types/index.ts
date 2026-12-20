@@ -536,6 +536,16 @@ export interface SkillManagedBy {
   source: string | null;
 }
 
+/**
+ * A skills CLI lock file that exists but could not be read or understood, so
+ * who owns the install is unknown. Writes are skipped unless forced.
+ */
+export interface SkillLockProblem {
+  lockFile: string;
+  /** Completes "the lock ...": `is not valid JSON`, `could not be read (EACCES)`. */
+  reason: string;
+}
+
 export interface SkillTargetStatus {
   agent: SkillAgentId;
   path: string;
@@ -555,6 +565,7 @@ export interface SkillsStatusReport {
   targets: SkillTargetStatus[];
   summary: Record<SkillState, number>;
   managedBy: SkillManagedBy | null;
+  lockProblem: SkillLockProblem | null;
   /** Commands that repair what is repairable, each runnable exactly as printed. */
   fixes: string[];
 }
@@ -566,5 +577,6 @@ export interface SkillsApplyReport {
   targets: SkillTargetResult[];
   summary: Record<SkillAction, number>;
   managedBy: SkillManagedBy | null;
+  lockProblem: SkillLockProblem | null;
   fixes: string[];
 }

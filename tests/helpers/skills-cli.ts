@@ -50,6 +50,7 @@ export interface SkillsJson {
   }>;
   summary: Record<string, number>;
   managedBy: { tool: string; lockFile: string; sourceType: string | null; source: string | null } | null;
+  lockProblem: { lockFile: string; reason: string } | null;
   fixes: string[];
 }
 

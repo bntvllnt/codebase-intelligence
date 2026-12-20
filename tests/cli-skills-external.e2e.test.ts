@@ -89,7 +89,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       seedProject(older);
       const { result, json } = runJson(["skills", "status"], project, home);
       expect(result.status).toBe(0);
-      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "fixes"]);
+      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes"]);
       expect(json.managedBy).toEqual({ tool: "skills-cli", lockFile: lockPath(), sourceType: "github", source: "bntvllnt/codebase-intelligence" });
       expect(json.targets.map((t) => [t.agent, t.state])).toEqual([
         ["agents", "outdated"],
@@ -232,13 +232,97 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(shipped.content);
     });
 
-    it("ignores a lock that is not valid JSON", () => {
-      put(skillAt(project, ".agents"), older);
-      fs.writeFileSync(lockPath(), "{ not json");
-      const { result, json } = runJson(["skills", "upgrade", "--agents", "agents"], project, home);
-      expect(result.status).toBe(0);
-      expect(json.managedBy).toBeNull();
-      expect(json.targets[0]).toMatchObject({ action: "updated" });
+    describe("a lock that exists but cannot be understood", () => {
+      const asRoot = process.getuid?.() === 0;
+      const problemFor = (reason: string): { lockFile: string; reason: string } => ({ lockFile: lockPath(), reason });
+
+      it.each([
+        ["is not valid JSON", "{ not json"],
+        ["is not a JSON object", "[]"],
+        ["has a skills value that is not an object", '{"version":2,"skills":[]}'],
+        ["lists codebase-intelligence as something other than an object", '{"version":2,"skills":{"codebase-intelligence":true}}'],
+      ])("upgrade leaves an outdated copy alone when the lock %s, and says why", (reason, text) => {
+        put(skillAt(project, ".agents"), older);
+        fs.writeFileSync(lockPath(), text);
+
+        const { result, json } = runJson(["skills", "upgrade", "--agents", "agents"], project, home);
+        expect(result.status).toBe(0);
+        expect(json.managedBy).toBeNull();
+        expect(json.lockProblem).toEqual(problemFor(reason));
+        expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
+        expect(json.fixes).toEqual([]);
+        expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(older);
+
+        const textOut = run(["skills", "upgrade", "--agents", "agents"], project, home).stdout;
+        expect(textOut).toContain(`Lock: ${lockPath()} ${reason}`);
+        expect(textOut).toContain("--force");
+      });
+
+      (asRoot ? it.skip : it)("upgrade leaves the copy alone when the lock is a valid file the user cannot read", () => {
+        seedProject(older);
+        fs.chmodSync(lockPath(), 0o000);
+        try {
+          const { result, json } = runJson(["skills", "upgrade", "--agents", "agents"], project, home);
+          expect(result.status).toBe(0);
+          expect(json.lockProblem).toEqual(problemFor("could not be read (EACCES)"));
+          expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
+          expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(older);
+        } finally {
+          fs.chmodSync(lockPath(), 0o644);
+        }
+      });
+
+      it("install does not create a missing copy either", () => {
+        fs.writeFileSync(lockPath(), "{ not json");
+        const { result, json } = runJson(["skills", "install", "--agents", "agents"], project, home);
+        expect(result.status).toBe(0);
+        expect(json.targets[0]).toMatchObject({ state: "missing", action: "skipped" });
+        expect(fs.existsSync(path.join(project, ".agents"))).toBe(false);
+      });
+
+      it("status reports the problem and recommends no command that would be refused", () => {
+        put(skillAt(project, ".agents"), older);
+        fs.writeFileSync(lockPath(), "{ not json");
+        const { json } = runJson(["skills", "status", "--agents", "agents"], project, home);
+        expect(json.lockProblem).toEqual(problemFor("is not valid JSON"));
+        expect(json.fixes).toEqual([]);
+      });
+
+      it("upgrade --force is the explicit override", () => {
+        put(skillAt(project, ".agents"), older);
+        fs.writeFileSync(lockPath(), "{ not json");
+        const { json } = runJson(["skills", "upgrade", "--agents", "agents", "--force"], project, home);
+        expect(json.targets[0]).toMatchObject({ state: "current", action: "updated" });
+        expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(shipped.content);
+      });
+
+      it("reads a lock under the user scope the same way", () => {
+        put(skillAt(home, ".agents"), older);
+        fs.mkdirSync(path.join(home, ".agents"), { recursive: true });
+        fs.writeFileSync(path.join(home, ".agents", ".skill-lock.json"), "{ not json");
+        const { json } = runJson(["skills", "upgrade", "--scope", "user", "--agents", "agents"], project, home);
+        expect(json.lockProblem).toEqual({ lockFile: path.join(home, ".agents", ".skill-lock.json"), reason: "is not valid JSON" });
+        expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
+      });
+
+      it("doctor warns and names the lock instead of recommending a command that would be skipped", () => {
+        put(skillAt(project, ".agents"), older);
+        fs.writeFileSync(lockPath(), "{ not json");
+        const res = run(["doctor", project, "--json"], project, home);
+        const parsed: { checks: Array<{ id: string; level: string; fix?: string; evidence: string[] }> } = JSON.parse(res.stdout);
+        const check = parsed.checks.find((c) => c.id === "agent.skill");
+        expect(check?.level).toBe("warn");
+        expect(check?.evidence).toContain(`project: skills lock ${lockPath()} is not valid JSON`);
+        expect(check?.fix).toContain(lockPath());
+        expect(check?.fix).toContain("--force");
+      });
+
+      it("treats a missing lock file as not managed, and still upgrades", () => {
+        put(skillAt(project, ".agents"), older);
+        const { json } = runJson(["skills", "upgrade", "--agents", "agents"], project, home);
+        expect(json.lockProblem).toBeNull();
+        expect(json.targets[0]).toMatchObject({ action: "updated" });
+      });
     });
 
     it("manages nothing without a lock, even with the same layout", () => {

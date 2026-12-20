@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Installs made with the Vercel `skills` CLI are detected from its lock files
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
     reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and
-    only `upgrade --force` rewrites them.
+    only `upgrade --force` rewrites them. A lock that exists but cannot be read or parsed
+    fails closed: only a missing lock means "not managed", so `install` and `upgrade` skip
+    every write, `status` reports `lockProblem`, and `upgrade --force` overrides it.
   - `skills status --json` gains `managedBy`, `fixes[]` and a per-target `entry`. Every
     recommended fix (`status`, `doctor`) is a command that runs as printed for the real scope,
     agents and path.

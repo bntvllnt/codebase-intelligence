@@ -629,19 +629,51 @@ describe("installs owned by the skills CLI", () => {
 
   it.each([
     ["no lock file", undefined],
-    ["a lock that is not JSON", "{ nope"],
-    ["a lock that is an array", "[]"],
     ["a lock without a skills map", JSON.stringify({ version: 2 })],
     ["a lock whose skills map is empty", JSON.stringify({ version: 2, skills: {} })],
     ["a lock with another skill only", JSON.stringify({ version: 2, skills: { other: entry } })],
-    ["a lock whose entry is not an object", JSON.stringify({ version: 2, skills: { "codebase-intelligence": "yes" } })],
   ])("treats %s as not managed, so upgrade works as usual", (_name, lock) => {
     if (lock !== undefined) writeLock(projectLock(), lock);
     const file = installOlder();
     expect(status().managedBy).toBeNull();
+    expect(status().lockProblem).toBeNull();
     const report = applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false });
     expect(report.targets[0].action).toBe("updated");
     expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+  });
+
+  it.each([
+    ["a lock that is not JSON", "{ nope", "is not valid JSON"],
+    ["a lock that is an array", "[]", "is not a JSON object"],
+    ["a lock whose skills value is an array", JSON.stringify({ version: 2, skills: [] }), "has a skills value that is not an object"],
+    [
+      "a lock whose entry is not an object",
+      JSON.stringify({ version: 2, skills: { "codebase-intelligence": "yes" } }),
+      "lists codebase-intelligence as something other than an object",
+    ],
+  ])("fails closed on %s: nothing is written without force, and the problem is reported", (_name, lock, reason) => {
+    writeLock(projectLock(), lock);
+    const file = installOlder();
+    const apply = (force: boolean): SkillsApplyReport =>
+      applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force });
+
+    expect(status().managedBy).toBeNull();
+    expect(status().lockProblem).toEqual({ lockFile: projectLock(), reason });
+    expect(status().fixes).toEqual([]);
+
+    const skipped = apply(false);
+    expect(skipped.targets[0].action).toBe("skipped");
+    expect(skipped.lockProblem).toEqual({ lockFile: projectLock(), reason });
+    expect(fs.readFileSync(file, "utf-8")).toBe(older);
+
+    expect(apply(true).targets[0].action).toBe("updated");
+    expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+  });
+
+  it("fails closed when the lock path is a directory (a read error other than a missing file)", () => {
+    fs.mkdirSync(projectLock(), { recursive: true });
+    installOlder();
+    expect(status().lockProblem).toEqual({ lockFile: projectLock(), reason: "could not be read (EISDIR)" });
   });
 
   it("leaves a managed copy alone for install and upgrade, and rewrites it only when forced", () => {

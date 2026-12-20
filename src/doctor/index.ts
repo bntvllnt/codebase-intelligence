@@ -108,7 +108,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const reports = scopes.map(({ scope, base }) => {
       const report = skillsStatus(shipped, { scope, base, cwd: env.cwd, xdgStateHome: env.xdgStateHome });
       const fixesFor = (targets: readonly SkillTargetStatus[]): string[] =>
-        skillFixes(targets, { scope, base, cwd: env.cwd, managedBy: report.managedBy });
+        report.lockProblem === null ? skillFixes(targets, { scope, base, cwd: env.cwd, managedBy: report.managedBy }) : [];
       return { scope, report, fixesFor };
     });
 
@@ -125,12 +125,21 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const evidence = reports.flatMap(({ scope, report }) => [
       ...report.targets.map((target) => skillEvidence(scope, target)),
       ...(report.managedBy === null ? [] : [`${scope}: managed by the skills CLI (${report.managedBy.lockFile})`]),
+      ...(report.lockProblem === null ? [] : [`${scope}: skills lock ${report.lockProblem.lockFile} ${report.lockProblem.reason}`]),
     ]);
 
     if (usable && !broken) return check("agent.skill", "pass", title, evidence, undefined, docs);
+    const lockFixes = reports.flatMap(({ report }) =>
+      report.lockProblem === null
+        ? []
+        : [
+            `Repair or remove ${report.lockProblem.lockFile} (it ${report.lockProblem.reason}); writes are skipped until then, and \`skills upgrade --force\` replaces a copy anyway.`,
+          ],
+    );
+    const allFixes = [...fixes, ...lockFixes];
     const fix =
-      fixes.length > 0
-        ? fixes.join("; ")
+      allFixes.length > 0
+        ? allFixes.join("; ")
         : "Replace the linked or unexpected paths in the evidence (they are never written through), then run `codebase-intelligence skills status`.";
     return check("agent.skill", "warn", title, evidence, fix, docs);
   } catch (err) {

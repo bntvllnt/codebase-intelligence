@@ -480,8 +480,14 @@ local source, or `npx skills sync --yes` for a `node_modules` source. `skills ad
 `.claude/skills` to the shared `.agents/skills` copy, so the `claude` target shows as `symlink`.
 Only `upgrade --force` rewrites a managed copy; the lock then still describes the old content,
 and `npx skills update` reports it as up to date, so the text output also prints the `npx skills
-add <source> --skill codebase-intelligence --yes` command that hands it back. An unreadable or
-non-object lock is ignored.
+add <source> --skill codebase-intelligence --yes` command that hands it back.
+
+Only a lock file that does not exist (`ENOENT`) means "not managed". A lock that exists but
+cannot be read (for example `EACCES`), is not valid JSON, or is not the expected shape might own
+the install, so it is reported as `lockProblem: { lockFile, reason }` (`null` otherwise), the text
+output prints a `Lock:` line, `install` and `upgrade` skip every write (`action: "skipped"`), and
+`fixes` is empty because a printed command would be skipped too. Repair or remove the file;
+`upgrade --force` replaces an existing copy anyway. `doctor` names the file in its evidence and fix.
 
 **`fixes`.** Each command is runnable as printed from the directory you ran in, shell-quoted when
 a path needs it, and is only listed when it would succeed: missing or outdated targets get
@@ -514,6 +520,7 @@ customized copies, live links and blocked entries get no command because only yo
   ],
   "summary": { "missing": 1, "current": 0, "outdated": 0, "customized": 0, "symlink": 0, "blocked": 0 },
   "managedBy": null,
+  "lockProblem": null,
   "fixes": ["codebase-intelligence skills install --scope project --agents agents"]
 }
 ```
@@ -523,6 +530,7 @@ customized copies, live links and blocked entries get no command because only yo
 - `installedVersion` is the version marker found in the target, or `null` (missing, link, or a copy without markers).
 - `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
 - `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
+- `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
 - `install` and `upgrade` add `action` to every target (`created`, `updated`, `unchanged`, `skipped`) and set `state` to the state after the command. `skipped` means the target needed attention but was left alone (`customized` without `--force`, `symlink`, `blocked`, managed). `summary` then counts actions (`created`, `updated`, `unchanged`, `skipped`) instead of states.
 - Invalid input (unknown action, scope or agent, `--force` outside `upgrade`, missing path) exits `2` with a message on stderr and nothing on stdout. A failure while reading or writing prints `Error: <message>` and exits `1`.
 

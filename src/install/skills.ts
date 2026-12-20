@@ -8,6 +8,7 @@ import type {
   SkillAgentId,
   SkillEntry,
   SkillEntryKind,
+  SkillLockProblem,
   SkillManagedBy,
   SkillScope,
   SkillsApplyReport,
@@ -52,7 +53,9 @@ import type {
 // directory and renaming it over the target.
 //
 // Coexistence. The Vercel `skills` CLI keeps its own lock file; an install it
-// owns is left to it unless the caller opts in with `force`.
+// owns is left to it unless the caller opts in with `force`. Only a missing
+// lock means "not managed": a lock that exists but cannot be read or parsed
+// might own the install, so writes are skipped and the problem is reported.
 
 export const SKILL_NAME = "codebase-intelligence";
 
@@ -343,17 +346,42 @@ export function skillsCliLockFile(options: Pick<SkillsOptions, "scope" | "base" 
   return path.join(options.base, ".agents", ".skill-lock.json");
 }
 
-function readManagedBy(options: SkillsOptions): SkillManagedBy | null {
+interface LockFacts {
+  managedBy: SkillManagedBy | null;
+  lockProblem: SkillLockProblem | null;
+}
+
+/**
+ * Read the skills CLI lock for the scope. Only a missing file (ENOENT) means
+ * "not managed": a lock that exists but cannot be read or understood might
+ * own the install, so it is reported as a problem and writes are skipped.
+ */
+function readLock(options: SkillsOptions): LockFacts {
   const lockFile = skillsCliLockFile(options);
+  const unmanaged: LockFacts = { managedBy: null, lockProblem: null };
+  const problem = (reason: string): LockFacts => ({ managedBy: null, lockProblem: { lockFile, reason } });
+
+  let text: string;
   try {
-    const lock: unknown = JSON.parse(fs.readFileSync(lockFile, "utf-8"));
-    if (!isRecord(lock) || !isRecord(lock.skills)) return null;
-    const entry = lock.skills[SKILL_NAME];
-    if (!isRecord(entry)) return null;
-    return { tool: "skills-cli", lockFile, sourceType: stringOrNull(entry.sourceType), source: stringOrNull(entry.source) };
-  } catch {
-    return null;
+    text = fs.readFileSync(lockFile, "utf-8");
+  } catch (err) {
+    const code = errorCode(err);
+    return code === "ENOENT" ? unmanaged : problem(`could not be read (${code ?? "unknown error"})`);
   }
+
+  let lock: unknown;
+  try {
+    lock = JSON.parse(text);
+  } catch {
+    return problem("is not valid JSON");
+  }
+  if (!isRecord(lock)) return problem("is not a JSON object");
+  if (lock.skills === undefined) return unmanaged;
+  if (!isRecord(lock.skills)) return problem("has a skills value that is not an object");
+  const entry = lock.skills[SKILL_NAME];
+  if (entry === undefined) return unmanaged;
+  if (!isRecord(entry)) return problem(`lists ${SKILL_NAME} as something other than an object`);
+  return { managedBy: { tool: "skills-cli", lockFile, sourceType: stringOrNull(entry.sourceType), source: stringOrNull(entry.source) }, lockProblem: null };
 }
 
 function shippedInfo(shipped: ShippedSkill): SkillsStatusReport["shipped"] {
@@ -482,6 +510,14 @@ function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): S
 }
 
 /**
+ * Fix commands for a report. None while the lock is unreadable: `install` and
+ * `upgrade` would skip every write, so a printed command could not work.
+ */
+function repairs(targets: readonly SkillTargetStatus[], context: SkillFixContext, lockProblem: SkillLockProblem | null): string[] {
+  return lockProblem === null ? skillFixes(targets, context) : [];
+}
+
+/**
  * Report the state of the skill in every selected target. Read-only.
  *
  * @param shipped - The skill shipped in the package.
@@ -490,7 +526,7 @@ function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): S
  */
 export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): SkillsStatusReport {
   const targets = inspectAll(shipped, options).map(targetStatus);
-  const managedBy = readManagedBy(options);
+  const { managedBy, lockProblem } = readLock(options);
   return {
     scope: options.scope,
     root: options.base,
@@ -498,7 +534,8 @@ export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): Ski
     targets,
     summary: countStates(targets),
     managedBy,
-    fixes: skillFixes(targets, fixContext(options, managedBy)),
+    lockProblem,
+    fixes: repairs(targets, fixContext(options, managedBy), lockProblem),
   };
 }
 
@@ -526,12 +563,7 @@ function writeAtomic(file: string, content: string, mode: number | null): void {
   }
 }
 
-function applyTarget(
-  shipped: ShippedSkill,
-  item: TargetInspection,
-  options: SkillsApplyOptions,
-  managedBy: SkillManagedBy | null,
-): SkillTargetResult {
+function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: SkillsApplyOptions, lock: LockFacts): SkillTargetResult {
   const done = (action: SkillAction, state: SkillState = item.state): SkillTargetResult => ({
     ...targetStatus(item),
     state,
@@ -541,7 +573,7 @@ function applyTarget(
   });
 
   const write = (action: "created" | "updated"): SkillTargetResult => {
-    if (managedBy !== null && !options.force) return done("skipped");
+    if ((lock.managedBy !== null || lock.lockProblem !== null) && !options.force) return done("skipped");
     if (action === "created") fs.mkdirSync(item.dir, { recursive: true });
     writeAtomic(item.file, shipped.content, item.mode);
     return done(action, "current");
@@ -575,16 +607,17 @@ function applyTarget(
  * @returns Per-target action and resulting state, plus the commands that repair what is left.
  */
 export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions): SkillsApplyReport {
-  const managedBy = readManagedBy(options);
-  const targets = inspectAll(shipped, options).map((item) => applyTarget(shipped, item, options, managedBy));
+  const lock = readLock(options);
+  const targets = inspectAll(shipped, options).map((item) => applyTarget(shipped, item, options, lock));
   return {
     scope: options.scope,
     root: options.base,
     shipped: shippedInfo(shipped),
     targets,
     summary: countActions(targets),
-    managedBy,
-    fixes: skillFixes(targets, fixContext(options, managedBy)),
+    managedBy: lock.managedBy,
+    lockProblem: lock.lockProblem,
+    fixes: repairs(targets, fixContext(options, lock.managedBy), lock.lockProblem),
   };
 }
 

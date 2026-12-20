@@ -1378,10 +1378,15 @@ function formatSkillsText(
     `Scope: ${report.scope} (${report.root})`,
     `Shipped skill: ${report.shipped.version} (${report.shipped.source})`,
   ];
-  const { managedBy } = report;
+  const { managedBy, lockProblem } = report;
   if (managedBy !== null) {
     const source = managedBy.source === null ? "" : `, source ${managedBy.source}`;
     lines.push(`Managed: this skill is managed by the skills CLI (${managedBy.lockFile}${source}); codebase-intelligence leaves it to that tool.`);
+  }
+  if (lockProblem !== null) {
+    lines.push(
+      `Lock: ${lockProblem.lockFile} ${lockProblem.reason}; nothing is written while it is unclear whether the skills CLI owns this install. Repair or remove the file, or run \`skills upgrade --force\` to replace an existing copy anyway.`,
+    );
   }
   for (const target of report.targets) {
     const label = "action" in target ? target.action : target.state;

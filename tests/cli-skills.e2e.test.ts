@@ -79,7 +79,7 @@ describe("skills command (e2e)", () => {
     it("reports every target missing, exits 0, and has a stable JSON shape", () => {
       const { result, json } = runJson(["skills", "status"], project, home);
       expect(result.status).toBe(0);
-      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "fixes"]);
+      expect(Object.keys(json)).toEqual(["cliVersion", "command", "scope", "root", "shipped", "targets", "summary", "managedBy", "lockProblem", "fixes"]);
       expect(json.cliVersion).toBe(pkg.version);
       expect(json.command).toBe("status");
       expect(json.scope).toBe("project");
