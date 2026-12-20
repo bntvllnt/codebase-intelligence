@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { modeBitsApply } from "../../tests/helpers/permissions.js";
 import {
   upsertManagedBlock,
   ensurePreamble,
@@ -270,13 +271,17 @@ describe("installGlobalSkill", () => {
       expect(installGlobalSkill(home)).toEqual({ path: skillPath(), action: "updated" });
     });
 
-    (process.getuid?.() === 0 ? it.skip : it)("a write the filesystem refuses is reported as failed instead of thrown", () => {
+    it("a write the filesystem refuses is reported as failed instead of thrown, and one it allows is reported as created", () => {
       fs.mkdirSync(path.join(home, ".claude"));
       fs.chmodSync(path.join(home, ".claude"), 0o555);
       try {
         const result = installGlobalSkill(home);
-        expect(result).toMatchObject({ path: skillPath(), action: "failed" });
-        expect(result.reason).toMatch(/EACCES/);
+        if (modeBitsApply()) {
+          expect(result).toMatchObject({ path: skillPath(), action: "failed" });
+          expect(result.reason).toMatch(/EACCES/);
+        } else {
+          expect(result).toEqual({ path: skillPath(), action: "created" });
+        }
       } finally {
         fs.chmodSync(path.join(home, ".claude"), 0o755);
       }

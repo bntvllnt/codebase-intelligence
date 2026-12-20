@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { snapshotRealHome, type HomeSnapshot } from "../../tests/helpers/home-guard.js";
+import { modeBitsApply } from "../../tests/helpers/permissions.js";
 import type { ShippedSkill, SkillAgentId, SkillEntryKind, SkillsApplyReport, SkillsStatusReport } from "../types/index.js";
 import {
   SKILL_AGENT_IDS,
@@ -554,31 +555,41 @@ describe("agent selection and write safety", () => {
   });
 
   describe("a write that fails", () => {
-    const asRoot = process.getuid?.() === 0;
+    const refused = modeBitsApply();
     const claudeDir = (): string => path.join(fixture.base, ".claude");
     const apply = (flags: { create?: boolean; update?: boolean }): SkillsApplyReport =>
       applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents", "claude"], create: false, update: false, force: false, ...flags });
 
-    (asRoot ? it.skip : it)("is reported on its own target while the other targets are still written", () => {
+    it("is reported on its own target while the other targets are still written, and a write the folder allows is not reported as failed", () => {
       fs.mkdirSync(claudeDir());
       fs.chmodSync(claudeDir(), 0o555);
       try {
         const report = apply({ create: true });
-        expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
-          ["agents", "created", "current"],
-          ["claude", "failed", "missing"],
-        ]);
         expect(report.targets[0].error).toBeNull();
-        expect(report.targets[1].error).toMatch(/EACCES/);
-        expect(report.summary).toEqual({ created: 1, updated: 0, unchanged: 0, skipped: 0, failed: 1 });
         expect(fs.readFileSync(skillFile("agents"), "utf-8")).toBe(shipped.content);
-        expect(fs.existsSync(skillFile("claude"))).toBe(false);
+        if (refused) {
+          expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
+            ["agents", "created", "current"],
+            ["claude", "failed", "missing"],
+          ]);
+          expect(report.targets[1].error).toMatch(/EACCES/);
+          expect(report.summary).toEqual({ created: 1, updated: 0, unchanged: 0, skipped: 0, failed: 1 });
+          expect(fs.existsSync(skillFile("claude"))).toBe(false);
+        } else {
+          expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
+            ["agents", "created", "current"],
+            ["claude", "created", "current"],
+          ]);
+          expect(report.targets[1].error).toBeNull();
+          expect(report.summary).toEqual({ created: 2, updated: 0, unchanged: 0, skipped: 0, failed: 0 });
+          expect(fs.readFileSync(skillFile("claude"), "utf-8")).toBe(shipped.content);
+        }
       } finally {
         fs.chmodSync(claudeDir(), 0o755);
       }
     });
 
-    (asRoot ? it.skip : it)("leaves an outdated copy and its folder untouched when the replacement cannot be written", () => {
+    it("leaves an outdated copy and its folder untouched when the replacement cannot be written, and replaces it when the folder allows the write", () => {
       const older = withOlderBody(shipped.content, "0.0.1");
       fs.mkdirSync(path.dirname(skillFile("claude")), { recursive: true });
       fs.writeFileSync(skillFile("claude"), older, "utf-8");
@@ -586,14 +597,24 @@ describe("agent selection and write safety", () => {
       fs.chmodSync(folder, 0o555);
       try {
         const report = apply({ update: true });
-        expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
-          ["agents", "unchanged", "missing"],
-          ["claude", "failed", "outdated"],
-        ]);
-        expect(report.targets[1].error).toMatch(/EACCES/);
-        expect(report.summary.failed).toBe(1);
-        expect(fs.readFileSync(skillFile("claude"), "utf-8")).toBe(older);
-        expect(fs.readdirSync(folder)).toEqual(["SKILL.md"]);
+        if (refused) {
+          expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
+            ["agents", "unchanged", "missing"],
+            ["claude", "failed", "outdated"],
+          ]);
+          expect(report.targets[1].error).toMatch(/EACCES/);
+          expect(report.summary.failed).toBe(1);
+          expect(fs.readFileSync(skillFile("claude"), "utf-8")).toBe(older);
+          expect(fs.readdirSync(folder)).toEqual(["SKILL.md"]);
+        } else {
+          expect(report.targets.map((t) => [t.agent, t.action, t.state])).toEqual([
+            ["agents", "unchanged", "missing"],
+            ["claude", "updated", "current"],
+          ]);
+          expect(report.summary.failed).toBe(0);
+          expect(fs.readFileSync(skillFile("claude"), "utf-8")).toBe(shipped.content);
+          expect(fs.readdirSync(folder)).toEqual(["SKILL.md"]);
+        }
       } finally {
         fs.chmodSync(folder, 0o755);
       }

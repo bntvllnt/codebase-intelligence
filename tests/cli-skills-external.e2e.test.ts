@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { snapshotRealHome, type HomeSnapshot } from "./helpers/home-guard.js";
+import { modeBitsApply } from "./helpers/permissions.js";
 import { cli, mkTemp, older, put, repoRoot, run, runJson, shipped, skillAt, snapshotTree } from "./helpers/skills-cli.js";
 
 /**
@@ -244,7 +245,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
     });
 
     describe("a lock that exists but cannot be understood", () => {
-      const asRoot = process.getuid?.() === 0;
+      const refused = modeBitsApply();
       const problemFor = (reason: string): { lockFile: string; reason: string } => ({ lockFile: lockPath(), reason });
 
       it.each([
@@ -273,13 +274,19 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
         expect(textOut).not.toMatch(/--force|Lock:|Fix:|\brm\b|npx/);
       });
 
-      (asRoot ? it.skip : it)("upgrade leaves the copy alone when the lock is a valid file the user cannot read", () => {
+      it("upgrade leaves the copy alone when the lock is a valid file the user cannot read, and when the user can read it the lock owns the copy", () => {
         seedProject(older);
         fs.chmodSync(lockPath(), 0o000);
         try {
           const { result, json } = runJson(["skills", "upgrade", "--agents", "agents"], project, home);
           expect(result.status).toBe(0);
-          expect(json.lockProblem).toEqual(problemFor("could not be read (EACCES)"));
+          if (refused) {
+            expect(json.lockProblem).toEqual(problemFor("could not be read (EACCES)"));
+            expect(json.managedBy).toBeNull();
+          } else {
+            expect(json.lockProblem).toBeNull();
+            expect(json.managedBy).toMatchObject({ lockFile: lockPath(), sourceType: "github" });
+          }
           expect(json.targets[0]).toMatchObject({ state: "outdated", action: "skipped" });
           expect(fs.readFileSync(skillAt(project, ".agents"), "utf-8")).toBe(older);
         } finally {

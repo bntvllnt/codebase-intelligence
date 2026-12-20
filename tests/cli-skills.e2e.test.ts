@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { snapshotRealHome, type HomeSnapshot } from "./helpers/home-guard.js";
+import { modeBitsApply } from "./helpers/permissions.js";
 import { cli, customized, newer, older, olderRelease, otherCanary, repoRoot, run, runJson, shipped, type RunResult } from "./helpers/skills-cli.js";
 
 /**
@@ -478,21 +479,34 @@ describe("skills command (e2e)", () => {
       expect(JSON.parse(stdout).skill).toEqual({ path: userClaude(), action: "skipped", reason: "edited locally" });
     });
 
-    (process.getuid?.() === 0 ? it.skip : it)("a refused write is reported as failed with its error and exits 1", () => {
+    it("a refused write is reported as failed with its error and exits 1, and an allowed one is reported as created and exits 0", () => {
       fs.mkdirSync(path.join(home, ".claude"));
       fs.chmodSync(path.join(home, ".claude"), 0o555);
       try {
+        const refused = modeBitsApply();
         const text = init();
-        expect(text.status).toBe(1);
-        expect(text.stdout).toMatch(new RegExp(`failed\\s+${userClaude()}  \\(EACCES`));
-        expect(text.stderr).toMatch(/^Error: the global skill could not be written/);
         expect(text.stderr).not.toMatch(/\n\s+at /);
+        if (refused) {
+          expect(text.status).toBe(1);
+          expect(text.stdout).toMatch(new RegExp(`failed\\s+${userClaude()}  \\(EACCES`));
+          expect(text.stderr).toMatch(/^Error: the global skill could not be written/);
+        } else {
+          expect(text.status).toBe(0);
+          expect(text.stdout).toMatch(new RegExp(`created\\s+${userClaude()}`));
+          expect(text.stderr).toBe("");
+          fs.rmSync(path.join(home, ".claude"), { recursive: true, force: true });
+        }
 
         const json = run(["init", "--agents", "", "--skill", "--json", project], project, home);
-        expect(json.status).toBe(1);
-        const skill = JSON.parse(json.stdout).skill as { path: string; action: string; reason: string };
-        expect(skill).toMatchObject({ path: userClaude(), action: "failed" });
-        expect(skill.reason).toMatch(/EACCES/);
+        const skill = JSON.parse(json.stdout).skill as { path: string; action: string; reason?: string };
+        if (refused) {
+          expect(json.status).toBe(1);
+          expect(skill).toMatchObject({ path: userClaude(), action: "failed" });
+          expect(skill.reason).toMatch(/EACCES/);
+        } else {
+          expect(json.status).toBe(0);
+          expect(skill).toEqual({ path: userClaude(), action: "created" });
+        }
       } finally {
         fs.chmodSync(path.join(home, ".claude"), 0o755);
       }
