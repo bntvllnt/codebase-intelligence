@@ -1,42 +1,49 @@
 import type {
   FindingHistoryEntry,
   FindingHistoryEntryV2,
+  GitBasisProblem,
   HistoryBasis,
   HistoryComparability,
   HistoryComparison,
   HistoryEntrySummary,
-  HistoryGitRefs,
   HistoryMetricComparison,
   HistoryRefId,
   HistoryVerdictChange,
 } from "../types/index.js";
 import { compareIdentities, fingerprintObservations } from "./changes.js";
+import { refIdentity, refLabel } from "./refs.js";
 import { rangeDifferences } from "./scope.js";
 import { isSchema2 } from "./schema.js";
 
 type AnyEntry = FindingHistoryEntry | FindingHistoryEntryV2;
 
-/** A hashed ref as shown in a scope label. The name itself is never stored, so only its hash prefix can be shown. */
-function refLabel(ref: HistoryRefId | null): string {
-  return ref === null ? "?" : `${ref.kind}:${ref.hash.slice(0, 8)}`;
-}
-
 /**
- * The scope a run actually covered. A requested filter that fell back to a full check is not
- * part of it, so a new-only run that fell back compares equal to an `--all` run.
+ * The scope a run actually covered, with each selector written by `describe`. A requested filter that fell
+ * back to a full check is not part of it, so a new-only run that fell back compares equal to an `--all` run.
  * `--changed-workspaces` only adds a summary to the CI output and never changes findings or health.
  */
-function effectiveScope(scope: HistoryBasis["scope"]): string {
+function describeScope(scope: HistoryBasis["scope"], describe: (ref: HistoryRefId | null) => string): string {
   const parts: string[] = [];
-  if (scope.gate === "new-only" && !scope.fellBack.includes("new-only")) parts.push(`new-only(${refLabel(scope.base)})`);
-  if (scope.changedSince !== null && !scope.fellBack.includes("changed-since")) parts.push(`changed-since(${refLabel(scope.changedSince)})`);
+  if (scope.gate === "new-only" && !scope.fellBack.includes("new-only")) parts.push(`new-only(${describe(scope.base)})`);
+  if (scope.changedSince !== null && !scope.fellBack.includes("changed-since")) parts.push(`changed-since(${describe(scope.changedSince)})`);
   if (scope.diffFile && !scope.fellBack.includes("diff-file")) parts.push("diff-file");
   if (scope.production) parts.push("production");
   return parts.length === 0 ? "all" : parts.join("+");
 }
 
 function scopeLabel(scope: HistoryBasis["scope"]): string {
-  return scope.fellBack.length === 0 ? effectiveScope(scope) : `${effectiveScope(scope)} (fell back: ${scope.fellBack.join(", ")})`;
+  const label = describeScope(scope, refLabel);
+  return scope.fellBack.length === 0 ? label : `${label} (fell back: ${scope.fellBack.join(", ")})`;
+}
+
+/** Scopes are compared by their whole stored identity; the short labels are for display only. */
+function scopeChange(previous: HistoryBasis["scope"], latest: HistoryBasis["scope"]): string | null {
+  const before = describeScope(previous, refIdentity);
+  const after = describeScope(latest, refIdentity);
+  if (before === after) return null;
+  const shownBefore = describeScope(previous, refLabel);
+  const shownAfter = describeScope(latest, refLabel);
+  return shownBefore === shownAfter ? `scope changed (${before} -> ${after})` : `scope changed (${shownBefore} -> ${shownAfter})`;
 }
 
 function change(label: string, previous: unknown, current: unknown): string | null {
@@ -58,32 +65,28 @@ function unknownMetric(previous: AnyEntry, latest: AnyEntry, what: string): Hist
   return { status: "unknown", reasons: missing.map((reason) => `${reason}: no ${what} evidence`) };
 }
 
-function refsLabel(refs: HistoryGitRefs): string {
-  return `remote branches ${refs.remoteBranches}, tags ${refs.tags}`;
-}
-
-/** A change in what `git log --all` can see. Null when either run could not read its refs (reported as unknown instead). */
-function refsChange(previous: HistoryGitRefs | null, latest: HistoryGitRefs | null): string | null {
-  return previous === null || latest === null ? null : change("git ref coverage", refsLabel(previous), refsLabel(latest));
-}
-
 /**
- * A change in the commits `git log --all` sees beyond HEAD: a commit on another branch (or one that was
- * merged in), a fetch that advanced a remote branch, a stash. HEAD's own progress does not change it. The
- * digests are hashes, so the reason names the kinds of change and never a branch or a commit.
+ * A change in what the commits beyond HEAD add to churn: a TypeScript commit on another branch (or one that
+ * was merged in), a fetch that brought one in, a stash that holds a staged TypeScript change. HEAD's own
+ * progress does not change it, and neither does anything churn does not read (a docs-only commit, a note, a
+ * tag, another package, a ref that only aliases a commit HEAD reaches). The digests are hashes, so the reason
+ * names the kinds of change and never a branch or a commit.
  */
 function offHeadChange(previous: string | null, latest: string | null): string | null {
   if (previous === null || latest === null || previous === latest) return null;
-  return "commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
+  return "TypeScript commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
 }
 
-/** Missing git ref evidence only matters for a Git directory: a non-Git one has no refs to read. */
-function missingRefs(label: string, basis: HistoryBasis): string | null {
-  return basis.git !== "non-git" && basis.gitRefs === null ? `${label} entry could not read its git refs` : null;
-}
+const PROBLEM_REASONS: Record<GitBasisProblem, (label: string) => string> = {
+  "churn-failed": (label) => `${label} entry's churn could not be read from git, so its health is not certified`,
+  "refs-changed": (label) => `${label} entry's git refs changed while its churn was being read, so its health is not certified`,
+  "digest-failed": (label) => `${label} entry could not read the commits beyond HEAD`,
+};
 
+/** Missing evidence only matters for a Git directory: a non-Git one has no history to digest. */
 function missingOffHead(label: string, basis: HistoryBasis): string | null {
-  return basis.git !== "non-git" && basis.offHead === null ? `${label} entry has no digest of the commits outside HEAD` : null;
+  if (basis.git === "non-git" || basis.offHead !== null) return null;
+  return basis.gitProblem === null ? `${label} entry has no digest of the commits outside HEAD` : PROBLEM_REASONS[basis.gitProblem](label);
 }
 
 /**
@@ -100,34 +103,32 @@ function healthComparability(previous: HistoryBasis, latest: HistoryBasis): Hist
       change("coverage basis", previous.coverage.basis, latest.coverage.basis),
       change("analysis config (include/exclude/entry/ignore)", previous.config.analysis, latest.config.analysis),
       change("git shape", previous.git, latest.git),
-      refsChange(previous.gitRefs, latest.gitRefs),
       offHeadChange(previous.offHead, latest.offHead),
     ],
     [
-      missingRefs("previous", previous),
-      missingRefs("latest", latest),
       missingOffHead("previous", previous),
       missingOffHead("latest", latest),
     ].filter((reason): reason is string => reason !== null),
   );
 }
 
-function findingsComparability(previous: FindingHistoryEntryV2, latest: FindingHistoryEntryV2): HistoryMetricComparison {
+/** What decides which findings a run reports and how they are gated: shared by the findings and gates comparisons. */
+function findingInputs(previous: FindingHistoryEntryV2, latest: FindingHistoryEntryV2): { reasons: Array<string | null>; missing: string[] } {
   const before = previous.basis;
   const after = latest.basis;
   const ranges = rangeDifferences(previous, latest);
-  return metric(
-    [
+  return {
+    reasons: [
       change("tool version", before.toolVersion, after.toolVersion),
       change("analysis mode", before.analysisMode, after.analysisMode),
-      change("scope", effectiveScope(before.scope), effectiveScope(after.scope)),
+      scopeChange(before.scope, after.scope),
       change("baseline", before.baseline.hash, after.baseline.hash),
       change("rule config", before.config.rules, after.config.rules),
       change("analysis config (include/exclude/entry/ignore)", before.config.analysis, after.config.analysis),
       ranges.files > 0 ? `evaluated line ranges differ in ${String(ranges.files)} file(s) with findings` : null,
     ],
-    ranges.missing,
-  );
+    missing: ranges.missing,
+  };
 }
 
 /** Effective gate thresholds that differ, by the gate they feed: the check gate, the health gate and max-new. */
@@ -197,9 +198,10 @@ export function compareEntries(previous: AnyEntry, latest: AnyEntry): HistoryCom
   }
 
   const health = healthComparability(previous.basis, latest.basis);
-  const findings = findingsComparability(previous, latest);
+  const inputs = findingInputs(previous, latest);
+  const findings = metric(inputs.reasons, inputs.missing);
   const thresholds = thresholdChanges(previous.basis, latest.basis);
-  const gates = metric([...thresholds.check, ...thresholds.health, ...thresholds.maxNew]);
+  const gates = metric([...inputs.reasons, ...thresholds.check, ...thresholds.health, ...thresholds.maxNew], inputs.missing);
   return {
     latest: summarize(latest),
     previous: summarize(previous),

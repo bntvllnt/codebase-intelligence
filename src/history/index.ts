@@ -41,9 +41,10 @@ export function createHistoryRecording(): HistoryRecording {
       if (!observation) throw new Error("history recording needs runCi to be called with this recorder's observe");
       const { gitBasis } = input;
       if (gitBasis === null) throw new Error("history recording needs the git state the index was measured against; run with --force");
-      const entry = buildHistoryEntry({ ...input, observation, gitBasis });
+      const { entry, warnings } = buildHistoryEntry({ ...input, observation, gitBasis });
       const { movedAside } = appendHistoryItem(historyFilePath(input.rootDir), entry);
       const result = readFindingHistory(input.rootDir);
+      result.warnings.push(...warnings);
       if (movedAside) result.warnings.push(`existing history was unreadable and was moved to ${movedAside}; a new history was started`);
       return result;
     },

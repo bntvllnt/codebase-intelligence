@@ -1,7 +1,6 @@
 import ts from "typescript";
 import path from "path";
 import fs from "fs";
-import { execFileSync } from "child_process";
 import type {
   CallSite,
   ParsedExport,
@@ -23,6 +22,7 @@ import {
   getOverloadImplementation,
 } from "./symbols.js";
 import { getVariableFunction } from "./callable.js";
+import { readGitChurn } from "./git-churn.js";
 
 interface PathAlias {
   pattern: string;
@@ -86,7 +86,11 @@ function loadTsconfigPaths(rootDir: string): PathAlias[] {
   return sortAliasesBySpecificity(aliases);
 }
 
-export function parseCodebase(rootDir: string): ParsedFile[] {
+/**
+ * Parse every TypeScript file under `rootDir`. Churn is read from git unless the caller already read it
+ * (`options.churn`, from `readGitChurn`), so a caller that records what it read is not measured twice.
+ */
+export function parseCodebase(rootDir: string, options: { churn?: ReadonlyMap<string, number> } = {}): ParsedFile[] {
   const absoluteRoot = path.resolve(rootDir);
 
   if (!fs.existsSync(absoluteRoot)) {
@@ -120,7 +124,7 @@ export function parseCodebase(rootDir: string): ParsedFile[] {
     }
 
     const resolved = resolveImportPaths(parsed, absoluteRoot, pathAliases);
-    const churnMap = getGitChurn(absoluteRoot);
+    const churnMap = options.churn ?? readGitChurn(absoluteRoot).counts;
     return matchTestFiles(resolved).map((f) => ({
       ...f,
       churn: churnMap.get(f.relativePath) ?? 0,
@@ -149,7 +153,7 @@ export function parseCodebase(rootDir: string): ParsedFile[] {
   }
 
   const resolved = resolveImportPaths(parsed, absoluteRoot, pathAliases);
-  const churnMap = getGitChurn(absoluteRoot);
+  const churnMap = options.churn ?? readGitChurn(absoluteRoot).counts;
   return matchTestFiles(resolved).map((f) => ({
     ...f,
     churn: churnMap.get(f.relativePath) ?? 0,
@@ -647,26 +651,6 @@ function resolveExistingModulePath(basePath: string): string | null {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
-}
-
-function getGitChurn(rootDir: string): Map<string, number> {
-  const churnMap = new Map<string, number>();
-  try {
-    const output = execFileSync(
-      "git",
-      ["log", "--all", "--relative", "--name-only", "-z", "--format=", "--", "."],
-      { cwd: rootDir, encoding: "utf-8", timeout: 30000, maxBuffer: 50 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }
-    );
-    for (const file of output.split("\0")) {
-      if (file.endsWith(".ts") || file.endsWith(".tsx")) {
-        const relativePath = file.replaceAll("/", path.sep);
-        churnMap.set(relativePath, (churnMap.get(relativePath) ?? 0) + 1);
-      }
-    }
-  } catch {
-    /* not a git repo or git unavailable — churn stays 0 */
-  }
-  return churnMap;
 }
 
 function matchTestFiles(files: ParsedFile[]): ParsedFile[] {

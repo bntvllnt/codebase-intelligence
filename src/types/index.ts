@@ -523,23 +523,22 @@ export type HistoryGitShape = "non-git" | "shallow" | "full";
 export type HistoryCoverageBasis = "static" | "partial" | "measured";
 
 /**
- * A ref name kept only as a keyed hash (HMAC with a secret that lives beside, never inside, the history file)
- * plus whether it looked like a commit id, so branch names and commit ids never reach history.
+ * How a `--base` or `--changed-since` selector is kept in history. Nothing here is a ref name or a commit id:
+ * - `default`: the tool's own default base, a public constant.
+ * - `relative`: a HEAD-relative selector (`HEAD~1`, `HEAD^2`) in a normalized spelling. It names no branch, and
+ *   it means the same thing whichever commit HEAD is on, so it is stored as is.
+ * - `commit`: a literal commit id, as an unkeyed hash of the full id (a commit id cannot be guessed).
+ * - `ref`: any other name (a branch, a tag), as a hash keyed by a secret that lives beside, never inside, the
+ *   history file, so a copy of the history alone cannot be used to guess a branch name.
+ * - `sha`: a commit id hashed with that key, as earlier versions wrote it. Read, never written.
  */
-export interface HistoryRefId {
-  kind: "sha" | "ref";
-  hash: string;
-}
+export type HistoryRefId =
+  | { kind: "default" }
+  | { kind: "relative"; form: string }
+  | { kind: "commit" | "ref" | "sha"; hash: string };
 
-/**
- * Coarse view of which refs `git log --all` can see, which is what churn (and so health) is computed from.
- * Counts are bucketed so ordinary commits, pushes and new branches do not change it, while a single-branch
- * or `--no-tags` clone of the same commit does.
- */
-export interface HistoryGitRefs {
-  remoteBranches: "none" | "one" | "many";
-  tags: "none" | "some";
-}
+/** Why the commits beyond HEAD could not be certified against the churn that was read. */
+export type GitBasisProblem = "digest-failed" | "churn-failed" | "refs-changed";
 
 /**
  * The git state a graph's churn was measured against, taken when the index is built and stored with it, so a
@@ -547,13 +546,13 @@ export interface HistoryGitRefs {
  */
 export interface GitBasis {
   shape: HistoryGitShape;
-  /** Null for a non-Git directory and when the refs could not be read. */
-  refs: HistoryGitRefs | null;
   /**
-   * Digest of the commits `git log --all` sees that HEAD does not reach (other branches, fetched remotes,
-   * stash). Null for a non-Git directory and when it could not be computed. Never the commit ids themselves.
+   * Digest of what the commits beyond HEAD add to churn (see `offHeadChurnDigest`). Null for a non-Git
+   * directory, and when it could not be certified (then `problem` says why). Never a commit id or a path.
    */
   offHead: string | null;
+  /** Set exactly when `offHead` is null in a Git directory. */
+  problem: GitBasisProblem | null;
 }
 
 /** A finding identity that survives line movement: rule + posix file + message hash, counted per duplicate. */
@@ -574,14 +573,14 @@ export interface HistoryBasis {
   config: { analysis: string; rules: string };
   baseline: { hash: string | null; ignored: number };
   git: HistoryGitShape;
-  /** Null for a non-Git directory, and for a Git one whose refs could not be read (then health comparability is unknown). */
-  gitRefs: HistoryGitRefs | null;
   /**
-   * Digest of the commits visible to `git log --all` but not reachable from HEAD, measured when the index that
-   * produced the health score was built. Null for a non-Git directory and when it could not be computed (then
-   * health comparability is unknown). Never a commit id or a ref name.
+   * Digest of what the commits `git log --all` sees beyond HEAD add to churn, measured when the index that
+   * produced the health score was built. Null for a non-Git directory and when it could not be certified (then
+   * health comparability is unknown). Never a commit id, a path or a ref name.
    */
   offHead: string | null;
+  /** Why `offHead` is null in a Git directory; null otherwise and in entries from before it was recorded. */
+  gitProblem: GitBasisProblem | null;
   scope: {
     gate: "all" | "new-only";
     base: HistoryRefId | null;

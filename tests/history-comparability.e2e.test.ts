@@ -88,32 +88,162 @@ describe("comparability: git shape", () => {
   }, 240_000);
 });
 
-describe("comparability: git ref coverage (churn reads every ref)", () => {
-  /** An origin with a second branch and a tag, cloned the narrow way: one branch, no tags. */
-  function narrowClone(): string {
-    const origin = h.project(FILES, COMMENTS_ONLY);
-    h.initGit(origin);
-    h.git(origin, ["branch", "feature-private-name"]);
-    h.git(origin, ["tag", "release-private-tag"]);
-    const holder = h.project({});
-    const clone = path.join(holder, "clone");
-    h.git(holder, ["clone", "-q", "--single-branch", "--no-tags", `file://${origin}`, clone]);
-    return clone;
-  }
+const GIT_FILES = { ...FILES, ".gitignore": ".codebase-intelligence/\n" };
+const OFF_HEAD_REASON = "TypeScript commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
+const OFF_HEAD_DIGEST = /^v1:[0-9a-f]{16}$/;
+type Comparison = Awaited<ReturnType<typeof latestComparison>>;
 
-  it("makes health not comparable when a fetch widens the visible refs, but keeps findings comparable", async () => {
+const digestsOf = (dir: string): Array<string | null> =>
+  z
+    .array(z.object({ basis: z.object({ offHead: z.string().nullish() }) }))
+    .parse(h.rawEntries(dir))
+    .map((entry) => entry.basis.offHead ?? null);
+
+function repo(): string {
+  const dir = h.project(GIT_FILES, COMMENTS_ONLY);
+  h.initGit(dir);
+  return dir;
+}
+
+/** A clone with full remote-tracking refs, and the origin it came from. */
+function fullClone(): { origin: string; clone: string } {
+  const origin = repo();
+  const clone = path.join(h.project({}), "clone");
+  h.git(path.dirname(clone), ["clone", "-q", `file://${origin}`, clone]);
+  return { origin, clone };
+}
+
+/** An origin with a second branch and a tag at HEAD, cloned the narrow way: one branch, no tags. */
+function narrowClone(): string {
+  const origin = repo();
+  h.git(origin, ["branch", "feature-private-name"]);
+  h.git(origin, ["tag", "release-private-tag"]);
+  const holder = h.project({});
+  const clone = path.join(holder, "clone");
+  h.git(holder, ["clone", "-q", "--single-branch", "--no-tags", `file://${origin}`, clone]);
+  return clone;
+}
+
+function work(dir: string, rounds: number, label: string): void {
+  for (let round = 0; round < rounds; round++) {
+    h.write(dir, "src/a.ts", `export const a = ${String(round + 2)};\n// one\n// two\n// ${label}\n`);
+    h.commit(dir, `${label} ${String(round)}`);
+  }
+}
+
+/** Health did not move: comparable, and the score is the same because churn read the same history. */
+function expectUnchanged(comparison: Comparison): void {
+  expect(comparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+  expect(comparison.health.delta).toBe(0);
+  expect(comparison.health.previous).toBe(comparison.health.current);
+  expect(comparison.verdicts.health.status).toBe("comparable");
+  expect(comparison.metrics.findings.status).toBe("comparable");
+}
+
+/** Health moved for a reason churn explains: not comparable, with the off-HEAD reason, and the score really differs. */
+function expectChurnMoved(comparison: Comparison): void {
+  expect(comparison.metrics.health).toEqual({ status: "not-comparable", reasons: [OFF_HEAD_REASON] });
+  expect(comparison.health.delta).toBeNull();
+  expect(comparison.health.previous).not.toBe(comparison.health.current);
+  expect(comparison.verdicts.health.status).toBe("not-comparable");
+  expect(comparison.metrics.findings.status).toBe("comparable");
+}
+
+describe("comparability: refs that only name history churn already reads", () => {
+  it("keeps health comparable when a fetch adds remote branches and tags that point at commits HEAD reaches", async () => {
     const clone = narrowClone();
     await h.ci(clone, ["--all"]);
     h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
+    expect(h.git(clone, ["tag", "--list"]).trim()).toBe("release-private-tag");
+    expect(h.git(clone, ["branch", "-r"])).toContain("origin/feature-private-name");
     await h.ci(clone, ["--all"]);
-    const comparison = await latestComparison(clone);
-    expect(comparison.metrics.health.status).toBe("not-comparable");
-    expect(comparison.metrics.health.reasons).toEqual(["git ref coverage changed (remote branches one, tags none -> remote branches many, tags some)"]);
-    expect(comparison.health.delta).toBeNull();
-    expect(comparison.metrics.findings.status).toBe("comparable");
-    expect(comparison.verdicts.health.status).toBe("not-comparable");
-    expect(must(comparison.findings, "findings").persisting.total).toBe(3);
+    expectUnchanged(await latestComparison(clone));
+    const [first, second] = digestsOf(clone);
+    expect(first).toMatch(OFF_HEAD_DIGEST);
+    expect(second).toBe(first);
   }, 240_000);
+
+  it("keeps health comparable when the first tag, a release tag or a note lands on HEAD", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    h.git(dir, ["tag", "first-tag"]);
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+    h.git(dir, ["tag", "-a", "v1.0.0", "-m", "release"]);
+    h.git(dir, ["notes", "add", "-m", "reviewed", "HEAD"]);
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+    expect(new Set(digestsOf(dir)).size).toBe(1);
+  }, 300_000);
+
+  it("keeps health comparable when another branch gained only a docs commit", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    h.git(dir, ["checkout", "-q", "-b", "docs-only"]);
+    h.write(dir, "README.md", "docs\n");
+    h.commit(dir, "docs");
+    h.git(dir, ["checkout", "-q", "main"]);
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+  }, 240_000);
+
+  it("keeps health comparable for a side commit in another package of a monorepo, and not for one in the analyzed package", async () => {
+    const root = h.project({
+      ".gitignore": ".codebase-intelligence/\n",
+      "packages/a/tsconfig.json": TSCONFIG,
+      "packages/a/src/a.ts": "export const a = 1;\n// one\n",
+      "packages/b/tsconfig.json": TSCONFIG,
+      "packages/b/src/b.ts": "export const b = 1;\n",
+    });
+    h.write(root, "packages/a/codebase-intelligence.json", JSON.stringify(COMMENTS_ONLY));
+    h.initGit(root);
+    const analyzed = path.join(root, "packages", "a");
+    await h.ci(analyzed, ["--all"]);
+
+    h.git(root, ["checkout", "-q", "-b", "other-package"]);
+    h.write(root, "packages/b/src/b.ts", "export const b = 2;\n");
+    h.commit(root, "package b");
+    h.git(root, ["checkout", "-q", "main"]);
+    await h.ci(analyzed, ["--all"]);
+    expectUnchanged(await latestComparison(analyzed));
+
+    h.git(root, ["checkout", "-q", "-b", "this-package"]);
+    h.write(root, "packages/a/src/a.ts", "export const a = 2;\n// one\n// two\n");
+    h.commit(root, "package a");
+    h.git(root, ["checkout", "-q", "main"]);
+    await h.ci(analyzed, ["--all"]);
+    expectChurnMoved(await latestComparison(analyzed));
+  }, 300_000);
+
+  it("keeps health comparable for a stash of non-TypeScript changes and of unstaged TypeScript changes, which churn does not read", async () => {
+    const dir = repo();
+    h.write(dir, "README.md", "readme\n");
+    h.commit(dir, "readme");
+    await h.ci(dir, ["--all"]);
+    h.write(dir, "README.md", "edited readme\n");
+    h.git(dir, ["stash", "push", "-q"]);
+    expect(h.git(dir, ["stash", "list"]).trim()).not.toBe("");
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+
+    h.write(dir, "src/a.ts", "export const a = 9;\n// one\n// two\n// unfinished\n");
+    h.git(dir, ["stash", "push", "-q"]);
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+  }, 300_000);
+
+  it("stores no ref names, tag names, remote locations or commit ids, and no ref buckets: only a versioned digest", async () => {
+    const clone = narrowClone();
+    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
+    await h.ci(clone, ["--all"]);
+    const [entry] = z.array(z.object({ basis: z.record(z.string(), z.unknown()) })).parse(h.rawEntries(clone));
+    const basis = must(entry).basis;
+    expect(basis["offHead"]).toMatch(OFF_HEAD_DIGEST);
+    expect(basis).not.toHaveProperty("gitRefs");
+    const text = fs.readFileSync(h.historyFile(clone), "utf-8");
+    for (const secret of ["feature-private-name", "release-private-tag", "file://", "origin", path.dirname(clone)]) expect(text).not.toContain(secret);
+    expect(text).not.toMatch(/[0-9a-f]{40}/);
+  }, 180_000);
 
   it("keeps health comparable across ordinary commits, a new local branch and a push of the same refs", async () => {
     const clone = narrowClone();
@@ -126,117 +256,57 @@ describe("comparability: git ref coverage (churn reads every ref)", () => {
     expect(comparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
     expect(comparison.health.delta).not.toBeNull();
   }, 240_000);
-
-  it("stores only bucketed counts of refs: no branch names, tag names or remote locations", async () => {
-    const clone = narrowClone();
-    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
-    await h.ci(clone, ["--all"]);
-    const [entry] = z.array(z.object({ basis: z.object({ gitRefs: z.unknown() }) })).parse(h.rawEntries(clone));
-    expect(must(entry).basis.gitRefs).toEqual({ remoteBranches: "many", tags: "some" });
-    const text = fs.readFileSync(h.historyFile(clone), "utf-8");
-    for (const secret of ["feature-private-name", "release-private-tag", "file://", "origin", path.dirname(clone)]) expect(text).not.toContain(secret);
-  }, 180_000);
-
-  it("reports health as unknown, not changed, when an entry could not read its refs", async () => {
-    const clone = narrowClone();
-    await h.ci(clone, ["--all"]);
-    await h.ci(clone, ["--all"]);
-    h.rewriteEntries(clone, (entries) => {
-      setPath(entries[0], ["basis", "gitRefs"], null);
-    });
-    const comparison = await latestComparison(clone);
-    expect(comparison.metrics.health.status).toBe("unknown");
-    expect(comparison.metrics.health.reasons).toEqual(["previous entry could not read its git refs"]);
-    expect(comparison.health.delta).toBeNull();
-    expect(comparison.metrics.findings.status).toBe("comparable");
-  }, 240_000);
-
-  it("treats an entry from before ref coverage was recorded as unknown, never as a change", async () => {
-    const clone = narrowClone();
-    await h.ci(clone, ["--all"]);
-    await h.ci(clone, ["--all"]);
-    h.rewriteEntries(clone, (entries) => {
-      setPath(entries[0], ["basis", "gitRefs"], undefined);
-    });
-    expect(JSON.stringify(h.rawEntries(clone)[0])).not.toContain("gitRefs");
-    const comparison = await latestComparison(clone);
-    expect(comparison.metrics.health.status).toBe("unknown");
-    expect(comparison.metrics.health.reasons).toEqual(["previous entry could not read its git refs"]);
-  }, 240_000);
 });
 
 describe("comparability: commits outside HEAD (churn reads git log --all)", () => {
-  const GIT_FILES = { ...FILES, ".gitignore": ".codebase-intelligence/\n" };
-  const OFF_HEAD_REASON = "commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
-  const digestsOf = (dir: string): Array<string | null> =>
-    z
-      .array(z.object({ basis: z.object({ offHead: z.string().nullish() }) }))
-      .parse(h.rawEntries(dir))
-      .map((entry) => entry.basis.offHead ?? null);
-
-  function repo(): string {
-    const dir = h.project(GIT_FILES, COMMENTS_ONLY);
-    h.initGit(dir);
-    return dir;
-  }
-
-  /** A clone with full remote-tracking refs, and the origin it came from. */
-  function fullClone(): { origin: string; clone: string } {
-    const origin = repo();
-    const clone = path.join(h.project({}), "clone");
-    h.git(path.dirname(clone), ["clone", "-q", `file://${origin}`, clone]);
-    return { origin, clone };
-  }
-
-  function work(dir: string, rounds: number, label: string): void {
-    for (let round = 0; round < rounds; round++) {
-      h.write(dir, "src/a.ts", `export const a = ${String(round + 2)};\n// one\n// two\n// ${label}\n`);
-      h.commit(dir, `${label} ${String(round)}`);
-    }
-  }
-
-  function expectNotComparable(comparison: NonNullable<Awaited<ReturnType<typeof h.history>>["comparison"]>): void {
-    expect(comparison.metrics.health).toEqual({ status: "not-comparable", reasons: [OFF_HEAD_REASON] });
-    expect(comparison.health.delta).toBeNull();
-    expect(comparison.verdicts.health.status).toBe("not-comparable");
-    expect(comparison.metrics.findings.status).toBe("comparable");
-  }
-
-  it("makes health not comparable when a local branch the checkout is not on gained commits", async () => {
+  it("makes health not comparable when a local branch the checkout is not on gained TypeScript commits", async () => {
     const dir = repo();
     await h.ci(dir, ["--all"]);
     h.git(dir, ["checkout", "-q", "-b", "side-private-branch"]);
     work(dir, 6, "side");
     h.git(dir, ["checkout", "-q", "main"]);
     await h.ci(dir, ["--all"]);
-    const comparison = await latestComparison(dir);
-    expectNotComparable(comparison);
+    expectChurnMoved(await latestComparison(dir));
     const [before, after] = digestsOf(dir);
-    expect(before).toMatch(/^[0-9a-f]{16}$/);
-    expect(after).toMatch(/^[0-9a-f]{16}$/);
+    expect(before).toMatch(OFF_HEAD_DIGEST);
+    expect(after).toMatch(OFF_HEAD_DIGEST);
     expect(after).not.toBe(before);
   }, 240_000);
 
-  it("makes health not comparable when a fetch advances a remote branch the bucket count does not show", async () => {
+  it("makes health not comparable when a fetch advances a remote branch with TypeScript commits", async () => {
     const { origin, clone } = fullClone();
     await h.ci(clone, ["--all"]);
     work(origin, 6, "upstream");
     h.git(clone, ["fetch", "-q", "origin"]);
     await h.ci(clone, ["--all"]);
-    const comparison = await latestComparison(clone);
-    expectNotComparable(comparison);
-    const [first, second] = z.array(z.object({ basis: z.object({ gitRefs: z.unknown() }) })).parse(h.rawEntries(clone));
-    expect(must(first).basis.gitRefs).toEqual(must(second).basis.gitRefs);
+    expectChurnMoved(await latestComparison(clone));
+    const entries = z.array(z.object({ basis: z.record(z.string(), z.unknown()) })).parse(h.rawEntries(clone));
+    for (const entry of entries) expect(entry.basis).not.toHaveProperty("gitRefs");
   }, 240_000);
 
-  it("makes health not comparable when a stash appears", async () => {
+  it("makes health not comparable when a stash holds a staged TypeScript change, which churn reads", async () => {
     const dir = repo();
     await h.ci(dir, ["--all"]);
     h.write(dir, "src/a.ts", "export const a = 9;\n// one\n// two\n// unfinished\n");
+    h.git(dir, ["add", "src/a.ts"]);
     h.git(dir, ["stash", "push", "-q"]);
     expect(h.git(dir, ["stash", "list"]).trim()).not.toBe("");
     await h.ci(dir, ["--all"]);
-    expectNotComparable(await latestComparison(dir));
+    expectChurnMoved(await latestComparison(dir));
+  }, 240_000);
+
+  it("keeps a fast-forward merge of a side branch conservatively not comparable, because the commits moved under HEAD", async () => {
+    const dir = repo();
+    h.git(dir, ["checkout", "-q", "-b", "side"]);
+    work(dir, 3, "side");
+    h.git(dir, ["checkout", "-q", "main"]);
+    await h.ci(dir, ["--all"]);
+    h.git(dir, ["merge", "-q", "--ff-only", "side"]);
+    await h.ci(dir, ["--all"]);
+    const comparison = await latestComparison(dir);
+    expect(comparison.metrics.health).toEqual({ status: "not-comparable", reasons: [OFF_HEAD_REASON] });
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.metrics.findings.status).toBe("comparable");
   }, 240_000);
 
   it("keeps health comparable across ordinary HEAD progress, with and without remote-tracking refs", async () => {
@@ -292,6 +362,23 @@ describe("comparability: commits outside HEAD (churn reads git log --all)", () =
     expect(comparison.health.delta).toBeNull();
     expect(comparison.metrics.findings.status).toBe("comparable");
   }, 240_000);
+
+  it("reads an entry from the previous version (ref buckets and an unversioned digest) as unknown once, never as a change", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    await h.ci(dir, ["--all"]);
+    h.rewriteEntries(dir, (entries) => {
+      setPath(entries[0], ["basis", "offHead"], "0123456789abcdef");
+      setPath(entries[0], ["basis", "gitRefs"], { remoteBranches: "one", tags: "none" });
+    });
+    const comparison = await latestComparison(dir);
+    expect(comparison.metrics.health).toEqual({ status: "unknown", reasons: ["previous entry has no digest of the commits outside HEAD"] });
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.metrics.findings.status).toBe("comparable");
+
+    await h.ci(dir, ["--all"]);
+    expectUnchanged(await latestComparison(dir));
+  }, 300_000);
 
   it("stores only a digest: no branch names and no commit ids in the file or in either output", async () => {
     const dir = repo();
@@ -360,7 +447,8 @@ describe("comparability: tool version, analysis mode and missing evidence", () =
     const version = await latestComparison(dir);
     expect(version.metrics.health.reasons.join(" ")).toContain("tool version changed (0.0.1-older ->");
     expect(version.metrics.findings.status).toBe("not-comparable");
-    expect(version.metrics.gates.status).toBe("comparable");
+    expect(version.metrics.gates.status).toBe("not-comparable");
+    expect(version.metrics.gates.reasons.join(" ")).toContain("tool version changed (0.0.1-older ->");
 
     h.rewriteEntries(dir, (entries) => {
       setPath(entries[0], ["basis", "toolVersion"], toolVersion);
@@ -369,6 +457,7 @@ describe("comparability: tool version, analysis mode and missing evidence", () =
     const mode = await latestComparison(dir);
     expect(mode.metrics.health.reasons).toEqual(["analysis mode changed (ast-only -> full-program)"]);
     expect(mode.metrics.findings.status).toBe("not-comparable");
+    expect(mode.metrics.gates).toEqual({ status: "not-comparable", reasons: ["analysis mode changed (ast-only -> full-program)"] });
   }, 180_000);
 });
 
@@ -387,9 +476,31 @@ describe("comparability: config, baseline and gate overrides", () => {
     expect(changed.metrics.findings.reasons).toHaveLength(1);
     expect(changed.metrics.findings.reasons[0]).toContain("rule config changed");
     expect(changed.metrics.health.status).toBe("comparable");
-    expect(changed.metrics.gates.status).toBe("comparable");
+    expect(changed.metrics.gates.status).toBe("not-comparable");
+    expect(changed.metrics.gates.reasons).toEqual(changed.metrics.findings.reasons);
     expect(changed.verdicts.check).toMatchObject({ previous: "warn", current: "fail", changed: true, status: "not-comparable" });
   }, 240_000);
+
+  it("makes gates not comparable, with the reason, when the effective scope or the analysis config changes, and keeps health comparable", async () => {
+    const dir = h.project(FILES, COMMENTS_ONLY);
+    h.initGit(dir);
+    await h.ci(dir, ["--all"]);
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    const scope = await latestComparison(dir);
+    expect(scope.metrics.gates.status).toBe("not-comparable");
+    expect(scope.metrics.gates.reasons.join(" ")).toContain("scope changed (all -> new-only(HEAD))");
+    expect(scope.metrics.health.status).toBe("comparable");
+
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    expect((await latestComparison(dir)).metrics.gates).toEqual({ status: "comparable", reasons: [] });
+
+    h.write(dir, "codebase-intelligence.json", JSON.stringify({ ...rulesConfig({ "no-comments": "warn" }), exclude: ["src/b.ts"] }));
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    const analysis = await latestComparison(dir);
+    expect(analysis.metrics.gates.status).toBe("not-comparable");
+    expect(analysis.metrics.gates.reasons.join(" ")).toContain("analysis config");
+    expect(analysis.metrics.health.status).toBe("not-comparable");
+  }, 300_000);
 
   it("makes findings not comparable, not health, when a baseline is introduced", async () => {
     const dir = h.project(FILES, COMMENTS_ONLY);
@@ -400,6 +511,8 @@ describe("comparability: config, baseline and gate overrides", () => {
     const comparison = await latestComparison(dir);
     expect(comparison.metrics.findings.status).toBe("not-comparable");
     expect(comparison.metrics.findings.reasons.join(" ")).toContain("baseline changed (null ->");
+    expect(comparison.metrics.gates.status).toBe("not-comparable");
+    expect(comparison.metrics.gates.reasons.join(" ")).toContain("baseline changed (null ->");
     expect(comparison.metrics.health.status).toBe("comparable");
     expect(comparison.verdicts.check.status).toBe("not-comparable");
     expect(comparison.verdicts.overall.status).toBe("not-comparable");
@@ -445,7 +558,7 @@ describe("comparability: config, baseline and gate overrides", () => {
     h.write(dir, "baseline.json", JSON.stringify(fingerprints));
     await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
 
-    const loaded = loadCodebaseGraph({ targetPath: dir, force: true, persist: false, cliVersion: "test" });
+    const loaded = loadCodebaseGraph({ targetPath: dir, force: true, persist: false, cliVersion: "test", verifyGitBasis: true });
     const recording = createHistoryRecording();
     const options = { baseline: "baseline.json", newOnly: false, observe: recording.observe };
     const result = runCi(loaded.graph, dir, options);

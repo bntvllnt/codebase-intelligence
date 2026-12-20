@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { gitRefsSchema } from "../persistence/git-basis.js";
+import { gitProblemSchema, offHeadDigestSchema } from "../persistence/git-basis.js";
 import type { FindingHistoryEntry, FindingHistoryEntryV2 } from "../types/index.js";
-import { refId } from "./identity.js";
+import { legacyRefId } from "./refs.js";
 
 const verdictSchema = z.enum(["pass", "warn", "fail"]);
 const binaryVerdictSchema = z.enum(["pass", "fail"]);
@@ -25,8 +25,13 @@ const legacyFields = {
 
 const legacyEntrySchema: z.ZodType<FindingHistoryEntry> = z.object(legacyFields);
 
-/** A hashed ref. A plaintext name from an earlier entry is hashed on read, so it never reaches a comparison or output. */
-const refIdSchema = z.union([z.object({ kind: z.enum(["sha", "ref"]), hash: z.string() }), z.string().transform((name) => refId(name))]);
+/** A stored scope selector. A plaintext name from an earlier entry is hashed on read, so it never reaches a comparison or output. */
+const refIdSchema = z.union([
+  z.object({ kind: z.literal("default") }),
+  z.object({ kind: z.literal("relative"), form: z.string() }),
+  z.object({ kind: z.enum(["commit", "ref", "sha"]), hash: z.string() }),
+  z.string().transform((name) => legacyRefId(name)),
+]);
 
 const basisSchema = z.object({
   toolVersion: z.string(),
@@ -35,8 +40,8 @@ const basisSchema = z.object({
   config: z.object({ analysis: z.string(), rules: z.string() }),
   baseline: z.object({ hash: z.string().nullable(), ignored: z.number() }),
   git: z.enum(["non-git", "shallow", "full"]),
-  gitRefs: gitRefsSchema.nullable().default(null),
-  offHead: z.string().nullable().default(null),
+  offHead: offHeadDigestSchema,
+  gitProblem: gitProblemSchema,
   scope: z.object({
     gate: z.enum(["all", "new-only"]),
     base: refIdSchema.nullable(),

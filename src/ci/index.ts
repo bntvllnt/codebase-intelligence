@@ -17,6 +17,9 @@ import {
 } from "../rules/format.js";
 import { computeWorkspaces, type WorkspacesResult } from "../workspaces/index.js";
 
+/** The base a `new-only` run compares against when none is given. Public, so history can record it without hashing it. */
+export const DEFAULT_CI_BASE = "origin/main";
+
 export type CiFormat = OutputFormat;
 export type CiExitCode = 0 | 1;
 
@@ -106,7 +109,7 @@ function ciSummary(verdict: CiResult["verdict"], gates: readonly CiGate[], check
  * Numeric options must already be validated; a non-finite maxNew fails its gate.
  */
 export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions = {}): CiResult {
-  const base = options.base ?? "origin/main";
+  const base = options.base ?? DEFAULT_CI_BASE;
   const newOnly = options.newOnly !== false;
   const { baselineIgnored = 0, ...check } = runCheck(graph, rootDir, {
     configPath: options.configPath,

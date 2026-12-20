@@ -72,6 +72,27 @@ export function must<T>(value: T | null | undefined, what = "value"): T {
   return value;
 }
 
+/**
+ * A `git` that sits first on the CLI's PATH, logs every call it receives and hands it to the real git.
+ * `failChurn` makes the churn read (`git log --all`, not the digest's `--not HEAD` variant) exit 128;
+ * `raceCommit` points a new branch (`raced-private-branch`) at that commit just before the churn read, as a concurrent fetch would.
+ */
+interface GitShim {
+  env: (options?: { failChurn?: boolean; raceCommit?: string }) => NodeJS.ProcessEnv;
+  /** Every git call the CLI made since the last `clear`, as argument lists. */
+  calls: () => string[][];
+  clear: () => void;
+}
+
+const SHIM_SCRIPT = `#!/bin/sh
+printf '%s\\n' "$*" >> "$CBI_GIT_LOG"
+if [ "$1" = log ] && [ "$2" = --all ] && [ "$3" != --not ]; then
+  [ -n "$CBI_GIT_FAIL_CHURN" ] && exit 128
+  [ -n "$CBI_GIT_RACE_COMMIT" ] && "$CBI_REAL_GIT" update-ref refs/heads/raced-private-branch "$CBI_GIT_RACE_COMMIT"
+fi
+exec "$CBI_REAL_GIT" "$@"
+`;
+
 interface HistoryHarness {
   home: string;
   setup: () => void;
@@ -81,8 +102,9 @@ interface HistoryHarness {
   git: (dir: string, args: readonly string[]) => string;
   initGit: (dir: string) => void;
   commit: (dir: string, message: string) => void;
-  cli: (args: readonly string[], cwd?: string) => Promise<RunResult>;
-  ci: (dir: string, flags?: readonly string[]) => Promise<RunResult>;
+  gitShim: () => GitShim;
+  cli: (args: readonly string[], cwd?: string, extraEnv?: NodeJS.ProcessEnv) => Promise<RunResult>;
+  ci: (dir: string, flags?: readonly string[], extraEnv?: NodeJS.ProcessEnv) => Promise<RunResult>;
   history: (dir: string) => Promise<FindingHistoryResult>;
   historyText: (dir: string) => Promise<string>;
   rawEntries: (dir: string) => unknown[];
@@ -111,9 +133,9 @@ export function createHistoryHarness(prefix: string): HistoryHarness {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-  const cli = async (args: readonly string[], cwd = repoRoot): Promise<RunResult> => {
+  const cli = async (args: readonly string[], cwd = repoRoot, extraEnv: NodeJS.ProcessEnv = {}): Promise<RunResult> => {
     try {
-      const { stdout, stderr } = await pexec("node", [cliPath, ...args], { cwd, env: env(), encoding: "utf-8", maxBuffer: 20 * 1024 * 1024 });
+      const { stdout, stderr } = await pexec("node", [cliPath, ...args], { cwd, env: { ...env(), ...extraEnv }, encoding: "utf-8", maxBuffer: 20 * 1024 * 1024 });
       return { status: 0, stdout, stderr };
     } catch (error) {
       const failure = failureSchema.parse(error);
@@ -155,8 +177,34 @@ export function createHistoryHarness(prefix: string): HistoryHarness {
       git(dir, ["add", "."]);
       git(dir, ["commit", "-q", "-m", message]);
     },
+    gitShim: () => {
+      const shimDir = path.join(home, "git-shim");
+      const log = path.join(shimDir, "calls.log");
+      fs.mkdirSync(shimDir, { recursive: true });
+      fs.writeFileSync(path.join(shimDir, "git"), SHIM_SCRIPT, { mode: 0o755 });
+      fs.writeFileSync(log, "");
+      const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+      return {
+        env: (options = {}) => ({
+          PATH: `${shimDir}${path.delimiter}${process.env.PATH ?? ""}`,
+          CBI_REAL_GIT: realGit,
+          CBI_GIT_LOG: log,
+          ...(options.failChurn === true ? { CBI_GIT_FAIL_CHURN: "1" } : {}),
+          ...(options.raceCommit === undefined ? {} : { CBI_GIT_RACE_COMMIT: options.raceCommit }),
+        }),
+        calls: () =>
+          fs
+            .readFileSync(log, "utf-8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => line.split(" ")),
+        clear: () => {
+          fs.writeFileSync(log, "");
+        },
+      };
+    },
     cli,
-    ci: (dir, flags = []) => cli(["ci", dir, "--history", "--force", "--json", ...flags]),
+    ci: (dir, flags = [], extraEnv = {}) => cli(["ci", dir, "--history", "--force", "--json", ...flags], repoRoot, extraEnv),
     history: async (dir) => {
       const result = await cli(["history", dir, "--json"]);
       return historyResultSchema.parse(JSON.parse(result.stdout));

@@ -13,7 +13,26 @@ const LOCK_UNREADABLE_MS = 10_000;
 const TEMP_STALE_MS = 60_000;
 const WRITE_CHUNK_BYTES = 1 << 20;
 const MAX_COMMIT_ATTEMPTS = 5;
-const LOCAL_HOST = shortHash(os.hostname(), 12);
+
+/**
+ * The pid namespace of this process on Linux, where one pid can name different processes in different
+ * namespaces (containers sharing a host name or a volume). Empty where the OS does not expose it.
+ */
+function pidNamespace(): string {
+  try {
+    return fs.readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return "";
+  }
+}
+
+/** Who may check a lock holder's pid: the same host name and, where the OS exposes it, the same pid namespace. */
+function localHostId(): string {
+  const namespace = pidNamespace();
+  return shortHash(namespace === "" ? os.hostname() : `${os.hostname()}\0${namespace}`, 12);
+}
+
+const LOCAL_HOST = localHostId();
 
 const lockInfoSchema = z.object({
   token: z.string().min(1),
@@ -51,31 +70,58 @@ export function historyFilePath(rootDir: string): string {
 
 const HISTORY_KEY = /^[0-9a-f]{64}$/;
 
+/** The secret that keys the hashes of named refs, and whether this call had to make it. */
+interface HistoryKey {
+  key: string;
+  /** Why a new key was made: none existed, or the file held something that is not a key. Null when the key was already there. */
+  created: "missing" | "corrupt" | null;
+}
+
+/** A key on disk, or why there is none. Anything but "no such file" and a valid key is a corrupt key. */
+function readKeyFile(keyFile: string): { key: string } | { problem: "missing" | "corrupt" } {
+  try {
+    const key = fs.readFileSync(keyFile, "utf-8").trim();
+    return HISTORY_KEY.test(key) ? { key } : { problem: "corrupt" };
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return { problem: "missing" };
+    if (errorCode(error) === "EISDIR") return { problem: "corrupt" };
+    throw error;
+  }
+}
+
 /**
- * The secret that keys the hashes of ref names in `file`'s entries. It is a random value stored beside the
- * history file and never in it, so a copy of the history alone cannot be used to guess a branch name. It is
- * created on first use (written whole, then renamed into place). Losing it only makes older entries
- * compare as a changed scope, never wrongly equal.
+ * The secret that keys the hashes of named refs in `file`'s entries. It is a random value stored beside the
+ * history file and never in it, so a copy of the history alone cannot be used to guess a branch name. Only a
+ * scope that names a branch or tag needs it: the default base, `HEAD~N` and commit ids are recorded without it.
+ *
+ * A missing key is created atomically: the complete key is written to a private temp file and linked into
+ * place, which fails if another run linked one first, and that run's key is the one used. A file that holds
+ * something other than a key is replaced by rename, and reported as `created: "corrupt"`, never silently.
+ * Losing or replacing the key only makes earlier named-ref scopes compare as changed, never wrongly equal.
  */
-export function readHistoryKey(file: string): string {
+export function loadHistoryKey(file: string): HistoryKey {
   const keyFile = `${file}.key`;
-  const read = (): string | null => {
-    try {
-      const key = fs.readFileSync(keyFile, "utf-8").trim();
-      return HISTORY_KEY.test(key) ? key : null;
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") return null;
-      throw error;
-    }
-  };
-  const existing = read();
-  if (existing !== null) return existing;
+  const found = readKeyFile(keyFile);
+  if ("key" in found) return { key: found.key, created: null };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const key = randomBytes(32).toString("hex");
   const temp = `${keyFile}.${String(process.pid)}.${randomBytes(4).toString("hex")}.tmp`;
   fs.writeFileSync(temp, key, { flag: "wx", mode: 0o600 });
-  fs.renameSync(temp, keyFile);
-  return read() ?? key;
+  try {
+    if (found.problem === "missing") {
+      try {
+        fs.linkSync(temp, keyFile);
+        return { key, created: "missing" };
+      } catch (error) {
+        const winner = errorCode(error) === "EEXIST" ? readKeyFile(keyFile) : null;
+        if (winner !== null && "key" in winner) return { key: winner.key, created: null };
+      }
+    }
+    fs.renameSync(temp, keyFile);
+    return { key, created: found.problem };
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -319,17 +365,6 @@ function writeTemp(file: string, data: string, onChunk: () => void): string {
       fs.closeSync(fd);
     }
     return temp;
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
-}
-
-/** Write `data` to a temp file in the same directory, flush it, then rename over `file`. */
-export function writeFileAtomic(file: string, data: string): void {
-  const temp = writeTemp(file, data, () => undefined);
-  try {
-    fs.renameSync(temp, file);
   } catch (error) {
     fs.rmSync(temp, { force: true });
     throw error;

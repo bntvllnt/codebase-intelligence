@@ -6,7 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { appendHistoryItem, readHistoryFile, reclaimLock, withHistoryLock, writeFileAtomic } from "../src/history/store.js";
+import { shortHash } from "../src/history/identity.js";
+import { appendHistoryItem, readHistoryFile, reclaimLock, withHistoryLock } from "../src/history/store.js";
 
 const pexec = promisify(execFile);
 
@@ -133,22 +134,20 @@ async function startSlowWriter(dir: string, file: string, tag: string): Promise<
 }
 
 describe("history store: atomic writes", () => {
-  it("replaces the file in one step and leaves no temp file", () => {
+  it("replaces the file in one step and leaves no temp file or lock behind", () => {
     const dir = freshDir("atomic");
     const file = path.join(dir, "history.json");
-    writeFileAtomic(file, "[1]\n");
-    writeFileAtomic(file, "[1,2]\n");
+    appendHistoryItem(file, 1);
+    appendHistoryItem(file, 2);
     expect(fs.readFileSync(file, "utf-8")).toBe("[1,2]\n");
     expect(fs.readdirSync(dir)).toEqual(["history.json"]);
   });
 
-  it("leaves the target and the directory untouched when the final rename fails", () => {
+  it("leaves the target and the directory untouched when the final step fails", () => {
     const dir = freshDir("rename-fails");
     const target = path.join(dir, "history.json");
     fs.mkdirSync(path.join(target, "keep"), { recursive: true });
-    expect(() => {
-      writeFileAtomic(target, "[1]\n");
-    }).toThrow();
+    expect(() => appendHistoryItem(target, 1)).toThrow();
     expect(fs.readdirSync(dir)).toEqual(["history.json"]);
     expect(fs.readdirSync(target)).toEqual(["keep"]);
   });
@@ -364,6 +363,25 @@ describe("history store: concurrent writers", () => {
       expect(tagsOf(file)).toEqual(["y"]);
       expect(leftovers(dir)).toEqual([]);
     }
+  });
+
+  it("does not trust a pid from a lock that names only the host, because another pid namespace can reuse it", () => {
+    const namespaced = fs.existsSync("/proc/self/ns/pid");
+    const dir = freshDir("lock-host-only");
+    const file = path.join(dir, "history.json");
+    const lock = `${file}.lock`;
+    fs.writeFileSync(lock, JSON.stringify({ token: "t", pid: process.pid, host: shortHash(os.hostname(), 12) }));
+
+    const message = failure(() => appendHistoryItem(file, { tag: "x", i: 0 }, { lockTimeoutMs: 300 }));
+    expect(message).toContain(namespaced ? "another host" : `held by pid ${String(process.pid)} (running`);
+    expect(fs.existsSync(lock)).toBe(true);
+    if (!namespaced) return;
+
+    const old = new Date(Date.now() - 660_000);
+    fs.utimesSync(lock, old, old);
+    appendHistoryItem(file, { tag: "y", i: 0 }, { lockTimeoutMs: 2000 });
+    expect(tagsOf(file)).toEqual(["y"]);
+    expect(leftovers(dir)).toEqual([]);
   });
 
   it("never takes the lock of a running holder however long its heartbeat has been silent, and leaves that lock as it was", async () => {

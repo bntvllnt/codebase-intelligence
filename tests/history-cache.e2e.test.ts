@@ -78,7 +78,7 @@ describe("history on a cached index: the score is tied to the refs the index was
     expect(staleComparison.health.delta).toBe(0);
 
     const warm = scenario();
-    await run(warm, ["--force"]);
+    await run(warm, ["--history", "--force"]);
     const reused = await run(warm, ["--history"]);
     expect(reused.stderr).toContain(CACHE_HIT);
     expect(reused.stderr).not.toContain(REINDEXING);
@@ -86,6 +86,48 @@ describe("history on a cached index: the score is tied to the refs the index was
     const warmComparison = await latestComparison(warm);
     expect(warmComparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
     expect(warmComparison.health.delta).toBe(0);
+  }, 300_000);
+
+  it("re-indexes once an index primed by a command without --history, because it recorded no git state, then reuses what that run recorded", async () => {
+    const primed = scenario();
+    await run(primed, ["--force"]);
+    expect(JSON.parse(fs.readFileSync(metaFile(primed), "utf-8"))).not.toHaveProperty("gitBasis");
+    const first = await run(primed, ["--history"]);
+    expect(first.stderr).toContain(REINDEXING);
+    expect(JSON.parse(fs.readFileSync(metaFile(primed), "utf-8"))).toHaveProperty("gitBasis");
+    const second = await run(primed, ["--history"]);
+    expect(second.stderr).toContain(CACHE_HIT);
+    expect(second.stderr).not.toContain(REINDEXING);
+    const comparison = await latestComparison(primed);
+    expect(comparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(comparison.health.delta).toBe(0);
+  }, 300_000);
+
+  it("keeps the index when a fetch only adds branches and tags that point at commits HEAD reaches, and drops it for a real TypeScript commit", async () => {
+    const origin = h.project(FILES, COMMENTS_ONLY);
+    h.initGit(origin);
+    h.git(origin, ["branch", "alias-private-branch"]);
+    h.git(origin, ["tag", "first-private-tag"]);
+    const clone = path.join(h.project({}), "clone");
+    h.git(path.dirname(clone), ["clone", "-q", "--single-branch", "--no-tags", `file://${origin}`, clone]);
+    await run(clone, ["--history", "--force"]);
+
+    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "--tags"]);
+    expect(h.git(clone, ["branch", "-r"])).toContain("origin/alias-private-branch");
+    const warm = await run(clone, ["--history"]);
+    expect(warm.stderr).toContain(CACHE_HIT);
+    expect(warm.stderr).not.toContain(REINDEXING);
+    const aliasOnly = await latestComparison(clone);
+    expect(aliasOnly.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(aliasOnly.health.delta).toBe(0);
+
+    h.git(origin, ["checkout", "-q", "alias-private-branch"]);
+    h.write(origin, "src/a.ts", "export const a = 2;\n// one\n// real work\n");
+    h.commit(origin, "real work");
+    h.git(clone, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
+    const real = await run(clone, ["--history"]);
+    expect(real.stderr).toContain(REINDEXING);
+    expect((await latestComparison(clone)).metrics.health.status).toBe("not-comparable");
   }, 300_000);
 
   it("keeps a warm run with unchanged refs on the cache and comparable", async () => {
@@ -99,7 +141,7 @@ describe("history on a cached index: the score is tied to the refs the index was
     expect(comparison.health.delta).toBe(0);
   }, 240_000);
 
-  it("re-indexes an index that did not record its git refs, and records them", async () => {
+  it("re-indexes an index that did not record its git state, and records it", async () => {
     const clone = scenario();
     await run(clone, ["--history", "--force"]);
     const meta: Record<string, unknown> = JSON.parse(fs.readFileSync(metaFile(clone), "utf-8"));
@@ -126,13 +168,14 @@ describe("history on a cached index: the score is tied to the refs the index was
     expect(fs.readFileSync(metaFile(clone), "utf-8")).toBe(before);
   }, 240_000);
 
-  it("records the git state in the index as bucketed counts and a digest, never a branch name or a commit id", async () => {
+  it("records the git state in the index as a shape and a versioned digest, never a branch name or a commit id", async () => {
     const clone = scenario();
     fetchExtra(clone);
     await run(clone, ["--history", "--force"]);
     const meta: Record<string, unknown> = JSON.parse(fs.readFileSync(metaFile(clone), "utf-8"));
     const recorded = JSON.stringify(meta["gitBasis"]);
-    expect(recorded).toMatch(/"offHead":"[0-9a-f]{16}"/);
+    expect(recorded).toMatch(/"offHead":"v1:[0-9a-f]{16}"/);
+    expect(recorded).not.toContain("gitRefs");
     expect(recorded).not.toContain(EXTRA_BRANCH);
     expect(recorded).not.toContain("main");
     expect(recorded).not.toMatch(/[0-9a-f]{40}/);
