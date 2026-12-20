@@ -213,7 +213,8 @@ directories agents scan, in the repo (project scope, the default) or in your hom
 folders in your home directory, which this command does not manage; install the skill for them
 with the `skills` CLI (below) or in project scope. Outside a Git repository the directory you
 pass as `[path]` (default: the current one) is the project root; the CLI never falls back to
-your home directory unless you pass `--scope user`.
+your home directory unless you pass `--scope user`. A Git repository rooted at your home
+directory (a dotfiles repo) does not count as the project.
 
 ```bash
 codebase-intelligence skills status              # missing / current / outdated / customized / symlink / blocked

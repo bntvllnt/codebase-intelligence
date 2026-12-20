@@ -420,6 +420,8 @@ codebase-intelligence skills <status|install|upgrade> [path] [--scope project|us
 `--scope` defaults to `project`, always. The project root is the git repository containing `[path]`
 (default: the current directory); outside a repository, `[path]` itself is the root, so an
 explicit non-git directory is written to and reported as that directory, never as your home.
+A repository rooted at your home directory (a dotfiles repo) does not count as the project, so
+a directory under it with no repository of its own is its own root, and `doctor` agrees.
 `--scope user` targets the home directory and only the two paths above. Cursor, Gemini CLI and
 Copilot use other user folders that this command does not manage; install there with
 `npx skills add -g`. A missing `[path]` exits `2`.

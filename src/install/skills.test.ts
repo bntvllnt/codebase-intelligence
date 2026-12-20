@@ -142,6 +142,28 @@ describe("guards and repo discovery", () => {
     }
   });
 
+  it("does not count the home directory as a repository when told which one it is", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-home-repo-"));
+    try {
+      const home = path.join(base, "home");
+      fs.mkdirSync(path.join(home, ".git"), { recursive: true });
+      fs.mkdirSync(path.join(home, "work", "proj", "src"), { recursive: true });
+      fs.mkdirSync(path.join(home, "work", "repo", ".git"), { recursive: true });
+      const proj = path.join(home, "work", "proj", "src");
+
+      expect(findRepoRoot(proj)).toBe(home);
+      expect(findRepoRoot(proj, home)).toBeNull();
+      expect(findRepoRoot(home, home)).toBeNull();
+      expect(findRepoRoot(path.join(home, "work", "repo"), home)).toBe(path.join(home, "work", "repo"));
+
+      const homeLink = path.join(base, "home-link");
+      fs.symlinkSync(home, homeLink, "dir");
+      expect(findRepoRoot(proj, homeLink)).toBeNull();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("never reads the home directory itself: callers inject the base", () => {
     const source = fs.readFileSync(path.join(here, "skills.ts"), "utf-8");
     expect(source).not.toMatch(/homedir|process\.env|from "os"/);

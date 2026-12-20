@@ -314,6 +314,46 @@ describe("skills safety (e2e)", () => {
     });
   });
 
+  describe("a git repository in the home directory (a dotfiles repo)", () => {
+    let proj: string;
+    beforeEach(() => {
+      execFileSync("git", ["init", "-q", home]);
+      proj = path.join(home, "work", "proj");
+      fs.mkdirSync(proj, { recursive: true });
+    });
+
+    it("is not the project root: the given directory is, and nothing lands in the home directory", () => {
+      const { result, json } = runJson(["skills", "install", proj], outside, home);
+      expect(result.status).toBe(0);
+      expect(json).toMatchObject({ scope: "project", root: proj });
+      expect(fs.readFileSync(skillAt(proj, ".agents"), "utf-8")).toBe(shipped.content);
+      expect(fs.readFileSync(skillAt(proj, ".claude"), "utf-8")).toBe(shipped.content);
+      expect(fs.existsSync(path.join(home, ".agents"))).toBe(false);
+      expect(fs.existsSync(path.join(home, ".claude"))).toBe(false);
+    });
+
+    it("also holds for status, from inside the directory, and for a nested path", () => {
+      expect(runJson(["skills", "status"], proj, home).json.root).toBe(proj);
+      const nested = path.join(proj, "packages", "app");
+      fs.mkdirSync(nested, { recursive: true });
+      expect(runJson(["skills", "status", nested], outside, home).json.root).toBe(nested);
+    });
+
+    it("still finds a repository that sits below the home directory", () => {
+      const repo = path.join(home, "work", "repo");
+      fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+      execFileSync("git", ["init", "-q", repo]);
+      expect(runJson(["skills", "status", path.join(repo, "src")], outside, home).json.root).toBe(repo);
+    });
+
+    it("gives doctor the same project root, so its fix does not name the home directory", () => {
+      const res = run(["doctor", proj, "--json"], proj, home);
+      const check = (JSON.parse(res.stdout) as { checks: Array<{ id: string; fix?: string }> }).checks.find((c) => c.id === "agent.skill");
+      expect(check?.fix).toBeDefined();
+      expect(check?.fix).not.toContain(home);
+    });
+  });
+
   describe("recommended commands work exactly as printed", () => {
     const fixesOf = (...args: string[]): string[] => runJson(["skills", "status", ...args], project, home).json.fixes;
 

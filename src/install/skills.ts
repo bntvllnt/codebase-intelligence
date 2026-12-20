@@ -588,16 +588,29 @@ export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions):
   };
 }
 
+function isSameDirectory(a: string, b: string): boolean {
+  if (path.resolve(a) === path.resolve(b)) return true;
+  try {
+    return fs.realpathSync(a) === fs.realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Find the git repository containing `start`.
+ * Find the git repository containing `start`. A repository whose root is the
+ * home directory does not count: a dotfiles repo there is common, and treating
+ * it as the project would put the project skills into the home directory.
  *
  * @param start - Any path inside the repository.
+ * @param home - The home directory, injected by the caller. A repository rooted there is ignored.
  * @returns The repository root, or null when `start` is not inside one.
+ * @example findRepoRoot("/repo/src", "/home/me")
  */
-export function findRepoRoot(start: string): string | null {
+export function findRepoRoot(start: string, home?: string): string | null {
   let current = path.resolve(start);
   for (;;) {
-    if (fs.existsSync(path.join(current, ".git"))) return current;
+    if (fs.existsSync(path.join(current, ".git"))) return home !== undefined && isSameDirectory(current, home) ? null : current;
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;

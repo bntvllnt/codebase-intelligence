@@ -102,7 +102,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
   const docs = "docs/cli-reference.md#skills";
   try {
     const shipped = loadShippedSkill();
-    const scopes: Array<{ scope: SkillScope; base: string }> = [{ scope: "project", base: findRepoRoot(root) ?? root }];
+    const scopes: Array<{ scope: SkillScope; base: string }> = [{ scope: "project", base: findRepoRoot(root, env.homeDir) ?? root }];
     if (env.homeDir !== undefined) scopes.push({ scope: "user", base: env.homeDir });
 
     const reports = scopes.map(({ scope, base }) => {

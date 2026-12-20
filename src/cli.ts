@@ -1327,8 +1327,9 @@ function parseSkillAgents(values: readonly string[] | undefined): SkillAgentId[]
 
 /**
  * Project scope is the git repository containing `targetPath`, or `targetPath`
- * itself when it is not in one. It never falls back to the home directory:
- * user scope is only used when asked for.
+ * itself when it is not in one or the repository is rooted at the home
+ * directory. It never falls back to the home directory: user scope is only
+ * used when asked for.
  */
 function resolveSkillsBase(targetPath: string, scopeOption: string | undefined): { scope: SkillScope; base: string } {
   if (scopeOption !== undefined && !isSkillScope(scopeOption)) skillsUsageError("--scope must be project or user");
@@ -1336,7 +1337,7 @@ function resolveSkillsBase(targetPath: string, scopeOption: string | undefined):
   if (!fs.statSync(targetPath).isDirectory()) skillsUsageError(`Path is not a directory: ${targetPath}`);
 
   const scope: SkillScope = scopeOption !== undefined && isSkillScope(scopeOption) ? scopeOption : "project";
-  return scope === "user" ? { scope, base: os.homedir() } : { scope, base: findRepoRoot(targetPath) ?? targetPath };
+  return scope === "user" ? { scope, base: os.homedir() } : { scope, base: findRepoRoot(targetPath, os.homedir()) ?? targetPath };
 }
 
 function skillEntryNote(entry: SkillEntry): string {
