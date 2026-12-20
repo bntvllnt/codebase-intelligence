@@ -94,7 +94,7 @@ Find unused exports across the codebase.
 codebase-intelligence dead-exports <path> [--module <module>] [--limit <n>] [--json] [--force]
 ```
 
-**Output:** dead export count, files with unused exports, confidence, package-entrypoint evidence, summary.
+**Output:** dead export count and file count for the whole codebase, files with unused exports, confidence, package-entrypoint evidence, summary. `--limit <n>` caps the files shown (default 20); the summary then also says how many exports and files are shown, and `--json` reports `totalDeadExports`, `totalFiles` and `shownDeadExports`.
 
 ### opportunities
 
@@ -409,7 +409,8 @@ codebase-intelligence init [path] [--agents <list>] [--all] [--skill] [--gitigno
 | `--json` | All commands | Output stable JSON to stdout |
 | `--force` | All commands | Re-parse even if cached index matches HEAD |
 | `--metric <m>` | hotspots | Metric to rank by (default: coupling) |
-| `--limit <n>` | hotspots, search, dead-exports, opportunities, processes | Max results |
+| `--limit <n>` | hotspots, search, opportunities, processes | Max results |
+| `--limit <n>` | dead-exports | Max files (default: 20) |
 | `--mode <m>` | duplicates | Clone mode: strict, mild, weak |
 | `--min-tokens <n>` | duplicates | Minimum function body token count (default: 30) |
 | `--skip-local` | duplicates | Ignore families confined to one file |

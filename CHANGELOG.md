@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`dead-exports --limit` reports true totals.** With `--limit 1` the summary said
+  "117 unused exports across 1 files": the export count covered every file while
+  the file count covered only the files shown. The summary now gives both totals
+  and, when files are hidden, how many exports and files are shown. JSON and the
+  MCP `find_dead_exports` result add `totalFiles` and `shownDeadExports`. `--limit`
+  is now described as "Max files" in `dead-exports --help` and the MCP schema, and the
+  summary uses singular words for one export or one file.
 - **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
   `--min-score` takes a decimal number from 0 to 100, with an optional sign and
   fraction (`72.5`, `.5` and `+90` are accepted). `--max-new` takes digits only, so
@@ -62,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check gate's own verdict as if it were the overall one. `codeclimate` is a bare
   issue array with no verdict field; its exit code is the verdict. The first line
   of compact and text output is now `CI <VERDICT> [<gate> <VERDICT>, ...]: ...`.
+- **The `ci` JSON `summary` string now matches that first line.** For example
+  `CI PASS: 0 error(s), 6 warning(s) — WARN; health 75.34/0.` became
+  `CI PASS [check WARN, health PASS]: 0 error(s), 6 warning(s); health 75.34/0.`.
+  The summary is display text: agents and scripts should read the structured
+  `verdict` and `gates` fields instead of parsing it.
 - **`detect_changes` no-git errors no longer leak raw `git diff` usage output.**
   The command now suppresses git stderr and returns the structured
   `Git not available or not in a git repository` error with recovery steps.
