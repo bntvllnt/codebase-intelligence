@@ -62,8 +62,8 @@ export interface CiResult {
   };
 }
 
-/** Fingerprints a baseline file lists; empty when no baseline is given or the file is missing. */
-export function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
+/** Fingerprints a baseline file lists; empty when no baseline is given or the file is missing. Read once per run, by `runCi`. */
+function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
   if (!baselinePath) return new Set<string>();
   const resolved = path.resolve(rootDir, baselinePath);
   if (!fs.existsSync(resolved)) return new Set<string>();

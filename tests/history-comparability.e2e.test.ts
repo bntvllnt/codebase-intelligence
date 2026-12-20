@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { runCi } from "../src/ci/index.js";
+import { loadCodebaseGraph } from "../src/graph-loader/index.js";
+import { createHistoryRecording } from "../src/history/index.js";
 import { createHistoryHarness, must, ruleSettings, rulesConfig, setPath, TSCONFIG } from "./helpers/history.js";
 
 const h = createHistoryHarness("cbi-hist-cmp");
@@ -162,8 +165,153 @@ describe("comparability: git ref coverage (churn reads every ref)", () => {
   }, 240_000);
 });
 
+describe("comparability: commits outside HEAD (churn reads git log --all)", () => {
+  const GIT_FILES = { ...FILES, ".gitignore": ".codebase-intelligence/\n" };
+  const OFF_HEAD_REASON = "commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
+  const digestsOf = (dir: string): Array<string | null> =>
+    z
+      .array(z.object({ basis: z.object({ offHead: z.string().nullish() }) }))
+      .parse(h.rawEntries(dir))
+      .map((entry) => entry.basis.offHead ?? null);
+
+  function repo(): string {
+    const dir = h.project(GIT_FILES, COMMENTS_ONLY);
+    h.initGit(dir);
+    return dir;
+  }
+
+  /** A clone with full remote-tracking refs, and the origin it came from. */
+  function fullClone(): { origin: string; clone: string } {
+    const origin = repo();
+    const clone = path.join(h.project({}), "clone");
+    h.git(path.dirname(clone), ["clone", "-q", `file://${origin}`, clone]);
+    return { origin, clone };
+  }
+
+  function work(dir: string, rounds: number, label: string): void {
+    for (let round = 0; round < rounds; round++) {
+      h.write(dir, "src/a.ts", `export const a = ${String(round + 2)};\n// one\n// two\n// ${label}\n`);
+      h.commit(dir, `${label} ${String(round)}`);
+    }
+  }
+
+  function expectNotComparable(comparison: NonNullable<Awaited<ReturnType<typeof h.history>>["comparison"]>): void {
+    expect(comparison.metrics.health).toEqual({ status: "not-comparable", reasons: [OFF_HEAD_REASON] });
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.verdicts.health.status).toBe("not-comparable");
+    expect(comparison.metrics.findings.status).toBe("comparable");
+  }
+
+  it("makes health not comparable when a local branch the checkout is not on gained commits", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    h.git(dir, ["checkout", "-q", "-b", "side-private-branch"]);
+    work(dir, 6, "side");
+    h.git(dir, ["checkout", "-q", "main"]);
+    await h.ci(dir, ["--all"]);
+    const comparison = await latestComparison(dir);
+    expectNotComparable(comparison);
+    const [before, after] = digestsOf(dir);
+    expect(before).toMatch(/^[0-9a-f]{16}$/);
+    expect(after).toMatch(/^[0-9a-f]{16}$/);
+    expect(after).not.toBe(before);
+  }, 240_000);
+
+  it("makes health not comparable when a fetch advances a remote branch the bucket count does not show", async () => {
+    const { origin, clone } = fullClone();
+    await h.ci(clone, ["--all"]);
+    work(origin, 6, "upstream");
+    h.git(clone, ["fetch", "-q", "origin"]);
+    await h.ci(clone, ["--all"]);
+    const comparison = await latestComparison(clone);
+    expectNotComparable(comparison);
+    const [first, second] = z.array(z.object({ basis: z.object({ gitRefs: z.unknown() }) })).parse(h.rawEntries(clone));
+    expect(must(first).basis.gitRefs).toEqual(must(second).basis.gitRefs);
+  }, 240_000);
+
+  it("makes health not comparable when a stash appears", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    h.write(dir, "src/a.ts", "export const a = 9;\n// one\n// two\n// unfinished\n");
+    h.git(dir, ["stash", "push", "-q"]);
+    expect(h.git(dir, ["stash", "list"]).trim()).not.toBe("");
+    await h.ci(dir, ["--all"]);
+    expectNotComparable(await latestComparison(dir));
+  }, 240_000);
+
+  it("keeps health comparable across ordinary HEAD progress, with and without remote-tracking refs", async () => {
+    const plain = repo();
+    await h.ci(plain, ["--all"]);
+    work(plain, 3, "plain");
+    await h.ci(plain, ["--all"]);
+    const plainComparison = await latestComparison(plain);
+    expect(plainComparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(plainComparison.health.delta).not.toBeNull();
+    expect(new Set(digestsOf(plain)).size).toBe(1);
+
+    const { clone } = fullClone();
+    await h.ci(clone, ["--all"]);
+    work(clone, 3, "local");
+    await h.ci(clone, ["--all"]);
+    const cloneComparison = await latestComparison(clone);
+    expect(cloneComparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(cloneComparison.health.delta).not.toBeNull();
+    expect(new Set(digestsOf(clone)).size).toBe(1);
+  }, 300_000);
+
+  it("keeps health comparable for a non-Git directory and for an unchanged shallow clone", async () => {
+    const plain = h.project(FILES, COMMENTS_ONLY);
+    await h.ci(plain, ["--all"]);
+    await h.ci(plain, ["--all"]);
+    expect(digestsOf(plain)).toEqual([null, null]);
+    const plainComparison = await latestComparison(plain);
+    expect(plainComparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(plainComparison.health.delta).toBe(0);
+
+    const origin = repo();
+    work(origin, 2, "history");
+    const shallow = path.join(h.project({}), "clone");
+    h.git(path.dirname(shallow), ["clone", "-q", "--depth", "1", `file://${origin}`, shallow]);
+    await h.ci(shallow, ["--all"]);
+    await h.ci(shallow, ["--all"]);
+    const shallowComparison = await latestComparison(shallow);
+    expect(shallowComparison.metrics.health).toEqual({ status: "comparable", reasons: [] });
+    expect(shallowComparison.health.delta).toBe(0);
+  }, 300_000);
+
+  it("reports health as unknown, not changed, when an entry has no digest", async () => {
+    const dir = repo();
+    await h.ci(dir, ["--all"]);
+    await h.ci(dir, ["--all"]);
+    h.rewriteEntries(dir, (entries) => {
+      setPath(entries[0], ["basis", "offHead"], undefined);
+    });
+    expect(JSON.stringify(h.rawEntries(dir)[0])).not.toContain("offHead");
+    const comparison = await latestComparison(dir);
+    expect(comparison.metrics.health).toEqual({ status: "unknown", reasons: ["previous entry has no digest of the commits outside HEAD"] });
+    expect(comparison.health.delta).toBeNull();
+    expect(comparison.metrics.findings.status).toBe("comparable");
+  }, 240_000);
+
+  it("stores only a digest: no branch names and no commit ids in the file or in either output", async () => {
+    const dir = repo();
+    h.git(dir, ["checkout", "-q", "-b", "side-private-branch"]);
+    work(dir, 2, "side");
+    const sideTip = h.git(dir, ["rev-parse", "HEAD"]).trim();
+    h.git(dir, ["checkout", "-q", "main"]);
+    await h.ci(dir, ["--all"]);
+    await h.ci(dir, ["--all"]);
+    const stored = fs.readFileSync(h.historyFile(dir), "utf-8");
+    const shown = [await h.historyText(dir), JSON.stringify(await h.history(dir))].join("\n");
+    for (const text of [stored, shown]) {
+      for (const secret of ["side-private-branch", sideTip, sideTip.slice(0, 12)]) expect(text).not.toContain(secret);
+      expect(text).not.toMatch(/[0-9a-f]{40}/);
+    }
+  }, 240_000);
+});
+
 describe("comparability: coverage", () => {
-  const coverage = (files: Record<string, number[]>): string =>
+  const coverage =(files: Record<string, number[]>): string =>
     JSON.stringify(Object.fromEntries(Object.entries(files).map(([file, counts]) => [file, { s: Object.fromEntries(counts.map((count, index) => [String(index), count])) }])));
 
   it("separates static, measured and partial coverage for health while identical full-scope findings stay comparable", async () => {
@@ -253,11 +401,87 @@ describe("comparability: config, baseline and gate overrides", () => {
     expect(comparison.metrics.findings.status).toBe("not-comparable");
     expect(comparison.metrics.findings.reasons.join(" ")).toContain("baseline changed (null ->");
     expect(comparison.metrics.health.status).toBe("comparable");
+    expect(comparison.verdicts.check.status).toBe("not-comparable");
+    expect(comparison.verdicts.overall.status).toBe("not-comparable");
+    expect(comparison.verdicts.health.status).toBe("comparable");
     const [, second] = z.array(z.object({ basis: z.object({ baseline: z.object({ hash: z.string().nullable(), ignored: z.number() }) }) })).parse(h.rawEntries(dir));
     expect(must(second).basis.baseline.ignored).toBe(3);
     expect(must(second).basis.baseline.hash).toMatch(/^[0-9a-f]{16}$/);
     expect(fs.readFileSync(h.historyFile(dir), "utf-8")).not.toContain("baseline.json");
   }, 180_000);
+
+  it("tells a baseline of two ids from a baseline of one id that holds a newline, and treats order and duplicates as the same set", async () => {
+    const dir = h.project(FILES, COMMENTS_ONLY);
+    h.write(dir, "two-ids.json", JSON.stringify(["alpha", "beta"]));
+    h.write(dir, "joined.json", JSON.stringify(["alpha\nbeta"]));
+    h.write(dir, "shuffled.json", JSON.stringify(["beta", "alpha", "beta", "alpha"]));
+
+    await h.ci(dir, ["--all", "--baseline", "two-ids.json"]);
+    await h.ci(dir, ["--all", "--baseline", "shuffled.json"]);
+    const sameSet = await latestComparison(dir);
+    expect(sameSet.metrics.findings).toEqual({ status: "comparable", reasons: [] });
+
+    await h.ci(dir, ["--all", "--baseline", "joined.json"]);
+    const different = await latestComparison(dir);
+    expect(different.metrics.findings.status).toBe("not-comparable");
+    expect(different.metrics.findings.reasons.join(" ")).toContain("baseline changed");
+    expect(different.metrics.health.status).toBe("comparable");
+
+    const hashes = z
+      .array(z.object({ basis: z.object({ baseline: z.object({ hash: z.string().nullable() }) }) }))
+      .parse(h.rawEntries(dir))
+      .map((entry) => entry.basis.baseline.hash);
+    expect(hashes[0]).toBe(hashes[1]);
+    expect(hashes[2]).not.toBe(hashes[1]);
+    const text = fs.readFileSync(h.historyFile(dir), "utf-8");
+    expect(text).not.toContain("alpha");
+    expect(text).not.toContain("beta");
+  }, 240_000);
+
+  it("stores the hash of the baseline ci applied, even when the file changes before the snapshot is written", async () => {
+    const dir = h.project(FILES, COMMENTS_ONLY);
+    const first = await h.ci(dir, ["--all"]);
+    const fingerprints = ciFingerprints.parse(JSON.parse(first.stdout)).check.findings.map((finding) => finding.fingerprint);
+    h.write(dir, "baseline.json", JSON.stringify(fingerprints));
+    await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
+
+    const loaded = loadCodebaseGraph({ targetPath: dir, force: true, persist: false, cliVersion: "test" });
+    const recording = createHistoryRecording();
+    const options = { baseline: "baseline.json", newOnly: false, observe: recording.observe };
+    const result = runCi(loaded.graph, dir, options);
+    expect(result.baseline.ignoredFindings).toBe(3);
+    h.write(dir, "baseline.json", JSON.stringify(fingerprints.slice(1)));
+    recording.record({ rootDir: dir, toolVersion: "test", graph: loaded.graph, ci: result, options, gitBasis: loaded.gitBasis });
+
+    await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
+    const [, original, raced, rewritten] = z
+      .array(z.object({ basis: z.object({ baseline: z.object({ hash: z.string().nullable() }) }) }))
+      .parse(h.rawEntries(dir))
+      .map((entry) => entry.basis.baseline.hash);
+    expect(raced).toBe(original);
+    expect(rewritten).not.toBe(original);
+  }, 240_000);
+
+  it("labels the finding buckets of a not-comparable run as observations, in JSON and in text, and keeps trend.delta a raw count difference", async () => {
+    const dir = h.project(FILES, COMMENTS_ONLY);
+    const first = await h.ci(dir, ["--all"]);
+    const fingerprints = ciFingerprints.parse(JSON.parse(first.stdout)).check.findings.map((finding) => finding.fingerprint);
+    h.write(dir, "baseline.json", JSON.stringify(fingerprints.slice(1)));
+    await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
+
+    const result = await h.history(dir);
+    expect(must(result.comparison, "comparison").metrics.findings.status).toBe("not-comparable");
+    expect(must(result.comparison?.findings, "findings").status).toBe("not-comparable");
+    expect(result.trend.delta).toBe(must(result.entries.at(-1)).fingerprints.length - must(result.entries.at(-2)).fingerprints.length);
+    const text = await h.historyText(dir);
+    expect(text).toContain("findings [not-comparable: baseline changed");
+    expect(text).toContain("(observations of two different runs, not a trend)");
+
+    await h.ci(dir, ["--all", "--baseline", "baseline.json"]);
+    const comparable = await h.history(dir);
+    expect(must(comparable.comparison?.findings, "findings").status).toBe("comparable");
+    expect(await h.historyText(dir)).not.toContain("observations of two different runs");
+  }, 240_000);
 
   it("hashes the baseline content that ci applied, not the file name or the order of its entries", async () => {
     const dir = h.project(FILES, COMMENTS_ONLY);

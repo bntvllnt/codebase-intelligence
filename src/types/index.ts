@@ -515,12 +515,17 @@ export interface CheckScope {
 export interface CheckObservation {
   config: CodebaseIntelligenceConfig;
   scope: CheckScope;
+  /** The baseline fingerprints the check actually dropped findings against; empty when no baseline was given. */
+  baseline: ReadonlySet<string>;
 }
 
 export type HistoryGitShape = "non-git" | "shallow" | "full";
 export type HistoryCoverageBasis = "static" | "partial" | "measured";
 
-/** A ref name kept only as a hash plus whether it looked like a commit id, so branch names never reach history. */
+/**
+ * A ref name kept only as a keyed hash (HMAC with a secret that lives beside, never inside, the history file)
+ * plus whether it looked like a commit id, so branch names and commit ids never reach history.
+ */
 export interface HistoryRefId {
   kind: "sha" | "ref";
   hash: string;
@@ -534,6 +539,21 @@ export interface HistoryRefId {
 export interface HistoryGitRefs {
   remoteBranches: "none" | "one" | "many";
   tags: "none" | "some";
+}
+
+/**
+ * The git state a graph's churn was measured against, taken when the index is built and stored with it, so a
+ * cached index is judged by the state that produced its scores and not by the state of the repository later.
+ */
+export interface GitBasis {
+  shape: HistoryGitShape;
+  /** Null for a non-Git directory and when the refs could not be read. */
+  refs: HistoryGitRefs | null;
+  /**
+   * Digest of the commits `git log --all` sees that HEAD does not reach (other branches, fetched remotes,
+   * stash). Null for a non-Git directory and when it could not be computed. Never the commit ids themselves.
+   */
+  offHead: string | null;
 }
 
 /** A finding identity that survives line movement: rule + posix file + message hash, counted per duplicate. */
@@ -556,6 +576,12 @@ export interface HistoryBasis {
   git: HistoryGitShape;
   /** Null for a non-Git directory, and for a Git one whose refs could not be read (then health comparability is unknown). */
   gitRefs: HistoryGitRefs | null;
+  /**
+   * Digest of the commits visible to `git log --all` but not reachable from HEAD, measured when the index that
+   * produced the health score was built. Null for a non-Git directory and when it could not be computed (then
+   * health comparability is unknown). Never a commit id or a ref name.
+   */
+  offHead: string | null;
   scope: {
     gate: "all" | "new-only";
     base: HistoryRefId | null;
@@ -670,8 +696,13 @@ export interface HistoryComparison {
     check: HistoryVerdictChange;
   };
   health: { previous: number | null; current: number | null; delta: number | null };
-  /** Identity counts are null when either entry has no finding identities (legacy). */
+  /**
+   * Identity counts are null when either entry has no finding identities (legacy). `status` repeats
+   * `metrics.findings.status`: unless it is `comparable`, the buckets are observations of two different
+   * runs, not a trend.
+   */
   findings: {
+    status: HistoryComparability;
     added: HistoryIdentityBucket;
     persisting: { total: number };
     noLongerSeen: HistoryIdentityBucket;
@@ -692,6 +723,10 @@ export interface HistoryComparison {
 export interface FindingHistoryResult {
   path: string;
   entries: Array<FindingHistoryEntry | FindingHistoryEntryV2>;
+  /**
+   * Raw difference between the fingerprint counts of the last two entries, kept as it always was for
+   * compatibility. It says nothing about whether the runs are comparable: read `comparison` for that.
+   */
   trend: {
     previous?: number;
     current?: number;

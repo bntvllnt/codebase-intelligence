@@ -43,8 +43,9 @@ function comparisonLines(comparison: HistoryComparison): string[] {
   if (findings === null) {
     lines.push(`findings: unknown (${metricNote(metrics.findings)})`);
   } else {
+    const reading = findings.status === "comparable" ? "" : " (observations of two different runs, not a trend)";
     lines.push(
-      `findings [${metricNote(metrics.findings)}]: ${String(findings.added.total)} added, ${String(findings.persisting.total)} persisting, ${String(findings.noLongerSeen.total)} noLongerSeen, ${String(findings.outOfScope.total)} outOfScope, ${String(findings.newlyInScope.total)} newlyInScope, ${String(findings.moved.total)} moved`,
+      `findings [${metricNote(metrics.findings)}]${reading}: ${String(findings.added.total)} added, ${String(findings.persisting.total)} persisting, ${String(findings.noLongerSeen.total)} noLongerSeen, ${String(findings.outOfScope.total)} outOfScope, ${String(findings.newlyInScope.total)} newlyInScope, ${String(findings.moved.total)} moved`,
       ...listLines("+", findings.added),
       ...listLines("-", findings.noLongerSeen),
       ...listLines("~", findings.outOfScope),

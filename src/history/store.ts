@@ -6,7 +6,7 @@ import { z } from "zod";
 import { shortHash } from "./identity.js";
 
 const LOCK_TIMEOUT_MS = 15_000;
-/** A holder that looks alive but has sent no heartbeat for this long is assumed to be a reused pid, not a writer. */
+/** A lock held from another host, whose process cannot be checked, is assumed abandoned after this long without a heartbeat. */
 const LOCK_ABANDONED_MS = 600_000;
 /** A lock whose owner cannot be read is given this long to finish being written before it counts as abandoned. */
 const LOCK_UNREADABLE_MS = 10_000;
@@ -15,12 +15,20 @@ const WRITE_CHUNK_BYTES = 1 << 20;
 const MAX_COMMIT_ATTEMPTS = 5;
 const LOCAL_HOST = shortHash(os.hostname(), 12);
 
-const lockInfoSchema = z.object({ token: z.string().min(1), pid: z.number().int().positive(), host: z.string() });
+const lockInfoSchema = z.object({
+  token: z.string().min(1),
+  pid: z.number().int().positive(),
+  host: z.string(),
+  /** The holder's process start time where the OS exposes it, so a reused pid is not mistaken for the holder. */
+  start: z.string().optional(),
+});
 type LockInfo = z.infer<typeof lockInfoSchema>;
 
 interface LockState {
   text: string;
   info: LockInfo | null;
+  mtimeMs: number;
+  /** Time since the last heartbeat, never negative: a future-dated mtime counts as just touched. */
   ageMs: number;
 }
 
@@ -41,6 +49,35 @@ export function historyFilePath(rootDir: string): string {
   return path.join(rootDir, ".codebase-intelligence", "history.json");
 }
 
+const HISTORY_KEY = /^[0-9a-f]{64}$/;
+
+/**
+ * The secret that keys the hashes of ref names in `file`'s entries. It is a random value stored beside the
+ * history file and never in it, so a copy of the history alone cannot be used to guess a branch name. It is
+ * created on first use (written whole, then renamed into place). Losing it only makes older entries
+ * compare as a changed scope, never wrongly equal.
+ */
+export function readHistoryKey(file: string): string {
+  const keyFile = `${file}.key`;
+  const read = (): string | null => {
+    try {
+      const key = fs.readFileSync(keyFile, "utf-8").trim();
+      return HISTORY_KEY.test(key) ? key : null;
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const existing = read();
+  if (existing !== null) return existing;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const key = randomBytes(32).toString("hex");
+  const temp = `${keyFile}.${String(process.pid)}.${randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(temp, key, { flag: "wx", mode: 0o600 });
+  fs.renameSync(temp, keyFile);
+  return read() ?? key;
+}
+
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined;
 }
@@ -50,13 +87,39 @@ function sleepSync(ms: number): void {
 }
 
 /** Signal 0 only probes: it delivers nothing. EPERM still means the process exists. */
-function processAlive(pid: number): boolean {
+function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
     return errorCode(error) === "EPERM";
   }
+}
+
+/** State and start time (clock ticks since boot) from `/proc/<pid>/stat`. Null where the OS does not expose them. */
+function processStat(pid: number): { state: string; start: string } | null {
+  try {
+    const stat = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const state = fields.at(0);
+    const start = fields.at(19);
+    return state === undefined || start === undefined ? null : { state, start };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `pid` is a live process. A zombie (exited, not yet reaped) is not. Where the OS exposes process
+ * start times, neither is a different process that reused the pid: `start` is what was recorded when the
+ * lock was taken. Elsewhere liveness is the pid alone.
+ */
+function processRunning(pid: number, start?: string): boolean {
+  if (!processExists(pid)) return false;
+  const stat = processStat(pid);
+  if (stat === null) return true;
+  if (stat.state === "Z" || stat.state === "X") return false;
+  return start === undefined || stat.start === start;
 }
 
 export interface HistoryRead {
@@ -83,7 +146,11 @@ export function readHistoryFile(file: string): HistoryRead {
   }
 }
 
-/** Remove temp files left by writers that are gone: their pid is not running, or they are long untouched. */
+/**
+ * Remove temp files left by writers that are gone. A temp whose writer is still running is never removed,
+ * however long that writer has been paused: it will finish or discard the file itself. A temp that names no
+ * writer is removed once it has been untouched for a minute.
+ */
 function removeAbandonedTemps(file: string): void {
   const dir = path.dirname(file);
   const prefix = `${path.basename(file)}.`;
@@ -92,8 +159,7 @@ function removeAbandonedTemps(file: string): void {
     const owner = /^(\d+)\.[0-9a-f]+\.tmp$/.exec(name.slice(prefix.length));
     const temp = path.join(dir, name);
     try {
-      const writerGone = owner !== null && !processAlive(Number(owner[1]));
-      if (writerGone || Date.now() - fs.statSync(temp).mtimeMs > TEMP_STALE_MS) fs.rmSync(temp, { force: true });
+      if (owner !== null ? !processRunning(Number(owner[1])) : Date.now() - fs.statSync(temp).mtimeMs > TEMP_STALE_MS) fs.rmSync(temp, { force: true });
     } catch {
       continue;
     }
@@ -115,7 +181,7 @@ function readLockState(lock: string): LockState | null {
   try {
     const mtimeMs = fs.statSync(lock).mtimeMs;
     const text = fs.readFileSync(lock, "utf-8");
-    return { text, info: parseLockInfo(text), ageMs: Date.now() - mtimeMs };
+    return { text, info: parseLockInfo(text), mtimeMs, ageMs: Math.max(0, Date.now() - mtimeMs) };
   } catch (error) {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
@@ -130,43 +196,52 @@ function describeHolder(state: LockState): string {
   const { info, ageMs } = state;
   if (info === null) return `its owner cannot be read (untouched for ${seconds(ageMs)})`;
   if (info.host !== LOCAL_HOST) return `held by a process on another host (last heartbeat ${seconds(ageMs)} ago)`;
-  return processAlive(info.pid)
+  return processRunning(info.pid, info.start)
     ? `held by pid ${String(info.pid)} (running, last heartbeat ${seconds(ageMs)} ago)`
     : `held by pid ${String(info.pid)} (not running)`;
 }
 
 /**
  * Decide whether a lock may be taken over. A running holder on this host is never displaced, however
- * long it has been paused: only a holder that is provably gone, or a lock nobody has touched for
- * minutes (an owner that cannot be read, another host, a reused pid), is reclaimed.
+ * long it has been paused or silent. Only a holder that is provably gone is reclaimed (its pid is not
+ * running, is a zombie, or now belongs to a different process), whatever the age of the lock. Holders
+ * that cannot be checked fall back to silence: an owner that cannot be read, or one on another host.
  */
 function reclaimable(state: LockState): boolean {
   const { info, ageMs } = state;
   if (info === null) return ageMs > LOCK_UNREADABLE_MS;
-  if (info.host === LOCAL_HOST && !processAlive(info.pid)) return true;
+  if (info.host === LOCAL_HOST) return !processRunning(info.pid, info.start);
   return ageMs > LOCK_ABANDONED_MS;
 }
 
+/** Put a lock that was moved aside by mistake back, unless a new one has been taken since. */
+function putBack(aside: string, lock: string): void {
+  try {
+    fs.linkSync(aside, lock);
+  } catch {
+    return;
+  }
+}
+
 /**
- * Take over a lock judged reclaimable: rename it aside (atomic, so only one contender wins), then
- * confirm what was moved is the lock that was judged. A fresher lock moved by mistake is put back.
+ * Take over a lock that was judged abandoned, only if it is still exactly the lock that was judged: the
+ * same owner text and the same heartbeat time, checked before and again after moving it aside. A holder
+ * that heartbeated in between is put back. The rename is atomic, so only one contender wins.
  */
-function reclaimLock(lock: string, judged: LockState): void {
+export function reclaimLock(lock: string, judged: Pick<LockState, "text" | "mtimeMs">): boolean {
+  const unchanged = (state: LockState | null): boolean => state !== null && state.text === judged.text && state.mtimeMs === judged.mtimeMs;
+  if (!unchanged(readLockState(lock))) return false;
   const aside = `${lock}.reclaimed-${String(process.pid)}-${randomBytes(4).toString("hex")}`;
   try {
     fs.renameSync(lock, aside);
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return;
+    if (errorCode(error) === "ENOENT") return false;
     throw error;
   }
   try {
-    if (fs.readFileSync(aside, "utf-8") !== judged.text) {
-      try {
-        fs.linkSync(aside, lock);
-      } catch {
-        return;
-      }
-    }
+    if (unchanged(readLockState(aside))) return true;
+    putBack(aside, lock);
+    return false;
   } finally {
     fs.rmSync(aside, { force: true });
   }
@@ -176,10 +251,10 @@ interface HeldLock extends HistoryLock {
   release: () => void;
 }
 
-/** Take an exclusive lock, retrying with backoff, and reclaiming it only from a holder that is gone. */
+/** Take an exclusive lock, retrying with backoff. A lock is reclaimed only from a holder that is gone; a running holder is waited for. */
 function acquireLock(lock: string, timeoutMs: number): HeldLock {
   const token = randomBytes(8).toString("hex");
-  const text = JSON.stringify({ token, pid: process.pid, host: LOCAL_HOST } satisfies LockInfo);
+  const text = JSON.stringify({ token, pid: process.pid, host: LOCAL_HOST, start: processStat(process.pid)?.start } satisfies LockInfo);
   const deadline = Date.now() + timeoutMs;
   let delay = 5;
   for (;;) {
@@ -280,6 +355,8 @@ interface AppendResult {
 /**
  * One attempt under the lock. The rename happens only if the lock is still ours and the file is
  * exactly as it was read, so a writer that was paused past a takeover aborts instead of overwriting.
+ * A missing temp file or history file at the final step means someone took them while this writer was
+ * paused: the attempt is abandoned (null) and the caller retries under a fresh lock.
  */
 function tryAppend(file: string, item: unknown, lock: HistoryLock): AppendResult | null {
   removeAbandonedTemps(file);
@@ -303,6 +380,7 @@ function tryAppend(file: string, item: unknown, lock: HistoryLock): AppendResult
     return { movedAside };
   } catch (error) {
     fs.rmSync(temp, { force: true });
+    if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
 }

@@ -41,18 +41,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fingerprint differences are reported only as `newlySeenFingerprints` and
   `noLongerSeenFingerprints` observations. Legacy entries are kept untouched and compare as
   `unknown`. History writing stays opt-in and `ci` output is unchanged without `--history`.
-- **History stores no ref names and no patches.** `--base` and `--changed-since` refs are hashed
-  into `{kind: sha|ref, hash}`; `--diff-file` and `--changed-since` runs record a hash of the
-  normalized per-file line ranges, so the same lines compare equal whatever the diff file is
-  called. Git ref coverage is stored as coarse buckets (remote branches none/one/many, tags
-  none/some), and health is `not-comparable` when a fetch changes it, since churn reads
-  `git log --all`. Health no longer depends on the scope: `--all`, `--production`, `--new-only`
+- **History stores no ref names, branch names, commit ids or patches.** `--base` and
+  `--changed-since` refs are stored as `{kind: sha|ref, hash}`, where `hash` is a keyed hash
+  (HMAC-SHA-256) under a random per-history key kept beside the file in
+  `history.json.key` (mode `0600`, never inside `history.json`), so the history alone cannot be
+  used to guess a branch name and the same ref still compares equal; a changed ref is still a
+  changed scope. `--diff-file` and `--changed-since` runs record a hash of the normalized
+  per-file line ranges, so the same lines compare equal whatever the diff file is called. Git
+  ref coverage is stored as coarse buckets (remote branches none/one/many, tags none/some)
+  plus a digest of the commits `git log --all` sees but HEAD does not reach (`basis.offHead`),
+  and health is `not-comparable` when either changes, since churn reads `git log --all`: a
+  commit on another local branch, a fetch that advanced a remote branch, or a stash can no
+  longer produce a false health trend. Ordinary HEAD progress stays comparable; merging a side
+  branch may not. Health no longer depends on the scope: `--all`, `--production`, `--new-only`
   and the diff filters give the same score and stay comparable.
+- **The history baseline hash is the baseline `ci` applied.** It is taken from the set of
+  fingerprints `ci` held in memory (sorted, deduplicated, serialized as JSON), not from a second
+  read of the file, so editing or replacing the file between `ci` and the snapshot cannot change
+  it, `["a","b"]` and `["a\nb"]` differ, and order and duplicates do not matter. Raw baseline ids
+  are never stored.
+- **`ci --history` scores the refs it records.** A cached index now carries the git state
+  (ref buckets and the off-HEAD digest) it was built against, and a `--history` run that finds
+  different refs, or an index from before this was recorded, re-indexes before it scores, so a
+  cache hit can no longer record a health score of old refs next to the new ones. Other commands
+  use the cache exactly as before.
+- **Finding buckets under a not-comparable run are labelled.** `comparison.findings.status` sits
+  next to `added`, `noLongerSeen` and the other buckets in JSON, and the text output marks them as
+  observations of two different runs, not a trend. `trend.delta` keeps its key and meaning (the raw
+  difference in finding fingerprint counts) and is documented as such.
 - **History writes are atomic and concurrency-safe.** Entries go through a temp file and rename
   under a lock with retry and backoff, so parallel `ci --history` runs keep every entry and an
   interrupted write cannot leave a partial file. The lock names its owner with a random token
-  and is taken over only from a holder that is provably gone; a live holder, even a paused one,
-  is waited for, and a writer that lost its lock retries instead of overwriting a newer entry.
+  and its process start time. A running holder on this host is never displaced, whatever the age
+  of its lock or however long it has been paused: the waiter gives up with its warning and the
+  gate result is unchanged. A lock is taken over only from a holder that is provably gone (its pid
+  is not running, is a zombie, or belongs to a different process now); another host's lock after
+  10 minutes without a heartbeat, an unreadable one after 10 seconds. The lock is re-checked just
+  before it is replaced, the temp file of a running writer is never cleaned up, and a writer that
+  lost its lock, or whose temp file vanished, retries instead of overwriting a newer entry.
   An unreadable history file is moved aside to `history.json.corrupt-<timestamp>` with a warning
   instead of being overwritten. History failures, including a lock still held after 15 seconds,
   print a warning and never change `ci`'s exit code or output. Entries are compact JSON; there is

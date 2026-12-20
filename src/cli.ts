@@ -56,7 +56,7 @@ import { promptSelection } from "./install/prompt.js";
 import { runCheck, exitCodeFor } from "./rules/check.js";
 import { formatResult, formatSummaryLine } from "./rules/format.js";
 import { ConfigError } from "./config/index.js";
-import type { CacheFacts, CodebaseGraph, OutputFormat } from "./types/index.js";
+import type { CacheFacts, CodebaseGraph, GitBasis, OutputFormat } from "./types/index.js";
 
 // ── Helpers ─────────────────────────────────────────────────
 
@@ -151,17 +151,18 @@ function printGraphLoadError(err: unknown): never {
   throw err;
 }
 
-function loadGraph(targetPath: string, force = false): { graph: CodebaseGraph; headHash: string } {
+function loadGraph(targetPath: string, force = false, verifyGitBasis = false): { graph: CodebaseGraph; headHash: string; gitBasis: GitBasis | null } {
   try {
     const result = loadCodebaseGraph({
       targetPath,
       force,
       persist: true,
+      verifyGitBasis,
       cliVersion: pkg.version,
       onProgress: reportGraphLoadProgress,
     });
     activeCacheFacts = result.cacheFacts;
-    return { graph: result.graph, headHash: result.headHash };
+    return { graph: result.graph, headHash: result.headHash, gitBasis: result.gitBasis };
   } catch (err) {
     printGraphLoadError(err);
   }
@@ -1231,7 +1232,7 @@ program
 
     try {
       const rootDir = path.resolve(targetPath);
-      const { graph } = loadGraph(targetPath, forceOption(options));
+      const { graph, gitBasis } = loadGraph(targetPath, forceOption(options), options.history === true);
       const recording = options.history ? createHistoryRecording() : undefined;
       const ciOptions: CiRunOptions = {
         configPath: options.config,
@@ -1254,7 +1255,7 @@ program
 
       if (recording) {
         try {
-          const history = recording.record({ rootDir, toolVersion: pkg.version, graph, ci: result, options: ciOptions });
+          const history = recording.record({ rootDir, toolVersion: pkg.version, graph, ci: result, options: ciOptions, gitBasis });
           for (const warning of history.warnings) process.stderr.write(`Warning: ${warning}\n`);
         } catch (err) {
           process.stderr.write(`Warning: could not record history: ${err instanceof Error ? err.message : String(err)}\n`);

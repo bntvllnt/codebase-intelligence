@@ -1,8 +1,7 @@
-import { execFileSync } from "child_process";
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
-import { baselineFingerprints, type CiOptions, type CiResult } from "../ci/index.js";
+import type { CiOptions, CiResult } from "../ci/index.js";
 import { resolveSetting } from "../rules/engine.js";
 import { ALL_RULES } from "../rules/registry.js";
 import type {
@@ -11,13 +10,14 @@ import type {
   CodebaseGraph,
   CodebaseIntelligenceConfig,
   FindingHistoryEntryV2,
+  GitBasis,
   HistoryBasis,
   HistoryCoverageBasis,
-  HistoryGitRefs,
-  HistoryGitShape,
+  HistoryRefId,
   HistoryScopeFiles,
 } from "../types/index.js";
 import { buildIdentities, canonicalJson, posixPath, refId, shortHash } from "./identity.js";
+import { historyFilePath, readHistoryKey } from "./store.js";
 
 interface HistorySnapshotInput {
   rootDir: string;
@@ -26,52 +26,27 @@ interface HistorySnapshotInput {
   ci: CiResult;
   options: CiOptions;
   observation: CheckObservation;
-}
-
-function gitOutput(rootDir: string, args: string[]): string {
-  return execFileSync("git", args, {
-    cwd: rootDir,
-    encoding: "utf-8",
-    timeout: 5000,
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
-}
-
-/** Clone shape drives churn, which feeds the health score; the tips of refs are deliberately not recorded. */
-function gitShape(rootDir: string): HistoryGitShape {
-  try {
-    if (gitOutput(rootDir, ["rev-parse", "--is-inside-work-tree"]) !== "true") return "non-git";
-    return gitOutput(rootDir, ["rev-parse", "--is-shallow-repository"]) === "true" ? "shallow" : "full";
-  } catch {
-    return "non-git";
-  }
-}
-
-function refNames(rootDir: string, namespace: string): string[] {
-  const output = execFileSync("git", ["for-each-ref", "--format=%(refname)", namespace], {
-    cwd: rootDir,
-    encoding: "utf-8",
-    timeout: 5000,
-    maxBuffer: 32 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return output.split("\n").filter(Boolean);
+  /** The git state the graph's churn was measured against, taken when its index was built. */
+  gitBasis: GitBasis;
 }
 
 /**
- * Which refs `git log --all` can see, as counts bucketed to none/one/many (tags: none/some). The bucket
- * is stable across ordinary commits, pushes and new branches, and changes for a single-branch or
- * `--no-tags` clone. Names are counted and dropped, never stored. Null when refs cannot be read.
+ * Hash of the baseline set ci actually applied. The set is serialized as a sorted JSON array, so the
+ * boundary between IDs is part of the hash: `["a\nb"]` and `["a","b"]` differ, while the order of the
+ * IDs, and duplicates, do not matter (the set already has none).
  */
-function gitRefs(rootDir: string, shape: HistoryGitShape): HistoryGitRefs | null {
-  if (shape === "non-git") return null;
-  try {
-    const remoteBranches = refNames(rootDir, "refs/remotes").filter((name) => !name.endsWith("/HEAD")).length;
-    const tags = refNames(rootDir, "refs/tags").length;
-    return { remoteBranches: remoteBranches === 0 ? "none" : remoteBranches === 1 ? "one" : "many", tags: tags === 0 ? "none" : "some" };
-  } catch {
-    return null;
-  }
+function appliedBaselineHash(applied: ReadonlySet<string>): string {
+  return shortHash(JSON.stringify([...applied].sort()));
+}
+
+/** The base and changed-since refs as keyed hashes. The key is only created when a ref has to be hashed. */
+function scopeRefs(rootDir: string, scope: CheckScope): { base: HistoryRefId | null; changedSince: HistoryRefId | null } {
+  if (scope.base === null && scope.changedSince === null) return { base: null, changedSince: null };
+  const key = readHistoryKey(historyFilePath(rootDir));
+  return {
+    base: scope.base === null ? null : refId(scope.base, key),
+    changedSince: scope.changedSince === null ? null : refId(scope.changedSince, key),
+  };
 }
 
 /** Content hash per file, for files inside the project root only. Content itself is never kept. */
@@ -113,11 +88,10 @@ function effectiveRules(config: CodebaseIntelligenceConfig): Array<[string, stri
   });
 }
 
-function buildBasis({ rootDir, toolVersion, graph, ci, options, observation }: HistorySnapshotInput): HistoryBasis {
+function buildBasis({ rootDir, toolVersion, graph, ci, options, observation, gitBasis }: HistorySnapshotInput): HistoryBasis {
   const { config, scope } = observation;
   const { coverage } = ci.health;
-  const baseline = ci.baseline.path ? baselineFingerprints(rootDir, ci.baseline.path) : null;
-  const git = gitShape(rootDir);
+  const refs = scopeRefs(rootDir, scope);
   return {
     toolVersion,
     analysisMode: graph.stats.analysisMode,
@@ -128,13 +102,14 @@ function buildBasis({ rootDir, toolVersion, graph, ci, options, observation }: H
       ),
       rules: shortHash(canonicalJson({ rules: effectiveRules(config), boundaries: config.boundaries })),
     },
-    baseline: { hash: baseline ? shortHash([...baseline].sort().join("\n")) : null, ignored: ci.baseline.ignoredFindings },
-    git,
-    gitRefs: gitRefs(rootDir, git),
+    baseline: { hash: ci.baseline.path ? appliedBaselineHash(observation.baseline) : null, ignored: ci.baseline.ignoredFindings },
+    git: gitBasis.shape,
+    gitRefs: gitBasis.refs,
+    offHead: gitBasis.offHead,
     scope: {
       gate: scope.gate,
-      base: scope.base === null ? null : refId(scope.base),
-      changedSince: scope.changedSince === null ? null : refId(scope.changedSince),
+      base: refs.base,
+      changedSince: refs.changedSince,
       diffFile: scope.diffFile,
       changedWorkspaces: options.changedWorkspaces === true,
       production: scope.production,

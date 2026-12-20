@@ -202,7 +202,7 @@ function withActions(findings: Finding[]): Finding[] {
 interface CheckOptions extends ConfigOverrides {
   /** Fingerprints of known findings to drop. The verdict is computed from what remains. */
   baseline?: ReadonlySet<string>;
-  /** Called once with the effective config and the scope actually applied, after any fallback to a full check. */
+  /** Called once with the effective config, the scope and the baseline actually applied, after any fallback to a full check. */
   observe?: (observation: CheckObservation) => void;
 }
 
@@ -322,6 +322,7 @@ export function runCheck(
       files: keptFiles ? [...keptFiles].sort() : null,
       ranges: appliedRanges,
     },
+    baseline: baseline ?? new Set<string>(),
   });
   return {
     findings,

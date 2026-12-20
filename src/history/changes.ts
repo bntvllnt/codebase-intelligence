@@ -110,7 +110,7 @@ function pairMoves(previous: RunScope, latest: RunScope, gone: readonly Delta[],
  * both runs could have seen it. Otherwise it is outOfScope or newlyInScope (the file or its evaluated
  * lines were not covered), or moved (a renamed file, on content-hash evidence).
  */
-export function compareIdentities(previous: FindingHistoryEntryV2, latest: FindingHistoryEntryV2): NonNullable<HistoryComparison["findings"]> {
+export function compareIdentities(previous: FindingHistoryEntryV2, latest: FindingHistoryEntryV2): Omit<NonNullable<HistoryComparison["findings"]>, "status"> {
   const before = new Map(previous.identities.map((identity) => [identityKey(identity), identity]));
   const after = new Map(latest.identities.map((identity) => [identityKey(identity), identity]));
   const appeared: Delta[] = [];

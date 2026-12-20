@@ -5,6 +5,7 @@ import type {
   FindingHistoryEntry,
   FindingHistoryEntryV2,
   FindingHistoryResult,
+  GitBasis,
 } from "../types/index.js";
 import { compareEntries } from "./compare.js";
 import { parseHistoryEntry } from "./schema.js";
@@ -17,6 +18,8 @@ interface HistoryRecordInput {
   graph: CodebaseGraph;
   ci: CiResult;
   options: CiOptions;
+  /** The git state the graph's churn was measured against (from the index, not re-read now); null when the index does not carry it. */
+  gitBasis: GitBasis | null;
 }
 
 interface HistoryRecording {
@@ -36,7 +39,9 @@ export function createHistoryRecording(): HistoryRecording {
     record: (input) => {
       const observation = observed;
       if (!observation) throw new Error("history recording needs runCi to be called with this recorder's observe");
-      const entry = buildHistoryEntry({ ...input, observation });
+      const { gitBasis } = input;
+      if (gitBasis === null) throw new Error("history recording needs the git state the index was measured against; run with --force");
+      const entry = buildHistoryEntry({ ...input, observation, gitBasis });
       const { movedAside } = appendHistoryItem(historyFilePath(input.rootDir), entry);
       const result = readFindingHistory(input.rootDir);
       if (movedAside) result.warnings.push(`existing history was unreadable and was moved to ${movedAside}; a new history was started`);

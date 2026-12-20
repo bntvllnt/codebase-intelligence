@@ -1,4 +1,4 @@
-import { execFile, execSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,9 +6,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { appendHistoryItem, readHistoryFile, withHistoryLock, writeFileAtomic } from "../src/history/store.js";
+import { appendHistoryItem, readHistoryFile, reclaimLock, withHistoryLock, writeFileAtomic } from "../src/history/store.js";
 
 const pexec = promisify(execFile);
+
+/** A parent that starts its child and never waits for it, so the child stays a zombie once it dies. */
+const ZOMBIE_PARENT = "import subprocess, sys, time\nsubprocess.Popen(sys.argv[1:])\ntime.sleep(60)\n";
+const hasPython = spawnSync("python3", ["-I", "-c", "pass"]).status === 0;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
 const builtStore = pathToFileURL(path.join(repoRoot, "dist", "history", "store.js")).href;
@@ -99,6 +103,16 @@ function exitOf(child: ChildProcess): Promise<number | null> {
       resolve(code);
     });
   });
+}
+
+/** The state letter Linux reports for `pid` (R, S, T, Z...), or an empty string when there is no such process. */
+function processState(pid: number): string {
+  try {
+    const stat = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
+    return stat.charAt(stat.lastIndexOf(")") + 2);
+  } catch {
+    return "";
+  }
 }
 
 /** A pid that belonged to a process which has already exited and been reaped. */
@@ -238,6 +252,35 @@ describe("history store: lock ownership", () => {
   }, 120_000);
 });
 
+describe("history store: taking over a lock", () => {
+  it("takes over only the lock it judged, and puts back one that was refreshed or replaced since", () => {
+    const dir = freshDir("reclaim-recheck");
+    const lock = path.join(dir, "history.json.lock");
+    const judgedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
+    const write = (text: string): void => {
+      fs.writeFileSync(lock, text);
+      fs.utimesSync(lock, judgedAt, judgedAt);
+    };
+    write("owner-one");
+    const judged = { text: "owner-one", mtimeMs: fs.statSync(lock).mtimeMs };
+
+    const now = new Date();
+    fs.utimesSync(lock, now, now);
+    expect(reclaimLock(lock, judged)).toBe(false);
+    expect(fs.readFileSync(lock, "utf-8")).toBe("owner-one");
+
+    write("owner-two");
+    expect(reclaimLock(lock, judged)).toBe(false);
+    expect(fs.readFileSync(lock, "utf-8")).toBe("owner-two");
+
+    write("owner-one");
+    expect(reclaimLock(lock, judged)).toBe(true);
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(leftovers(dir)).toEqual([]);
+    expect(reclaimLock(lock, judged)).toBe(false);
+  });
+});
+
 describe("history store: concurrent writers", () => {
   it("keeps every entry when several processes append at the same time", async () => {
     const dir = freshDir("concurrent");
@@ -266,24 +309,26 @@ describe("history store: concurrent writers", () => {
     await exited;
   }, 60_000);
 
-  it("reclaims the lock of a dead writer at once, clears dead writers' temp files, and keeps a live writer's fresh temp", async () => {
+  it("reclaims the lock of a dead writer at once and clears its temp files, but keeps the temp file of any live writer however old it is", async () => {
     const dir = freshDir("stale");
     const file = path.join(dir, "history.json");
     fs.writeFileSync(file, JSON.stringify([{ tag: "old", i: 0 }]));
     const gone = await deadPid();
     fs.writeFileSync(`${file}.lock`, `${String(gone)}\n`);
     fs.writeFileSync(`${file}.${String(gone)}.aaaa.tmp`, '[{"partial":');
-    const live = `${path.basename(file)}.${String(process.pid)}.bbbb.tmp`;
-    fs.writeFileSync(path.join(dir, live), '[{"in":"flight"');
-    const silent = path.join(dir, `${path.basename(file)}.${String(process.pid)}.cccc.tmp`);
-    fs.writeFileSync(silent, '[{"long":"silent"');
-    const old = new Date(Date.now() - 120_000);
-    fs.utimesSync(silent, old, old);
+    const base = path.basename(file);
+    const live = `${base}.${String(process.pid)}.bbbb.tmp`;
+    const silent = `${base}.${String(process.pid)}.cccc.tmp`;
+    const unowned = `${base}.nobody.tmp`;
+    const unownedLongAgo = `${base}.nobody-long-ago.tmp`;
+    for (const name of [live, silent, unowned, unownedLongAgo]) fs.writeFileSync(path.join(dir, name), '[{"in":"flight"');
+    const longAgo = new Date(Date.now() - 3_600_000);
+    for (const name of [silent, unownedLongAgo]) fs.utimesSync(path.join(dir, name), longAgo, longAgo);
     const started = Date.now();
     appendHistoryItem(file, { tag: "new", i: 0 });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(readHistoryFile(file).items).toEqual([{ tag: "old", i: 0 }, { tag: "new", i: 0 }]);
-    expect(leftovers(dir)).toEqual([live]);
+    expect(new Set(leftovers(dir))).toEqual(new Set([live, silent, unowned]));
   });
 
   it("never takes a lock it cannot prove abandoned, says why it gave up, and writes nothing", async () => {
@@ -321,16 +366,44 @@ describe("history store: concurrent writers", () => {
     }
   });
 
-  it("treats a live holder that has sent no heartbeat for ten minutes as a reused pid, and its release leaves the new lock alone", async () => {
+  it("never takes the lock of a running holder however long its heartbeat has been silent, and leaves that lock as it was", async () => {
     const dir = freshDir("silent-live");
     const file = path.join(dir, "history.json");
     const lock = `${file}.lock`;
     const holder = spawn("node", [path.join(scripts, "holder.mjs"), file, "2500"], { stdio: "ignore" });
     const exited = exitOf(holder);
     for (let i = 0; i < 500 && !fs.existsSync(lock); i++) await wait(10);
-    const old = new Date(Date.now() - 660_000);
-    fs.utimesSync(lock, old, old);
+    const before = fs.readFileSync(lock, "utf-8");
+    const longAgo = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(lock, longAgo, longAgo);
+
+    const message = failure(() => appendHistoryItem(file, { tag: "x", i: 0 }, { lockTimeoutMs: 800 }));
+    expect(message).toContain(`held by pid ${String(holder.pid)} (running`);
+    expect(message).toContain("wrote nothing");
+    expect(fs.readFileSync(lock, "utf-8")).toBe(before);
+    expect(fs.existsSync(file)).toBe(false);
+
+    await exited;
+    expect(fs.existsSync(lock)).toBe(false);
+    appendHistoryItem(file, { tag: "after", i: 0 });
+    expect(tagsOf(file)).toEqual(["after"]);
+  }, 60_000);
+
+  it.runIf(process.platform === "linux")("treats a lock whose pid now belongs to a different process as abandoned, and the old holder's release leaves the new lock alone", async () => {
+    const dir = freshDir("pid-reused");
+    const file = path.join(dir, "history.json");
+    const lock = `${file}.lock`;
+    const holder = spawn("node", [path.join(scripts, "holder.mjs"), file, "2500"], { stdio: "ignore" });
+    const exited = exitOf(holder);
+    for (let i = 0; i < 500 && !fs.existsSync(lock); i++) await wait(10);
+    const recorded = z.object({ token: z.string(), pid: z.number(), host: z.string(), start: z.string().optional() }).parse(JSON.parse(fs.readFileSync(lock, "utf-8")));
+    expect(recorded.pid).toBe(holder.pid);
+    fs.writeFileSync(lock, JSON.stringify({ ...recorded, start: String(Number(recorded.start ?? "0") + 1) }));
+
+    const started = Date.now();
     appendHistoryItem(file, { tag: "taken-over", i: 0 }, { lockTimeoutMs: 2000 });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(recorded.start).toMatch(/^\d+$/);
     const successor = JSON.stringify({ token: "successor", pid: must(holder.pid), host: "elsewhere" });
     fs.writeFileSync(lock, successor);
     await exited;
@@ -338,20 +411,69 @@ describe("history store: concurrent writers", () => {
     expect(tagsOf(file)).toEqual(["taken-over"]);
   }, 60_000);
 
-  it("does not take over a lock from a live writer that is paused longer than the old stale limit, and loses neither entry", async () => {
+  it.runIf(process.platform === "linux" && hasPython)("reclaims at once the lock of a holder that was killed and not yet reaped", async () => {
+    const dir = freshDir("zombie");
+    const file = path.join(dir, "history.json");
+    const lock = `${file}.lock`;
+    const parent = spawn("python3", ["-I", "-c", ZOMBIE_PARENT, process.execPath, path.join(scripts, "dies-holding.mjs"), file, "real"], { stdio: "ignore" });
+    try {
+      let state = "";
+      for (let i = 0; i < 1000 && state !== "Z"; i++) {
+        await wait(10);
+        state = fs.existsSync(lock) ? processState(z.object({ pid: z.number() }).parse(JSON.parse(fs.readFileSync(lock, "utf-8"))).pid) : "";
+      }
+      expect(state).toBe("Z");
+      const started = Date.now();
+      appendHistoryItem(file, { tag: "after-zombie", i: 0 }, { lockTimeoutMs: 3000 });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(tagsOf(file)).toEqual(["after-zombie"]);
+      expect(leftovers(dir)).toEqual([]);
+    } finally {
+      parent.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("reclaims a dead holder's lock whatever its mtime says, and never prints a negative age for a running one", async () => {
+    const dir = freshDir("future-mtime");
+    const file = path.join(dir, "history.json");
+    const lock = `${file}.lock`;
+    const future = new Date(Date.now() + 3_600_000);
+
+    fs.writeFileSync(lock, `${String(await deadPid())}\n`);
+    fs.utimesSync(lock, future, future);
+    appendHistoryItem(file, { tag: "after-dead", i: 0 }, { lockTimeoutMs: 2000 });
+    expect(tagsOf(file)).toEqual(["after-dead"]);
+
+    fs.writeFileSync(lock, `${String(process.pid)}\n`);
+    fs.utimesSync(lock, future, future);
+    const message = failure(() => appendHistoryItem(file, { tag: "x", i: 0 }, { lockTimeoutMs: 300 }));
+    expect(message).toContain(`held by pid ${String(process.pid)} (running, last heartbeat 0s ago)`);
+    expect(message).not.toMatch(/-\d/);
+    fs.rmSync(lock);
+  });
+
+  it("does not take over a lock from a live writer that is paused for an hour, says who holds it, and loses neither entry", async () => {
     const dir = freshDir("paused");
     const file = path.join(dir, "history.json");
     const lock = `${file}.lock`;
     fs.writeFileSync(file, JSON.stringify([{ tag: "before", i: 0 }]));
     const paused = await startSlowWriter(dir, file, "paused");
     paused.child.kill("SIGSTOP");
-    expect(fs.existsSync(lock)).toBe(true);
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(lock, hourAgo, hourAgo);
+    for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))) fs.utimesSync(path.join(dir, name), hourAgo, hourAgo);
+    const heldBy = fs.readFileSync(lock, "utf-8");
+
+    const message = failure(() => appendHistoryItem(file, { tag: "impatient", i: 0 }, { lockTimeoutMs: 1500 }));
+    expect(message).toContain(`held by pid ${String(paused.child.pid)} (running`);
+    expect(message).toContain("wrote nothing");
+    expect(fs.readFileSync(lock, "utf-8")).toBe(heldBy);
     expect(tagsOf(file)).toEqual(["before"]);
 
     const contender = spawn("node", [path.join(scripts, "writer.mjs"), file, "contender", "1", "0", "90000"], { stdio: "ignore" });
     const contenderExit = exitOf(contender);
-    await wait(11_500);
-    expect(fs.existsSync(lock)).toBe(true);
+    await wait(2500);
+    expect(fs.readFileSync(lock, "utf-8")).toBe(heldBy);
     expect(tagsOf(file)).toEqual(["before"]);
 
     paused.child.kill("SIGCONT");
@@ -361,18 +483,34 @@ describe("history store: concurrent writers", () => {
     expect(leftovers(dir)).toEqual([]);
   }, 180_000);
 
-  it("retries instead of overwriting when its lock was removed while it was paused", async () => {
+  it("retries instead of overwriting when its lock was removed while it was paused, and a cleanup by the other writer leaves its temp file alone", async () => {
     const dir = freshDir("lost-lock");
     const file = path.join(dir, "history.json");
     fs.writeFileSync(file, JSON.stringify([{ tag: "before", i: 0 }]));
     const paused = await startSlowWriter(dir, file, "paused");
     paused.child.kill("SIGSTOP");
     expect(tagsOf(file)).toEqual(["before"]);
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))) fs.utimesSync(path.join(dir, name), hourAgo, hourAgo);
     fs.rmSync(`${file}.lock`);
     appendHistoryItem(file, { tag: "other", i: 0 });
+    expect(hasTemp(dir)).toBe(true);
     paused.child.kill("SIGCONT");
     expect(await paused.exited).toBe(0);
     expect(tagsOf(file)).toEqual(["before", "other", "paused"]);
+    expect(leftovers(dir)).toEqual([]);
+  }, 180_000);
+
+  it("retries under a fresh lock, and does not fail, when its temp file is gone at the final rename", async () => {
+    const dir = freshDir("temp-vanished");
+    const file = path.join(dir, "history.json");
+    fs.writeFileSync(file, JSON.stringify([{ tag: "before", i: 0 }]));
+    const paused = await startSlowWriter(dir, file, "paused");
+    paused.child.kill("SIGSTOP");
+    for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))) fs.rmSync(path.join(dir, name));
+    paused.child.kill("SIGCONT");
+    expect(await paused.exited).toBe(0);
+    expect(tagsOf(file)).toEqual(["before", "paused"]);
     expect(leftovers(dir)).toEqual([]);
   }, 180_000);
 

@@ -67,9 +67,23 @@ function refsChange(previous: HistoryGitRefs | null, latest: HistoryGitRefs | nu
   return previous === null || latest === null ? null : change("git ref coverage", refsLabel(previous), refsLabel(latest));
 }
 
+/**
+ * A change in the commits `git log --all` sees beyond HEAD: a commit on another branch (or one that was
+ * merged in), a fetch that advanced a remote branch, a stash. HEAD's own progress does not change it. The
+ * digests are hashes, so the reason names the kinds of change and never a branch or a commit.
+ */
+function offHeadChange(previous: string | null, latest: string | null): string | null {
+  if (previous === null || latest === null || previous === latest) return null;
+  return "commits visible to git log --all but not reachable from HEAD changed (other branch, fetch, stash or merge)";
+}
+
 /** Missing git ref evidence only matters for a Git directory: a non-Git one has no refs to read. */
 function missingRefs(label: string, basis: HistoryBasis): string | null {
   return basis.git !== "non-git" && basis.gitRefs === null ? `${label} entry could not read its git refs` : null;
+}
+
+function missingOffHead(label: string, basis: HistoryBasis): string | null {
+  return basis.git !== "non-git" && basis.offHead === null ? `${label} entry has no digest of the commits outside HEAD` : null;
 }
 
 /**
@@ -87,8 +101,14 @@ function healthComparability(previous: HistoryBasis, latest: HistoryBasis): Hist
       change("analysis config (include/exclude/entry/ignore)", previous.config.analysis, latest.config.analysis),
       change("git shape", previous.git, latest.git),
       refsChange(previous.gitRefs, latest.gitRefs),
+      offHeadChange(previous.offHead, latest.offHead),
     ],
-    [missingRefs("previous", previous), missingRefs("latest", latest)].filter((reason): reason is string => reason !== null),
+    [
+      missingRefs("previous", previous),
+      missingRefs("latest", latest),
+      missingOffHead("previous", previous),
+      missingOffHead("latest", latest),
+    ].filter((reason): reason is string => reason !== null),
   );
 }
 
@@ -148,7 +168,8 @@ function roundDelta(value: number): number {
 /**
  * Compare the latest entry with the one before it, metric by metric.
  * Evidence an entry does not carry (legacy entries) is reported as `unknown`, never as a change.
- * A delta is reported only when the metric is comparable.
+ * A delta is reported only when the metric is comparable, and the finding buckets carry the findings
+ * status, so a consumer can tell a trend from two unrelated observations.
  */
 export function compareEntries(previous: AnyEntry, latest: AnyEntry): HistoryComparison {
   if (!isSchema2(previous) || !isSchema2(latest)) {
@@ -193,7 +214,7 @@ export function compareEntries(previous: AnyEntry, latest: AnyEntry): HistoryCom
       current: latest.health.score,
       delta: health.status === "comparable" ? roundDelta(latest.health.score - previous.health.score) : null,
     },
-    findings: compareIdentities(previous, latest),
+    findings: { status: findings.status, ...compareIdentities(previous, latest) },
     observations: fingerprintObservations(previous, latest),
   };
 }

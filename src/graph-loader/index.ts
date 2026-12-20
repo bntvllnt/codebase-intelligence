@@ -5,6 +5,7 @@ import { analyzeGraph } from "../analyzer/index.js";
 import { buildGraph } from "../graph/index.js";
 import { parseCodebase } from "../parser/index.js";
 import { getCacheKey } from "../persistence/cache-key.js";
+import { computeGitBasis, sameGitBasis } from "../persistence/git-basis.js";
 import {
   getCacheFacts,
   prepareIndexDirectory,
@@ -12,11 +13,12 @@ import {
 } from "../persistence/index-dir.js";
 import { exportGraph, importGraph } from "../persistence/index.js";
 import { setIndexedHead, setRoot } from "../server/graph-store.js";
-import type { CacheFacts, CodebaseGraph, ParsedFile } from "../types/index.js";
+import type { CacheFacts, CodebaseGraph, GitBasis, ParsedFile } from "../types/index.js";
 
 export type GraphLoadProgress =
   | { step: "migration"; message: string; resolution: IndexDirectoryResolution }
   | { step: "cache-hit"; message: string; headHash: string; indexDir: string }
+  | { step: "cache-stale"; message: string; indexDir: string }
   | { step: "parse-start"; message: string; targetPath: string }
   | { step: "parse-complete"; message: string; fileCount: number }
   | { step: "graph-built"; message: string; fileCount: number; functionCount: number; dependencyCount: number }
@@ -28,6 +30,11 @@ interface GraphLoadOptions {
   cliVersion: string;
   force?: boolean;
   persist?: boolean;
+  /**
+   * Reuse a cached index only if the git state its churn was measured against still holds. For runs that
+   * record the score (`ci --history`); every other command keeps the plain HEAD-and-key cache check.
+   */
+  verifyGitBasis?: boolean;
   onProgress?: (event: GraphLoadProgress) => void;
 }
 
@@ -38,6 +45,8 @@ interface GraphLoadResult {
   indexDir: string;
   cacheKey: string;
   fromCache: boolean;
+  /** The git state the returned graph's churn was measured against; null only for an unverified cache hit on an index that predates it. */
+  gitBasis: GitBasis | null;
 }
 
 interface GraphCachePreparation {
@@ -139,16 +148,26 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
   if (options.force !== true && headHash !== "unknown") {
     const cached = importGraph(indexDir);
     if (cached?.headHash === headHash && cached.cacheKey === cacheKey) {
+      const current = options.verifyGitBasis === true ? computeGitBasis(resolved) : null;
+      if (current === null || sameGitBasis(cached.gitBasis, current)) {
+        emit(options, {
+          step: "cache-hit",
+          message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
+          headHash,
+          indexDir,
+        });
+        setIndexedHead(cached.headHash);
+        return { graph: cached.graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: true, gitBasis: current ?? cached.gitBasis };
+      }
       emit(options, {
-        step: "cache-hit",
-        message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
-        headHash,
+        step: "cache-stale",
+        message: "Cached index was built against different git refs; re-indexing so the recorded score matches them",
         indexDir,
       });
-      setIndexedHead(cached.headHash);
-      return { graph: cached.graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: true };
     }
   }
+
+  const gitBasis = computeGitBasis(resolved);
 
   emit(options, {
     step: "parse-start",
@@ -188,7 +207,7 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
   setIndexedHead(headHash);
 
   if (options.persist === true) {
-    exportGraph(graph, indexDir, headHash, cacheKey);
+    exportGraph(graph, indexDir, headHash, cacheKey, gitBasis);
     emit(options, {
       step: "cache-saved",
       message: `Index saved to ${indexDir}`,
@@ -196,5 +215,5 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
     });
   }
 
-  return { graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: false };
+  return { graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: false, gitBasis };
 }

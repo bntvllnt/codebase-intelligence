@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,10 +17,27 @@ const COMMENT_FILES = {
 const COMMENTS_ONLY = rulesConfig({ "no-comments": "warn" });
 const ciJsonSchema = z.object({ verdict: z.string(), check: z.object({ findings: z.array(z.object({ fingerprint: z.string() })) }) });
 
-/** What a stored ref name looks like in a scope label: a kind and the first 8 hex of a hash, never the name. */
-function refLabel(name: string, kind: "ref" | "sha" = "ref"): string {
-  return `${kind}:${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+/** The key a history file's ref hashes are made with. It sits beside the file and is never part of it. */
+const keyFile = (dir: string): string => `${h.historyFile(dir)}.key`;
+const keyOf = (dir: string): string => fs.readFileSync(keyFile(dir), "utf-8").trim();
+
+/** The 12 hex a history file stores for a ref name or commit id: a keyed hash, so it cannot be guessed back to a name. */
+function storedRefHash(dir: string, name: string): string {
+  return createHmac("sha256", keyOf(dir)).update(name).digest("hex").slice(0, 12);
 }
+
+/** What a stored ref name looks like in a scope label: a kind and the first 8 hex of its keyed hash, never the name. */
+function refLabel(dir: string, name: string, kind: "ref" | "sha" = "ref"): string {
+  return `${kind}:${storedRefHash(dir, name).slice(0, 8)}`;
+}
+
+/** The label of a plaintext ref name an earlier version wrote: there is no key for it, so it reads back as a plain hash. */
+function legacyRefLabel(name: string): string {
+  return `ref:${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+}
+
+const storedRef = z.object({ kind: z.string(), hash: z.string() }).nullable();
+const storedScopes = z.array(z.object({ basis: z.object({ scope: z.object({ base: storedRef, changedSince: storedRef }) }) }));
 
 describe("history snapshots v2: the reported repro", () => {
   it("separates added from noLongerSeen when one dependency replaces another, and names every verdict", async () => {
@@ -230,7 +247,7 @@ describe("history snapshots v2: scope", () => {
     await h.ci(dir, ["--new-only", "--base", "HEAD"]);
     const comparison = must((await h.history(dir)).comparison, "comparison");
     const findings = must(comparison.findings, "findings");
-    const label = `new-only(${refLabel("HEAD")})`;
+    const label = `new-only(${refLabel(dir, "HEAD")})`;
     expect(findings.outOfScope.total).toBe(3);
     expect(findings.noLongerSeen.total).toBe(0);
     expect(findings.persisting.total).toBe(0);
@@ -344,15 +361,109 @@ describe("history snapshots v2: scope", () => {
     const text = fs.readFileSync(h.historyFile(dir), "utf-8");
     expect(text).not.toContain("secret-branch-name");
     expect(text).not.toContain(sha);
-    const schema = z.array(z.object({ basis: z.object({ scope: z.object({ base: z.object({ kind: z.string(), hash: z.string() }).nullable() }) }) }));
-    const [first, second] = schema.parse(h.rawEntries(dir)).map((entry) => entry.basis.scope.base);
-    expect(first).toEqual({ kind: "ref", hash: createHash("sha256").update("release/secret-branch-name").digest("hex").slice(0, 12) });
-    expect(second).toEqual({ kind: "sha", hash: createHash("sha256").update(sha).digest("hex").slice(0, 12) });
+    const [first, second] = storedScopes.parse(h.rawEntries(dir)).map((entry) => entry.basis.scope.base);
+    expect(must(first, "base").hash).not.toBe(createHash("sha256").update("release/secret-branch-name").digest("hex").slice(0, 12));
+    expect(must(second, "base").hash).not.toBe(createHash("sha256").update(sha).digest("hex").slice(0, 12));
+    expect(first).toEqual({ kind: "ref", hash: storedRefHash(dir, "release/secret-branch-name") });
+    expect(second).toEqual({ kind: "sha", hash: storedRefHash(dir, sha) });
     const comparison = must((await h.history(dir)).comparison, "comparison");
-    expect(comparison.previous.scope).toBe(`new-only(${refLabel("release/secret-branch-name")})`);
-    expect(comparison.latest.scope).toBe(`new-only(${refLabel(sha, "sha")})`);
+    expect(comparison.previous.scope).toBe(`new-only(${refLabel(dir, "release/secret-branch-name")})`);
+    expect(comparison.latest.scope).toBe(`new-only(${refLabel(dir, sha, "sha")})`);
     expect(JSON.stringify(comparison)).not.toContain("secret-branch-name");
   }, 240_000);
+
+  it("keeps the key for ref hashes in a separate private file, creates it only when a ref is recorded, and reads a lost key as a changed scope", async () => {
+    const dir = h.project(scopeFiles(), COMMENTS_ONLY);
+    h.initGit(dir);
+    await h.ci(dir, ["--all"]);
+    expect(fs.existsSync(keyFile(dir))).toBe(false);
+
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    expect(keyOf(dir)).toMatch(/^[0-9a-f]{64}$/);
+    expect(fs.statSync(keyFile(dir)).mode % 0o1000).toBe(0o600);
+    expect(fs.readFileSync(h.historyFile(dir), "utf-8")).not.toContain(keyOf(dir));
+    expect(fs.readdirSync(path.dirname(h.historyFile(dir))).filter((name) => name.includes("history.json") && name.endsWith(".tmp"))).toEqual([]);
+
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    expect(must((await h.history(dir)).comparison, "comparison").metrics.findings.status).toBe("comparable");
+
+    fs.rmSync(keyFile(dir));
+    await h.ci(dir, ["--new-only", "--base", "HEAD"]);
+    const lost = must((await h.history(dir)).comparison, "comparison");
+    expect(lost.metrics.findings.status).toBe("not-comparable");
+    expect(lost.metrics.findings.reasons.join(" ")).toContain("scope changed");
+    expect(lost.metrics.health.status).toBe("comparable");
+  }, 300_000);
+
+  it("detects a changed --base as a scope change and a changed --changed-since the same way, with the same out-of-scope reading as before", async () => {
+    const dir = h.project(scopeFiles(), COMMENTS_ONLY);
+    h.initGit(dir);
+    h.write(dir, "src/a.ts", "export const a = 1;\n// one\n// two\n// added to a\n");
+    h.commit(dir, "touch a");
+    h.write(dir, "src/b.ts", "export const b = 2;\n// three\n// added to b\n");
+    h.commit(dir, "touch b");
+
+    await h.ci(dir, ["--new-only", "--base", "HEAD~1"]);
+    await h.ci(dir, ["--new-only", "--base", "HEAD~2"]);
+    const base = must((await h.history(dir)).comparison, "comparison");
+    const [firstBase, secondBase] = storedScopes.parse(h.rawEntries(dir)).map((entry) => entry.basis.scope.base);
+    expect(must(firstBase, "base").hash).not.toBe(must(secondBase, "base").hash);
+    expect(base.metrics.findings.status).toBe("not-comparable");
+    expect(base.metrics.findings.reasons.join(" ")).toContain(`scope changed (new-only(${refLabel(dir, "HEAD~1")}) -> new-only(${refLabel(dir, "HEAD~2")}))`);
+    expect(must(base.findings, "findings").newlyInScope).toMatchObject({ total: 3, items: [{ file: "src/a.ts", count: 3 }] });
+    expect(must(base.findings, "findings").added.total).toBe(0);
+    expect(base.metrics.health.status).toBe("comparable");
+
+    await h.ci(dir, ["--all", "--changed-since", "HEAD~1"]);
+    await h.ci(dir, ["--all", "--changed-since", "HEAD~2"]);
+    const since = must((await h.history(dir)).comparison, "comparison");
+    expect(since.metrics.findings.status).toBe("not-comparable");
+    expect(since.metrics.findings.reasons.join(" ")).toContain(`changed-since(${refLabel(dir, "HEAD~1")}) -> changed-since(${refLabel(dir, "HEAD~2")})`);
+    expect(must(since.findings, "findings").newlyInScope).toMatchObject({ total: 1, items: [{ file: "src/a.ts", count: 1 }] });
+    expect(must(since.findings, "findings").added.total).toBe(0);
+    expect(since.metrics.health.status).toBe("comparable");
+
+    await h.ci(dir, ["--all", "--changed-since", "HEAD~2"]);
+    expect(must((await h.history(dir)).comparison, "comparison").metrics.findings.status).toBe("comparable");
+  }, 420_000);
+
+  it("keeps the same --base and --changed-since comparable after HEAD moved, and writes no ref or branch name anywhere", async () => {
+    const dir = h.project(scopeFiles(), COMMENTS_ONLY);
+    h.initGit(dir);
+    h.git(dir, ["branch", "release/secret-base-name"]);
+    h.git(dir, ["branch", "feature/secret-since-name"]);
+    const tip = h.git(dir, ["rev-parse", "HEAD"]).trim();
+    h.write(dir, "src/c.ts", "export const c = 3;\n// four\n");
+    h.commit(dir, "first");
+    await h.ci(dir, ["--new-only", "--base", "release/secret-base-name"]);
+    h.write(dir, "src/d.ts", "export const d = 4;\n");
+    h.commit(dir, "second");
+    await h.ci(dir, ["--new-only", "--base", "release/secret-base-name"]);
+    const base = must((await h.history(dir)).comparison, "comparison");
+    expect(base.metrics.findings.status).toBe("comparable");
+    expect(base.metrics.health.status).toBe("comparable");
+
+    await h.ci(dir, ["--all", "--changed-since", "feature/secret-since-name"]);
+    h.write(dir, "src/e.ts", "export const e = 5;\n");
+    h.commit(dir, "third");
+    await h.ci(dir, ["--all", "--changed-since", "feature/secret-since-name"]);
+    const since = must((await h.history(dir)).comparison, "comparison");
+    expect(since.metrics.findings.status).toBe("comparable");
+    expect(since.metrics.health.status).toBe("comparable");
+
+    const outputs = [
+      fs.readFileSync(h.historyFile(dir), "utf-8"),
+      JSON.stringify(await h.history(dir)),
+      await h.historyText(dir),
+      fs.readFileSync(keyFile(dir), "utf-8"),
+    ];
+    for (const text of outputs) {
+      for (const secret of ["secret-base-name", "secret-since-name", "release/", "feature/", tip, tip.slice(0, 12)]) expect(text).not.toContain(secret);
+    }
+    const [baseScope, , sinceScope] = storedScopes.parse(h.rawEntries(dir)).map((entry) => entry.basis.scope);
+    expect(must(baseScope, "scope").base?.hash).toBe(storedRefHash(dir, "release/secret-base-name"));
+    expect(must(sinceScope, "scope").changedSince?.hash).toBe(storedRefHash(dir, "feature/secret-since-name"));
+  }, 420_000);
 
   it("hashes a plaintext ref name written by an earlier tool version when reading it back", async () => {
     const dir = h.project(scopeFiles(), COMMENTS_ONLY);
@@ -364,7 +475,7 @@ describe("history snapshots v2: scope", () => {
     });
     const result = await h.history(dir);
     const comparison = must(result.comparison, "comparison");
-    expect(comparison.latest.scope).toBe(`new-only(${refLabel("release/legacy-plaintext")})`);
+    expect(comparison.latest.scope).toBe(`new-only(${legacyRefLabel("release/legacy-plaintext")})`);
     expect(JSON.stringify(result)).not.toContain("legacy-plaintext");
     expect(comparison.metrics.findings.status).toBe("comparable");
   }, 240_000);
@@ -379,7 +490,7 @@ describe("history snapshots v2: scope", () => {
     h.commit(dir, "third");
     await h.ci(dir, ["--all", "--changed-since", "HEAD~1"]);
     const moved = must((await h.history(dir)).comparison, "comparison");
-    expect(moved.latest.scope).toBe(`changed-since(${refLabel("HEAD~1")})`);
+    expect(moved.latest.scope).toBe(`changed-since(${refLabel(dir, "HEAD~1")})`);
     expect(moved.metrics.findings.status).toBe("comparable");
     expect(moved.metrics.health.status).toBe("comparable");
 
@@ -388,7 +499,7 @@ describe("history snapshots v2: scope", () => {
     const diff = must((await h.history(dir)).comparison, "comparison");
     expect(diff.latest.scope).toBe("diff-file");
     expect(diff.metrics.findings.status).toBe("not-comparable");
-    expect(diff.metrics.findings.reasons.join(" ")).toContain(`changed-since(${refLabel("HEAD~1")}) -> diff-file`);
+    expect(diff.metrics.findings.reasons.join(" ")).toContain(`changed-since(${refLabel(dir, "HEAD~1")}) -> diff-file`);
 
     await h.ci(dir, ["--all", "--changed-since", "no-such-ref"]);
     const bad = must((await h.history(dir)).comparison, "comparison");
@@ -521,6 +632,32 @@ describe("history file problems", () => {
     await holder.done;
     const recorded = await h.ci(dir, ["--all", "--fail-on", "warn"]);
     expect(recorded.status).toBe(plain.status);
+    expect(recorded.stderr).not.toContain("could not record history");
+    expect(h.rawEntries(dir)).toHaveLength(1);
+  }, 180_000);
+
+  it("never takes the lock of a live local writer, however old its heartbeat looks, and leaves that lock exactly as it was", async () => {
+    const dir = h.project(COMMENT_FILES, COMMENTS_ONLY);
+    const plain = await h.cli(["ci", dir, "--all", "--force", "--json", "--fail-on", "warn"]);
+
+    const holder = await h.holdLock(dir, 24_000);
+    const lock = `${h.historyFile(dir)}.lock`;
+    const before = fs.readFileSync(lock, "utf-8");
+    const longAgo = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(lock, longAgo, longAgo);
+
+    const blocked = await h.ci(dir, ["--all", "--fail-on", "warn"]);
+    expect(blocked.status).toBe(plain.status);
+    expect(ciJsonSchema.parse(JSON.parse(blocked.stdout)).verdict).toBe(ciJsonSchema.parse(JSON.parse(plain.stdout)).verdict);
+    expect(blocked.stderr).toContain("could not record history");
+    expect(blocked.stderr).toContain("history is locked");
+    expect(blocked.stderr).toContain("running");
+    expect(blocked.stderr).toContain("wrote nothing");
+    expect(fs.existsSync(h.historyFile(dir))).toBe(false);
+    expect(fs.readFileSync(lock, "utf-8")).toBe(before);
+
+    await holder.done;
+    const recorded = await h.ci(dir, ["--all", "--fail-on", "warn"]);
     expect(recorded.stderr).not.toContain("could not record history");
     expect(h.rawEntries(dir)).toHaveLength(1);
   }, 180_000);

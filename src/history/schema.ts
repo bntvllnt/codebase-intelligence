@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gitRefsSchema } from "../persistence/git-basis.js";
 import type { FindingHistoryEntry, FindingHistoryEntryV2 } from "../types/index.js";
 import { refId } from "./identity.js";
 
@@ -25,9 +26,7 @@ const legacyFields = {
 const legacyEntrySchema: z.ZodType<FindingHistoryEntry> = z.object(legacyFields);
 
 /** A hashed ref. A plaintext name from an earlier entry is hashed on read, so it never reaches a comparison or output. */
-const refIdSchema = z.union([z.object({ kind: z.enum(["sha", "ref"]), hash: z.string() }), z.string().transform(refId)]);
-
-const gitRefsSchema = z.object({ remoteBranches: z.enum(["none", "one", "many"]), tags: z.enum(["none", "some"]) });
+const refIdSchema = z.union([z.object({ kind: z.enum(["sha", "ref"]), hash: z.string() }), z.string().transform((name) => refId(name))]);
 
 const basisSchema = z.object({
   toolVersion: z.string(),
@@ -37,6 +36,7 @@ const basisSchema = z.object({
   baseline: z.object({ hash: z.string().nullable(), ignored: z.number() }),
   git: z.enum(["non-git", "shallow", "full"]),
   gitRefs: gitRefsSchema.nullable().default(null),
+  offHead: z.string().nullable().default(null),
   scope: z.object({
     gate: z.enum(["all", "new-only"]),
     base: refIdSchema.nullable(),

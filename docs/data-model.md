@@ -577,7 +577,7 @@ interface FindingHistoryEntryV2 extends FindingHistoryEntry {
             coverage: { source: CoverageSource; measured: number; estimated: number; total: number } };
   identities: HistoryIdentity[];           // { ruleId, file (posix), messageHash, analyzed, count }
   scopeFiles: HistoryScopeFiles;           // file hashes, plus line-range and content hashes (below)
-  basis: HistoryBasis;                     // tool version, analysis mode, coverage, config hashes, baseline, git shape and ref coverage, scope, gates
+  basis: HistoryBasis;                     // tool version, analysis mode, coverage, config hashes, baseline, git shape, ref coverage and off-HEAD digest, scope, gates
 }
 
 interface HistoryScopeFiles {
@@ -587,15 +587,20 @@ interface HistoryScopeFiles {
   contents?: Record<string, string>;       // file hash -> content hash, only for files with findings (rename evidence); never content
 }
 
-interface HistoryRefId { kind: "sha" | "ref"; hash: string }          // a ref name is never stored; "sha" is a commit id
+interface HistoryRefId { kind: "sha" | "ref"; hash: string }          // a ref name is never stored; "sha" is a commit id; hash is a keyed HMAC prefix (12 hex)
 interface HistoryGitRefs { remoteBranches: "none" | "one" | "many"; tags: "none" | "some" }   // what `git log --all` can see
+interface GitBasis {                       // the git state a graph's churn was measured against; stored with the index and with each entry
+  shape: "non-git" | "shallow" | "full";
+  refs: HistoryGitRefs | null;             // null when refs could not be read or the directory is not a Git repository
+  offHead: string | null;                  // 16-hex digest of `git rev-list --all --not HEAD`; null when not a Git repository or it could not be computed
+}
 ```
 
-`HistoryBasis.scope` records `base` and `changedSince` as `HistoryRefId | null`, `diffFile` as a boolean, `fellBack`, and `ranges` (a hash of the normalized per-file line ranges applied, or null). `HistoryBasis.gitRefs` is `HistoryGitRefs | null` (null when refs could not be read or the directory is not a Git repository). Plaintext refs written by an earlier version are hashed when read.
+`HistoryBasis.scope` records `base` and `changedSince` as `HistoryRefId | null`, `diffFile` as a boolean, `fellBack`, and `ranges` (a hash of the normalized per-file line ranges applied, or null). The `hash` of a `HistoryRefId` is HMAC-SHA-256 under a random key kept in `.codebase-intelligence/history.json.key`, never in the history file. `HistoryBasis.git`, `gitRefs` and `offHead` are the fields of `GitBasis` (`shape`, `refs`, `offHead`); an entry from before `offHead` was recorded reads back with `offHead: null`. `HistoryBasis.baseline.hash` is the hash of the baseline set `ci` applied (`CheckObservation.baseline`, sorted, deduplicated, serialized as JSON), or null without a baseline. Plaintext refs written by an earlier version are hashed (unkeyed) when read.
 
-`HistoryComparison` (from `history --json`) holds `latest`/`previous` summaries, per-metric `HistoryMetricComparison` (`status`: `comparable | not-comparable | unknown`, `reasons[]`) for `health`, `findings` and `gates`, `verdicts` (overall, health, check, each with `previous`, `current`, `changed`, `status`), the `health` score `delta` (null unless comparable), `findings` (`added`, `persisting`, `noLongerSeen`, `outOfScope`, `newlyInScope`, `moved`; null when an entry has no identities), and fingerprint `observations`. `moved` is `{ total, items: [{ ruleId, from, to, count }], truncated }`.
+`HistoryComparison` (from `history --json`) holds `latest`/`previous` summaries, per-metric `HistoryMetricComparison` (`status`: `comparable | not-comparable | unknown`, `reasons[]`) for `health`, `findings` and `gates`, `verdicts` (overall, health, check, each with `previous`, `current`, `changed`, `status`), the `health` score `delta` (null unless comparable), `findings` (`status`, the same value as `metrics.findings.status`, then `added`, `persisting`, `noLongerSeen`, `outOfScope`, `newlyInScope`, `moved`; null when an entry has no identities), and fingerprint `observations`. When `findings.status` is not `comparable` the buckets are observations of two different runs, not a trend. `moved` is `{ total, items: [{ ruleId, from, to, count }], truncated }`. `FindingHistoryResult.trend.delta` is the raw difference in fingerprint counts between the last two entries and says nothing about comparability.
 
-`CheckScope` and `CheckObservation` are the scope facts a check run applied (including fallbacks to a full check and, for `--changed-since` and `--diff-file`, the normalized line `ranges` per file). `runCi` passes them to an optional `observe` callback; they are not part of `CiResult`.
+`CheckScope` and `CheckObservation` are the facts a check run applied (including fallbacks to a full check, for `--changed-since` and `--diff-file` the normalized line `ranges` per file, and `baseline`, the set of baseline fingerprints actually applied). `runCi` passes them to an optional `observe` callback; they are not part of `CiResult`.
 
 ## Doctor Result
 
