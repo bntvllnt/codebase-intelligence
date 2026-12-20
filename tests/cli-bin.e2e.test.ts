@@ -3,8 +3,11 @@ import fs from "node:fs";
 import nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getFixtureSrcPath } from "./helpers/pipeline.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
@@ -77,4 +80,58 @@ describe("package bin entry", () => {
     expect(viaBin.stdout.trim()).toBe(pkg.version);
     expect(cacheFiles(viaBin.cacheDir)).toBe(0);
   });
+});
+
+/** Writes a Node module hook that appends every resolved MCP SDK URL to `log`, and returns its --import file. */
+function sdkLoadRecorder(): { register: string; log: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbi-sdk-hook-"));
+  tempDirs.push(dir);
+  const log = path.join(dir, "sdk-loads.txt");
+  fs.writeFileSync(
+    path.join(dir, "hooks.mjs"),
+    [
+      'import fs from "node:fs";',
+      "export async function resolve(specifier, context, next) {",
+      "  const result = await next(specifier, context);",
+      `  if (result.url.includes("@modelcontextprotocol")) fs.appendFileSync(${JSON.stringify(log)}, result.url + "\\n");`,
+      "  return result;",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const register = path.join(dir, "register.mjs");
+  fs.writeFileSync(register, `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(path.join(dir, "hooks.mjs")).href)});\n`);
+  return { register, log };
+}
+
+const sdkLoads = (log: string): string[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : []);
+
+describe("MCP SDK loading", () => {
+  it("is skipped by commands that do not start the MCP server", () => {
+    const { register, log } = sdkLoadRecorder();
+    for (const args of [["--version"], ["--help"], ["overview", getFixtureSrcPath(), "--json"]]) {
+      const res = spawnSync(process.execPath, ["--import", register, bin, ...args], { cwd: repoRoot, encoding: "utf-8" });
+      expect(res.status, `${args.join(" ")}: ${res.stderr}`).toBe(0);
+    }
+    expect(sdkLoads(log)).toEqual([]);
+  });
+
+  it("still happens in MCP mode, which serves tools over stdio", async () => {
+    const { register, log } = sdkLoadRecorder();
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", register, bin, getFixtureSrcPath()],
+      cwd: repoRoot,
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "cli-bin-e2e", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toContain("codebase_overview");
+    } finally {
+      await client.close();
+    }
+    expect(sdkLoads(log).some((url) => url.includes("/server/mcp.js"))).toBe(true);
+  }, 60_000);
 });
