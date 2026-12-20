@@ -54,7 +54,7 @@ import {
 import { promptSelection } from "./install/prompt.js";
 import { runCheck, exitCodeFor } from "./rules/check.js";
 import { formatResult, formatSummaryLine } from "./rules/format.js";
-import { ConfigError } from "./config/index.js";
+import { ConfigError, loadConfig } from "./config/index.js";
 import type { CacheFacts, CodebaseGraph, OutputFormat } from "./types/index.js";
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -94,6 +94,21 @@ function validatedFlag(parsed: FlagParse): number | undefined {
   if (parsed.ok) return parsed.value;
   process.stderr.write(`Error: ${parsed.error}\n`);
   return process.exit(2);
+}
+
+/**
+ * Run a step that loads the project config and turn a ConfigError into the usage-error exit.
+ * The operation runner reports any thrown error as a generic failure (exit 1), so commands whose
+ * gates come from the config check it here first and exit 2 with nothing on stdout.
+ */
+function exitOnConfigError(load: () => unknown): void {
+  try {
+    load();
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    process.stderr.write(`Config error: ${err.message}\n`);
+    process.exit(2);
+  }
 }
 
 function printOperationError(result: { error: string; data?: unknown }): never {
@@ -273,6 +288,7 @@ interface CiOptions extends CliCommandOptions {
   maxNew?: string;
   base?: string;
   all?: boolean;
+  newOnly?: boolean;
   baseline?: string;
   comment?: string;
   summary?: boolean;
@@ -823,7 +839,7 @@ program
   .description("Compute a CI-gateable health score with maintainability, CRAP, coverage, and risk hotspots")
   .argument("<path>", "Path to TypeScript codebase")
   .option("--score", "Print compact health score text")
-  .option("--min-score <n>", "Minimum health score before exit 1 (default: 70)")
+  .option("--min-score <n>", "Minimum health score before exit 1 (default: thresholds.health.minScore from the config, else 70)")
   .option("--json", "Output as JSON")
   .option("--force", "Re-index even if HEAD unchanged")
   .action((targetPath: string, options: HealthOptions) => {
@@ -832,6 +848,7 @@ program
       score: options.score,
     });
     const { graph } = loadGraph(targetPath, forceOption(options));
+    exitOnConfigError(() => loadConfig(path.resolve(targetPath)));
     const result = runCliOperation(operations.health, graph, input, { rootDir: path.resolve(targetPath) });
 
     if (options.json) {
@@ -1196,13 +1213,13 @@ program
   .description("Run one PR-friendly quality gate around check, changes, health, and architecture signals")
   .argument("<path>", "Path to TypeScript codebase")
   .option("--config <path>", "Config file path (overrides discovery)")
-  .option("--base <ref>", "Base git ref for new-only gating (default: origin/main)")
-  .option("--new-only", "Gate only new findings (default)")
+  .option("--base <ref>", "Base git ref for new-only gating (default: ci.base, else origin/main)")
+  .option("--new-only", "Gate only new findings (default: ci.gate, else new-only)")
   .option("--all", "Gate all findings")
   .option("--fail-on <severity>", "Severity that fails the gate: error, warn, never")
-  .option("--min-score <n>", "Minimum health score before exit 1")
-  .option("--max-new <n>", "Maximum new findings allowed")
-  .option("--baseline <path>", "Existing findings baseline JSON")
+  .option("--min-score <n>", "Minimum health score before exit 1 (default: ci.minScore, then thresholds.health.minScore, else 0)")
+  .option("--max-new <n>", "Maximum new findings allowed (default: ci.maxNew, else no limit)")
+  .option("--baseline <path>", "Existing findings baseline JSON; must exist (default: baseline from the config)")
   .option("--format <fmt>", "text, json, sarif, markdown, annotations, pr-comment-github, pr-comment-gitlab, badge, codeclimate, compact")
   .option("--output <path>", "Write formatted output to file")
   .option("--comment <mode>", "PR comment mode: markdown")
@@ -1227,6 +1244,14 @@ program
     }
     const minScore = validatedFlag(parseScoreFlag("--min-score", options.minScore));
     const maxNew = validatedFlag(parseCountFlag("--max-new", options.maxNew));
+    if (options.comment !== undefined && options.comment !== "markdown") {
+      process.stderr.write(`Error: --comment must be one of: markdown (got ${JSON.stringify(options.comment)})\n`);
+      process.exit(2);
+    }
+    if (options.all === true && options.newOnly === true) {
+      process.stderr.write("Error: --all and --new-only cannot be used together\n");
+      process.exit(2);
+    }
 
     try {
       const rootDir = path.resolve(targetPath);
@@ -1234,7 +1259,7 @@ program
       const result = runCi(graph, rootDir, {
         configPath: options.config,
         base: options.base,
-        newOnly: options.all === true ? false : true,
+        newOnly: options.all === true ? false : options.newOnly === true ? true : undefined,
         failOn,
         minScore,
         maxNew,

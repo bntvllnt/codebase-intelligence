@@ -19,6 +19,7 @@ import type {
   SymbolContextError,
   SymbolContextResult,
 } from "../core/index.js";
+import { configNote, isConfigSource } from "../config/gates.js";
 import { formatLspSnapshotText, type LspSnapshot } from "../lsp/index.js";
 import { formatOwnershipText, type OwnershipResult } from "../ownership/index.js";
 import { formatArchitectureRecommendationsText, type ArchitectureRecommendationsResult } from "../recommendations/index.js";
@@ -727,13 +728,14 @@ export function formatContentDriftText(result: ContentDriftResult): string {
  */
 export function formatHealthText(result: HealthResult, input: HealthOptions = {}): string {
   if (input.score) {
-    return `Health Score: ${result.score.toFixed(2)} (${result.verdict}, min ${result.minScore})`;
+    const source = isConfigSource(result.minScoreSource) ? `, ${result.minScoreSource}` : "";
+    return `Health Score: ${result.score.toFixed(2)} (${result.verdict}, min ${result.minScore}${source})`;
   }
 
   const lines = [
     `Health Score: ${result.score.toFixed(2)} (${result.verdict})`,
     "────────────────────────",
-    `Min score: ${result.minScore}`,
+    `Min score: ${result.minScore}${configNote(result.minScoreSource)}`,
     `Coverage: ${result.coverage.coveredFiles}/${result.coverage.totalFiles} files with positive coverage or a test association`,
     `Evidence: ${result.coverage.measuredFiles} measured, ${result.coverage.estimatedFiles} estimated from test presence`,
     `Score gap: ${result.feedback.scoreGap.toFixed(2)}`,

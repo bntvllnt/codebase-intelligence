@@ -1,3 +1,4 @@
+import { configNote, DEFAULT_HEALTH_MIN_SCORE, type GateSource } from "../config/gates.js";
 import type { CodebaseGraph, FileMetrics, GraphNode } from "../types/index.js";
 import { loadCoverage, type CoverageSource } from "./coverage.js";
 import {
@@ -11,6 +12,8 @@ import {
 
 export interface HealthOptions {
   minScore?: number;
+  /** Where `minScore` came from. Defaults to `flag` when a value is given and `default` when it is not. */
+  minScoreSource?: GateSource;
   score?: boolean;
 }
 
@@ -46,6 +49,7 @@ export interface HealthFileResult {
 export interface HealthResult {
   score: number;
   minScore: number;
+  minScoreSource: GateSource;
   verdict: HealthVerdict;
   summary: string;
   components: {
@@ -136,10 +140,16 @@ function compareFiles(left: HealthFileResult, right: HealthFileResult): number {
     || left.file.localeCompare(right.file);
 }
 
-function healthSummary(hotspots: readonly HealthFileResult[], score: number, minScore: number, verdict: HealthVerdict): string {
-  if (hotspots.length === 0) return `Health ${score.toFixed(2)}/${minScore} ${verdict}; no source files found.`;
+function healthSummary(
+  hotspots: readonly HealthFileResult[],
+  score: number,
+  threshold: { minScore: number; source: GateSource },
+  verdict: HealthVerdict,
+): string {
+  const head = `Health ${score.toFixed(2)}/${threshold.minScore}${configNote(threshold.source)} ${verdict}`;
+  if (hotspots.length === 0) return `${head}; no source files found.`;
   const [top] = hotspots;
-  return `Health ${score.toFixed(2)}/${minScore} ${verdict}; top risk ${top.file} (${top.riskScore.toFixed(2)}).`;
+  return `${head}; top risk ${top.file} (${top.riskScore.toFixed(2)}).`;
 }
 
 export function computeHealth(
@@ -147,7 +157,8 @@ export function computeHealth(
   options: HealthOptions = {},
   context: HealthContext = {},
 ): HealthResult {
-  const minScore = options.minScore ?? 70;
+  const minScore = options.minScore ?? DEFAULT_HEALTH_MIN_SCORE;
+  const minScoreSource = options.minScoreSource ?? (options.minScore === undefined ? "default" : "flag");
   const nodes = nodeMap(graph);
   const coverageLookup = loadCoverage(context.rootDir);
   const files: HealthFileResult[] = [];
@@ -219,8 +230,9 @@ export function computeHealth(
   return {
     score,
     minScore,
+    minScoreSource,
     verdict,
-    summary: healthSummary(hotspots, score, minScore, verdict),
+    summary: healthSummary(hotspots, score, { minScore, source: minScoreSource }, verdict),
     components,
     coverage,
     feedback: healthFeedback(score, minScore, coverage),

@@ -1,6 +1,19 @@
 import fs from "fs";
 import path from "path";
+import { z } from "zod";
 import type { CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
+import { ConfigError, loadConfig } from "../config/index.js";
+import {
+  configNote,
+  isConfigSource,
+  resolveBaseline,
+  resolveCiBase,
+  resolveCiMinScore,
+  resolveCiMode,
+  resolveMaxNew,
+  type GateSource,
+  type ResolvedGate,
+} from "../config/gates.js";
 import { computeChanges } from "../core/index.js";
 import { computeHealth, type HealthResult } from "../health/index.js";
 import { runCheck } from "../rules/check.js";
@@ -20,9 +33,14 @@ import { computeWorkspaces, type WorkspacesResult } from "../workspaces/index.js
 export type CiFormat = OutputFormat;
 export type CiExitCode = 0 | 1;
 
+/**
+ * Explicit settings for one `ci` run. A field left undefined falls through to the config file and
+ * then the built-in default, in the order documented in `config/gates.ts`.
+ */
 export interface CiOptions {
   configPath?: string;
   base?: string;
+  /** True for `--new-only`, false for `--all`, undefined to use `ci.gate` or the new-only default. */
   newOnly?: boolean;
   failOn?: "error" | "warn" | "never";
   minScore?: number;
@@ -41,6 +59,9 @@ export interface CiGate {
   name: string;
   verdict: Verdict;
   summary: string;
+  /** The numeric limit this gate applied: a minimum score for `health`, a finding count for `max-new`. */
+  threshold?: number;
+  thresholdSource?: GateSource;
 }
 
 export interface CiResult {
@@ -56,31 +77,52 @@ export interface CiResult {
   workspaces?: WorkspacesResult;
   baseline: {
     path?: string;
+    source?: GateSource;
     ignoredFindings: number;
   };
 }
 
-function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
-  if (!baselinePath) return new Set<string>();
-  const resolved = path.resolve(rootDir, baselinePath);
-  if (!fs.existsSync(resolved)) return new Set<string>();
-  const parsed: unknown = JSON.parse(fs.readFileSync(resolved, "utf-8"));
-  if (Array.isArray(parsed)) return new Set(parsed.filter((item): item is string => typeof item === "string"));
-  if (parsed && typeof parsed === "object" && "findings" in parsed) {
-    const findings = (parsed as { findings?: unknown }).findings;
-    if (Array.isArray(findings)) {
-      return new Set(
-        findings
-          .map((item) => item && typeof item === "object" && "fingerprint" in item ? (item as { fingerprint?: unknown }).fingerprint : undefined)
-          .filter((item): item is string => typeof item === "string"),
-      );
-    }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const stringItems = z.array(z.unknown()).transform((items) => items.filter((item): item is string => typeof item === "string"));
+const findingFingerprints = z
+  .array(z.unknown())
+  .transform((items) => items.flatMap((item) => (isRecord(item) && typeof item.fingerprint === "string" ? [item.fingerprint] : [])));
+
+/** A baseline is a list of fingerprints, `{ "fingerprints": [...] }`, or `{ "findings": [{ "fingerprint": ... }] }`. */
+const baselineSchema = z.union([
+  stringItems,
+  z.object({ findings: findingFingerprints }).transform((value) => value.findings),
+  z.object({ fingerprints: stringItems }).transform((value) => value.fingerprints),
+]);
+
+/**
+ * Read the baseline file named by a flag or the config. A baseline that cannot be used is an error,
+ * never an empty baseline: an empty one would let every known finding fail the gate again, or hide
+ * that the file was never read.
+ * @throws {ConfigError} when the file is missing, is not a file, is not JSON, or has no fingerprint list.
+ */
+function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): Set<string> {
+  const label = baseline.source === "flag" ? "--baseline" : "baseline (config)";
+  const resolved = path.resolve(rootDir, baseline.value);
+  if (!fs.existsSync(resolved)) throw new ConfigError(`${label}: baseline file not found: ${baseline.value}`);
+  if (!fs.statSync(resolved).isFile()) throw new ConfigError(`${label}: baseline is not a file: ${baseline.value}`);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+  } catch {
+    throw new ConfigError(`${label}: baseline file is not valid JSON: ${baseline.value}`);
   }
-  if (parsed && typeof parsed === "object" && "fingerprints" in parsed) {
-    const fingerprints = (parsed as { fingerprints?: unknown }).fingerprints;
-    if (Array.isArray(fingerprints)) return new Set(fingerprints.filter((item): item is string => typeof item === "string"));
+  const result = baselineSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new ConfigError(
+      `${label}: baseline file has no fingerprint list: ${baseline.value} (expected an array of fingerprints, {"fingerprints": [...]} or {"findings": [{"fingerprint": ...}]})`,
+    );
   }
-  return new Set<string>();
+  return new Set(result.data);
 }
 
 /**
@@ -93,40 +135,50 @@ function overallVerdict(gates: readonly CiGate[]): CiResult["verdict"] {
 
 function ciSummary(verdict: CiResult["verdict"], gates: readonly CiGate[], check: CheckResult, health: HealthResult, workspaces: WorkspacesResult | undefined): string {
   const gateList = gates.map((gate) => `${gate.name} ${gate.verdict.toUpperCase()}`).join(", ");
-  return `CI ${verdict.toUpperCase()} [${gateList}]: ${formatSummaryCounts(check)}; health ${health.score.toFixed(2)}/${String(health.minScore)}.${workspaces ? ` ${workspaces.summary}` : ""}`;
+  return `CI ${verdict.toUpperCase()} [${gateList}]: ${formatSummaryCounts(check)}; health ${health.score.toFixed(2)}/${String(health.minScore)}${configNote(health.minScoreSource)}.${workspaces ? ` ${workspaces.summary}` : ""}`;
 }
 
 /**
  * Run check, health and the optional max-new gate and combine them into one verdict.
- * A baseline drops known findings before the check gate is evaluated, so the effective
+ * Every gate value comes from `config/gates.ts`: explicit option, then the config file, then the
+ * default. A baseline drops known findings before the check gate is evaluated, so the effective
  * config (ci.failOn, ci.maxWarnings) and explicit overrides still apply to what remains.
- * Numeric options must already be validated; a non-finite maxNew fails its gate.
+ * Numeric options must already be validated.
+ * @throws {ConfigError} on an invalid config file or a baseline that cannot be read.
  */
 export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions = {}): CiResult {
-  const base = options.base ?? "origin/main";
-  const newOnly = options.newOnly !== false;
+  const { config } = loadConfig(rootDir, { configPath: options.configPath });
+  const base = resolveCiBase(config, options.base);
+  const mode = resolveCiMode(config, options.newOnly === undefined ? undefined : options.newOnly ? "new-only" : "all");
+  const minScore = resolveCiMinScore(config, options.minScore);
+  const maxNew = resolveMaxNew(config, options.maxNew);
+  const baselineGate = resolveBaseline(config, options.baseline);
+  const baseline = baselineGate ? loadBaseline(rootDir, baselineGate) : undefined;
+
   const { baselineIgnored = 0, ...check } = runCheck(graph, rootDir, {
     configPath: options.configPath,
     failOn: options.failOn,
-    gate: newOnly ? "new-only" : "all",
+    gate: mode,
     base,
     production: options.production,
     changedSince: options.changedSince,
     diffFile: options.diffFile,
-    baseline: baselineFingerprints(rootDir, options.baseline),
+    baseline,
   });
-  const health = computeHealth(graph, { minScore: options.minScore ?? 0 }, { rootDir });
+  const health = computeHealth(graph, { minScore: minScore.value, minScoreSource: minScore.source }, { rootDir });
   const changes = computeChanges(graph, "all", rootDir);
   const workspaces = options.changedWorkspaces ? computeWorkspaces(graph, rootDir, { base, changedOnly: true }) : undefined;
   const gates: CiGate[] = [
     { name: "check", verdict: check.verdict, summary: formatSummaryLine(check) },
-    { name: "health", verdict: health.verdict, summary: health.summary },
+    { name: "health", verdict: health.verdict, summary: health.summary, threshold: health.minScore, thresholdSource: health.minScoreSource },
   ];
-  if (options.maxNew !== undefined) {
+  if (maxNew) {
     gates.push({
       name: "max-new",
-      verdict: check.findings.length <= options.maxNew ? "pass" : "fail",
-      summary: `${String(check.findings.length)} finding(s), limit ${String(options.maxNew)}`,
+      verdict: check.findings.length <= maxNew.value ? "pass" : "fail",
+      summary: `${String(check.findings.length)} finding(s), limit ${String(maxNew.value)}${configNote(maxNew.source)}`,
+      threshold: maxNew.value,
+      thresholdSource: maxNew.source,
     });
   }
   const verdict = overallVerdict(gates);
@@ -135,14 +187,14 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     verdict,
     exitCode: verdict === "pass" ? 0 : 1,
     base,
-    newOnly,
+    newOnly: mode === "new-only",
     summary: ciSummary(verdict, gates, check, health, workspaces),
     gates,
     check,
     health,
     changes,
     workspaces,
-    baseline: { path: options.baseline, ignoredFindings: baselineIgnored },
+    baseline: { path: baselineGate?.value, source: baselineGate?.source, ignoredFindings: baselineIgnored },
   };
 }
 
@@ -165,9 +217,15 @@ function ciMarkdown(result: CiResult, format: "markdown" | "pr-comment-github" |
   ].filter(Boolean).join("\n");
 }
 
+/** A gate as the annotation line names it; a config-set threshold is shown with its source. */
+function annotationGate(gate: CiGate): string {
+  const set = gate.thresholdSource !== undefined && isConfigSource(gate.thresholdSource);
+  return `${gate.name} ${gate.verdict}${set ? ` [${String(gate.thresholdSource)}=${String(gate.threshold)}]` : ""}`;
+}
+
 function ciAnnotations(result: CiResult): string {
   const level = result.verdict === "fail" ? "error" : "notice";
-  const gates = result.gates.map((gate) => `${gate.name} ${gate.verdict}`).join("; ");
+  const gates = result.gates.map(annotationGate).join("; ");
   const verdictLine = `::${level} title=Codebase Intelligence CI::CI ${result.verdict.toUpperCase()} (${gates})`;
   return [formatAnnotations(result.check), verdictLine].filter(Boolean).join("\n");
 }
