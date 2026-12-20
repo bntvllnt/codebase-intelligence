@@ -37,8 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
-  `--min-score` must be a plain number from 0 to 100 (fractions such as `72.5`
-  are allowed) and `--max-new` must be a non-negative integer. Before, `ci
+  `--min-score` takes a decimal number from 0 to 100, with an optional sign and
+  fraction (`72.5`, `.5` and `+90` are accepted). `--max-new` takes digits only, so
+  `+1` is rejected. Exponents, hex, percent signs, `Infinity`, `NaN` and empty values
+  are rejected by both. Before, `ci
   --max-new typo` exited 0 with verdict PASS while its `max-new` gate was FAIL,
   `--min-score typo` produced a string threshold, and `--min-score -1` and `101`
   were accepted. An empty `health --min-score ""` no longer silently disables the

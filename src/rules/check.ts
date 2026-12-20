@@ -180,7 +180,7 @@ function withActions(findings: Finding[]): Finding[] {
 }
 
 /** Config overrides plus run-time inputs that filter findings before the verdict is computed. */
-export interface CheckOptions extends ConfigOverrides {
+interface CheckOptions extends ConfigOverrides {
   /** Fingerprints of known findings to drop. The verdict is computed from what remains. */
   baseline?: ReadonlySet<string>;
 }
