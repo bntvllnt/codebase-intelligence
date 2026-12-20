@@ -6,6 +6,7 @@ import {
   nodeLocation,
 } from "./type-facts.js";
 import { extractDuplicationFacts } from "./duplication.js";
+import { getVariableFunction } from "./callable.js";
 
 function parsedSymbol(
   name: string,
@@ -16,7 +17,8 @@ function parsedSymbol(
   isDefault: boolean,
   isExported: boolean,
 ): ParsedSymbol {
-  const { loc } = nodeLocation(sourceFile, node);
+  const implementation = getOverloadImplementation(node);
+  const { loc } = nodeLocation(sourceFile, implementation);
   const typeFacts = checker
     ? declarationTypeFactsFromChecker(name, node, checker)
     : declarationTypeFactsFromSyntax(name, node);
@@ -25,8 +27,8 @@ function parsedSymbol(
     type,
     loc,
     isDefault,
-    complexity: computeComplexity(node),
-    cognitiveComplexity: computeCognitiveComplexity(node),
+    complexity: computeComplexity(implementation),
+    cognitiveComplexity: computeCognitiveComplexity(implementation),
     isExported,
     typeFacts,
     duplication: extractDuplicationFacts(node, sourceFile),
@@ -98,13 +100,25 @@ export function getExportType(node: ts.Declaration): ParsedExport["type"] {
   if (ts.isInterfaceDeclaration(node)) return "interface";
   if (ts.isTypeAliasDeclaration(node)) return "type";
   if (ts.isEnumDeclaration(node)) return "enum";
-  if (ts.isVariableDeclaration(node)) {
-    const init = node.initializer;
-    if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
-      return "function";
-    }
-  }
+  if (ts.isVariableDeclaration(node) && getVariableFunction(node)) return "function";
   return "variable";
+}
+
+function isOverloadableDeclaration(node: ts.Node): node is ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration {
+  return ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node);
+}
+
+export function getOverloadImplementation(node: ts.Node): ts.Node {
+  if (!isOverloadableDeclaration(node) || node.body) return node;
+
+  const name = node.name?.getText();
+  const isStatic = hasModifier(node, ts.SyntaxKind.StaticKeyword);
+  return ts.forEachChild(node.parent, (sibling) => {
+    if (
+      isOverloadableDeclaration(sibling) && sibling.kind === node.kind && sibling.body &&
+      sibling.name?.getText() === name && hasModifier(sibling, ts.SyntaxKind.StaticKeyword) === isStatic
+    ) return sibling;
+  }) ?? node;
 }
 
 export function computeComplexity(node: ts.Node): number {

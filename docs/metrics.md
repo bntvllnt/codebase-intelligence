@@ -16,7 +16,7 @@ All metrics are computed per-file and stored in `FileMetrics`. Module-level aggr
 | **churn** | number | 0-N | git log | Number of commits touching this file. 0 if not a git repo. |
 | **cyclomaticComplexity** | number | 1-N | AST | Avg cyclomatic complexity of exported functions. Counts: if, case, catch, for, while, do, &&, \|\|, ??. |
 | **blastRadius** | number | 0-N | BFS | Count of transitive dependents. If this file changes, N files are potentially affected. |
-| **deadExports** | string[] | - | cross-ref | Export names not consumed by any edge in the graph. |
+| **deadExports** | string[] | - | cross-ref | Export names without a recorded consumer. Named references through `export *` barrels count as consumption. |
 | **hasTests** | boolean | - | filename match | Whether a matching `.test.ts`/`.spec.ts`/`__tests__/` file exists. |
 | **testFile** | string | - | filename match | Relative path to the test file, if found. |
 | **isTestFile** | boolean | - | parser | Whether this file IS a test file (`.test.`/`.spec.`/`__tests__/`). Used to filter test files from coverage and coupling hotspots. |
@@ -65,7 +65,7 @@ Cyclomatic complexity counts decision points in exported functions:
 | `&&`/`\|\|`/`??` operators | +1 |
 | Ternary `? :` | +1 |
 
-Base = 1 (the function itself). Stored per-export, averaged to file-level `cyclomaticComplexity`.
+Each function starts at 1. `cyclomaticComplexity` averages the scores of functions exported and declared in the file. Files without such functions use 1.
 
 ## Risk Trifecta
 

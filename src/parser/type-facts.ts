@@ -4,6 +4,7 @@ import type {
   SymbolTypeFacts,
   TypeParameterFact,
 } from "../types/index.js";
+import { getVariableFunction } from "./callable.js";
 
 type FunctionLikeWithBody =
   | ts.FunctionDeclaration
@@ -36,10 +37,56 @@ function uniqueSorted(values: readonly string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
-function extractTypeReferences(typeText: string | undefined): string[] {
-  if (!typeText) return [];
-  const matches = typeText.match(/\b[A-Z][A-Za-z0-9_$]*\b/g) ?? [];
-  return uniqueSorted(matches.filter((name) => !TYPE_REFERENCE_STOP_WORDS.has(name)));
+function typeReferencesIn(node: ts.Node | undefined, bound: ReadonlySet<string>): string[] {
+  const names: string[] = [];
+
+  function add(reference: ts.EntityName | undefined, scope: ReadonlySet<string>): void {
+    if (!reference) return;
+    if (ts.isIdentifier(reference) && scope.has(reference.text)) return;
+    names.push(ts.isQualifiedName(reference) ? reference.right.text : reference.text);
+  }
+
+  function visit(current: ts.Node, enclosingScope: ReadonlySet<string>): void {
+    if (ts.isConditionalTypeNode(current)) {
+      const trueScope = new Set(enclosingScope);
+      function collectInferredTypes(pattern: ts.Node): void {
+        if (ts.isConditionalTypeNode(pattern)) return;
+        if (ts.isInferTypeNode(pattern)) trueScope.add(pattern.typeParameter.name.text);
+        ts.forEachChild(pattern, collectInferredTypes);
+      }
+      collectInferredTypes(current.extendsType);
+      visit(current.checkType, enclosingScope);
+      visit(current.extendsType, enclosingScope);
+      visit(current.trueType, trueScope);
+      visit(current.falseType, enclosingScope);
+      return;
+    }
+
+    const parameters = declarationTypeParameters(current);
+    const scope = parameters?.length
+      ? new Set([...enclosingScope, ...parameters.map((parameter) => parameter.name.text)])
+      : ts.isMappedTypeNode(current)
+        ? new Set([...enclosingScope, current.typeParameter.name.text])
+        : enclosingScope;
+    if (ts.isTypeReferenceNode(current)) {
+      add(current.typeName, scope);
+    } else if (ts.isTypeQueryNode(current)) {
+      add(current.exprName, scope);
+    } else if (ts.isImportTypeNode(current)) {
+      add(current.qualifier, scope);
+    } else if (ts.isHeritageClause(current)) {
+      for (const { expression } of current.types) {
+        if (ts.isIdentifier(expression)) add(expression, scope);
+        if (ts.isPropertyAccessExpression(expression) && ts.isIdentifier(expression.name)) names.push(expression.name.text);
+      }
+    }
+    ts.forEachChild(current, (child) => {
+      visit(child, scope);
+    });
+  }
+
+  if (node) visit(node, bound);
+  return uniqueSorted(names.filter((name) => !TYPE_REFERENCE_STOP_WORDS.has(name)));
 }
 
 function parameterName(parameter: ts.ParameterDeclaration): string {
@@ -55,20 +102,12 @@ function typeParameterFacts(typeParameters: ts.NodeArray<ts.TypeParameterDeclara
   }));
 }
 
-function typeParameterNames(typeParameters: ts.NodeArray<ts.TypeParameterDeclaration> | undefined): string[] {
-  if (!typeParameters) return [];
-  return typeParameters.map((typeParameter) => typeParameter.name.text);
-}
-
-function declarationTypeParameters(declaration: ts.Declaration): ts.NodeArray<ts.TypeParameterDeclaration> | undefined {
+function declarationTypeParameters(declaration: ts.Node): ts.NodeArray<ts.TypeParameterDeclaration> | undefined {
   if (
-    ts.isClassDeclaration(declaration) ||
+    ts.isClassLike(declaration) ||
     ts.isInterfaceDeclaration(declaration) ||
     ts.isTypeAliasDeclaration(declaration) ||
-    ts.isFunctionDeclaration(declaration) ||
-    ts.isMethodDeclaration(declaration) ||
-    ts.isArrowFunction(declaration) ||
-    ts.isFunctionExpression(declaration)
+    ts.isFunctionLike(declaration)
   ) {
     return declaration.typeParameters;
   }
@@ -76,8 +115,7 @@ function declarationTypeParameters(declaration: ts.Declaration): ts.NodeArray<ts
 }
 
 function declarationConsumes(name: string, declaration: ts.Declaration): string[] {
-  const excluded = new Set([name, ...typeParameterNames(declarationTypeParameters(declaration))]);
-  return extractTypeReferences(declaration.getText()).filter((typeName) => !excluded.has(typeName));
+  return typeReferencesIn(declaration, new Set([name]));
 }
 
 function parameterFactsFromSyntax(parameters: ts.NodeArray<ts.ParameterDeclaration>): ParameterTypeFact[] {
@@ -93,19 +131,23 @@ function parameterFactsFromChecker(
   parameters: ts.NodeArray<ts.ParameterDeclaration>,
   signature: ts.Signature,
   checker: ts.TypeChecker,
-): ParameterTypeFact[] {
+  bound: ReadonlySet<string>,
+): Array<{ fact: ParameterTypeFact; references: string[] }> {
   const signatureParameters = signature.getParameters();
   return parameters.map((parameter, index) => {
     const symbol = signatureParameters.at(index);
     const type = symbol !== undefined
       ? checker.getTypeOfSymbolAtLocation(symbol, parameter)
       : checker.getTypeAtLocation(parameter);
-    const parameterType = checker.typeToString(type, parameter, ts.TypeFormatFlags.NoTruncation);
+    const typeNode = parameter.type ?? checker.typeToTypeNode(type, parameter, ts.NodeBuilderFlags.NoTruncation);
     return {
-      name: parameterName(parameter),
-      type: parameterType,
-      optional: parameter.questionToken !== undefined || parameter.initializer !== undefined,
-      rest: parameter.dotDotDotToken !== undefined,
+      fact: {
+        name: parameterName(parameter),
+        type: checker.typeToString(type, parameter, ts.TypeFormatFlags.NoTruncation),
+        optional: parameter.questionToken !== undefined || parameter.initializer !== undefined,
+        rest: parameter.dotDotDotToken !== undefined,
+      },
+      references: typeReferencesIn(typeNode, bound),
     };
   });
 }
@@ -138,35 +180,36 @@ function functionTypeFactsFromChecker(
 ): SymbolTypeFacts | undefined {
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const parameters = parameterFactsFromChecker(declaration.parameters, signature, checker);
-  const returnType = checker.typeToString(checker.getReturnTypeOfSignature(signature), declaration, ts.TypeFormatFlags.NoTruncation);
-  const typeParameters = ts.isConstructorDeclaration(declaration)
-    ? []
-    : typeParameterFacts(declaration.typeParameters);
+  const typeParameters = typeParameterFacts(declaration.typeParameters);
+  const bound = new Set(typeParameters.map((parameter) => parameter.name));
+  const parameterDetails = parameterFactsFromChecker(declaration.parameters, signature, checker, bound);
+  const parameters = parameterDetails.map(({ fact }) => fact);
+  const result = checker.getReturnTypeOfSignature(signature);
+  const returnType = checker.typeToString(result, declaration, ts.TypeFormatFlags.NoTruncation);
+  const returnNode = declaration.type ?? checker.typeToTypeNode(result, declaration, ts.NodeBuilderFlags.NoTruncation);
   return {
     signature: functionSignatureText(name, parameters, returnType, typeParameters),
     parameters,
     returnType,
     typeParameters,
-    consumes: uniqueSorted(parameters.flatMap((parameter) => extractTypeReferences(parameter.type))),
-    produces: extractTypeReferences(returnType),
+    consumes: uniqueSorted(parameterDetails.flatMap(({ references }) => references)),
+    produces: typeReferencesIn(returnNode, bound),
     confidence: "resolved",
   };
 }
 
 function functionTypeFactsFromSyntax(name: string, declaration: FunctionLikeWithBody): SymbolTypeFacts {
   const parameters = parameterFactsFromSyntax(declaration.parameters);
-  const returnType = ts.isConstructorDeclaration(declaration) ? undefined : declaration.type?.getText();
-  const typeParameters = ts.isConstructorDeclaration(declaration)
-    ? []
-    : typeParameterFacts(declaration.typeParameters);
+  const returnType = declaration.type?.getText();
+  const typeParameters = typeParameterFacts(declaration.typeParameters);
+  const bound = new Set(typeParameters.map((parameter) => parameter.name));
   return {
     signature: functionSignatureText(name, parameters, returnType, typeParameters),
     parameters,
     returnType,
     typeParameters,
-    consumes: uniqueSorted(parameters.flatMap((parameter) => extractTypeReferences(parameter.type))),
-    produces: extractTypeReferences(returnType),
+    consumes: uniqueSorted(declaration.parameters.flatMap((parameter) => typeReferencesIn(parameter.type, bound))),
+    produces: typeReferencesIn(declaration.type, bound),
     confidence: "syntax",
   };
 }
@@ -186,13 +229,13 @@ export function declarationTypeFactsFromChecker(
     return functionTypeFactsFromChecker(name, declaration, checker);
   }
 
-  if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
-    if (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer)) {
-      return functionTypeFactsFromChecker(name, declaration.initializer, checker);
-    }
+  if (ts.isVariableDeclaration(declaration)) {
+    const initializer = getVariableFunction(declaration);
+    if (initializer) return functionTypeFactsFromChecker(name, initializer, checker);
   }
 
-  const typeText = checker.typeToString(checker.getTypeAtLocation(declaration), declaration, ts.TypeFormatFlags.NoTruncation);
+  const type = checker.getTypeAtLocation(declaration);
+  const typeText = checker.typeToString(type, declaration, ts.TypeFormatFlags.NoTruncation);
   const shapeDeclaration = ts.isInterfaceDeclaration(declaration)
     || ts.isTypeAliasDeclaration(declaration)
     || ts.isClassDeclaration(declaration)
@@ -205,7 +248,7 @@ export function declarationTypeFactsFromChecker(
       ? typeParameterFacts(declaration.typeParameters)
       : [],
     consumes: declarationConsumes(name, declaration),
-    produces: shapeDeclaration ? [name] : extractTypeReferences(typeText),
+    produces: shapeDeclaration ? [name] : typeReferencesIn(checker.typeToTypeNode(type, declaration, ts.NodeBuilderFlags.NoTruncation), new Set()),
     confidence: "resolved",
   };
 }
@@ -221,10 +264,9 @@ export function declarationTypeFactsFromSyntax(name: string, declaration: ts.Dec
     return functionTypeFactsFromSyntax(name, declaration);
   }
 
-  if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
-    if (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer)) {
-      return functionTypeFactsFromSyntax(name, declaration.initializer);
-    }
+  if (ts.isVariableDeclaration(declaration)) {
+    const initializer = getVariableFunction(declaration);
+    if (initializer) return functionTypeFactsFromSyntax(name, initializer);
   }
 
   if (ts.isTypeAliasDeclaration(declaration)) {
