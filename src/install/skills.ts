@@ -767,7 +767,7 @@ function isSameDirectory(a: string, b: string): boolean {
  * @param start - Any path inside the repository.
  * @param home - The home directory, injected by the caller. A repository rooted there is ignored.
  * @returns The repository root, or null when `start` is not inside one.
- * @example findRepoRoot("/repo/src", "/home/me")
+ * @example findRepoRoot("/work/repo/src", "/work/me")
  */
 export function findRepoRoot(start: string, home?: string): string | null {
   let current = path.resolve(start);
