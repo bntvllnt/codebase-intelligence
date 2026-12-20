@@ -37,7 +37,7 @@ SymbolTypeFacts {
   parameters: Array<{ name: string, type: string, optional: boolean, rest: boolean }>
   returnType?: string
   typeParameters: Array<{ name: string, constraint?: string, default?: string }>
-  consumes: string[]      // Shape/type names read by parameters
+  consumes: string[]      // Type names referenced by parameters or by the declaration
   produces: string[]      // Shape/type names returned or declared
   confidence: "resolved" | "syntax"
 }
@@ -67,6 +67,7 @@ GraphNode {
   loc: number
   module: string          // Top-level directory (e.g., "src/parser/")
   parentFile?: string     // For function nodes: which file owns this
+  exports?: Array<Pick<ParsedExport, "name" | "type" | "loc" | "typeFacts">> // For file nodes
 }
 
 GraphEdge {
@@ -111,7 +112,7 @@ FileMetrics {
   testFile: string        // Path to test file ("" if none)
 
   // Quality (from AST + graph analysis)
-  cyclomaticComplexity: number  // Avg complexity of exports
+  cyclomaticComplexity: number  // Average for local exported functions, or 1 when there are none
   cognitiveComplexity?: number  // Avg nesting-aware complexity of symbols
   blastRadius: number           // Transitive dependent count
   deadExports: string[]         // Unused export names
@@ -149,7 +150,7 @@ CodebaseGraph {
   forceAnalysis: ForceAnalysis
   stats: {
     totalFiles: number
-    totalFunctions: number
+    totalFunctions: number  // Function export entries, including re-exports
     totalDependencies: number
     circularDeps: string[][]  // Each cycle = array of file paths
     analysisMode: "full-program" | "ast-only"

@@ -7,7 +7,7 @@ import { getFullProgramFileLimit } from "../parser/index.js";
 export const CANONICAL_INDEX_DIR_NAME = ".codebase-intelligence";
 export const LEGACY_INDEX_DIR_NAME = ".code-visualizer";
 
-const CACHE_SCHEMA_VERSION = 3;
+const CACHE_SCHEMA_VERSION = 4;
 const CACHE_FINGERPRINT_IGNORE_PATTERNS = [
   ".git",
   "node_modules",

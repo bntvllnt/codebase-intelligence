@@ -65,7 +65,7 @@ Cyclomatic complexity counts decision points in exported functions:
 | `&&`/`\|\|`/`??` operators | +1 |
 | Ternary `? :` | +1 |
 
-Base = 1 (the function itself). Stored per-export, averaged to file-level `cyclomaticComplexity`.
+Each function starts at 1. `cyclomaticComplexity` averages the scores of functions exported and declared in the file. Files without such functions use 1.
 
 ## Risk Trifecta
 

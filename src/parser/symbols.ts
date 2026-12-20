@@ -6,6 +6,7 @@ import {
   nodeLocation,
 } from "./type-facts.js";
 import { extractDuplicationFacts } from "./duplication.js";
+import { getVariableFunction } from "./callable.js";
 
 function parsedSymbol(
   name: string,
@@ -98,13 +99,17 @@ export function getExportType(node: ts.Declaration): ParsedExport["type"] {
   if (ts.isInterfaceDeclaration(node)) return "interface";
   if (ts.isTypeAliasDeclaration(node)) return "type";
   if (ts.isEnumDeclaration(node)) return "enum";
-  if (ts.isVariableDeclaration(node)) {
-    const init = node.initializer;
-    if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
-      return "function";
-    }
-  }
+  if (ts.isVariableDeclaration(node) && getVariableFunction(node)) return "function";
   return "variable";
+}
+
+function cyclomaticScope(node: ts.Node): ts.Node {
+  if (!ts.isFunctionDeclaration(node) || node.body || !node.name) return node;
+
+  const name = node.name.text;
+  return ts.forEachChild(node.parent, (sibling) => {
+    if (ts.isFunctionDeclaration(sibling) && sibling.name?.text === name && sibling.body) return sibling;
+  }) ?? node;
 }
 
 export function computeComplexity(node: ts.Node): number {
@@ -132,7 +137,7 @@ export function computeComplexity(node: ts.Node): number {
     }
     ts.forEachChild(n, visit);
   }
-  ts.forEachChild(node, visit);
+  ts.forEachChild(cyclomaticScope(node), visit);
   return branches;
 }
 

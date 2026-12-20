@@ -76,6 +76,7 @@ export interface GraphNode {
   loc: number;
   module: string;
   parentFile?: string;
+  exports?: Array<Pick<ParsedExport, "name" | "type" | "loc" | "typeFacts">>;
 }
 
 export interface GraphEdge {

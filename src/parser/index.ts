@@ -21,6 +21,7 @@ import {
   extractSymbolsSyntax,
   getExportType,
 } from "./symbols.js";
+import { getVariableFunction } from "./callable.js";
 
 interface PathAlias {
   pattern: string;
@@ -519,11 +520,8 @@ function extractCallSites(sourceFile: ts.SourceFile, checker: ts.TypeChecker, ro
         }
         return current.name.text;
       }
-      if (ts.isArrowFunction(current) || ts.isFunctionExpression(current)) {
-        const varDecl = current.parent;
-        if (ts.isVariableDeclaration(varDecl) && ts.isIdentifier(varDecl.name)) {
-          return varDecl.name.text;
-        }
+      if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name) && getVariableFunction(current)) {
+        return current.name.text;
       }
       if (ts.isConstructorDeclaration(current)) {
         const classDecl = current.parent;
@@ -646,13 +644,13 @@ function getGitChurn(rootDir: string): Map<string, number> {
   try {
     const output = execFileSync(
       "git",
-      ["log", "--all", "--name-only", "--format="],
+      ["log", "--all", "--relative", "--name-only", "-z", "--format=", "--", "."],
       { cwd: rootDir, encoding: "utf-8", timeout: 30000, maxBuffer: 50 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }
     );
-    for (const line of output.split("\n")) {
-      const trimmed = line.trim();
-      if (trimmed && (trimmed.endsWith(".ts") || trimmed.endsWith(".tsx"))) {
-        churnMap.set(trimmed, (churnMap.get(trimmed) ?? 0) + 1);
+    for (const file of output.split("\0")) {
+      if (file.endsWith(".ts") || file.endsWith(".tsx")) {
+        const relativePath = file.replaceAll("/", path.sep);
+        churnMap.set(relativePath, (churnMap.get(relativePath) ?? 0) + 1);
       }
     }
   } catch {
