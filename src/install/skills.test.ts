@@ -18,6 +18,7 @@ import {
 } from "./skills.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const unrelatedHome = path.join(os.tmpdir(), "ci-skills-unrelated-home");
 const repoRoot = path.resolve(here, "..", "..");
 const pkg: { version: string } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf-8"));
 const legacy = fs.readFileSync(path.join(repoRoot, "tests", "skill-fixtures", "legacy-SKILL.md"), "utf-8");
@@ -206,12 +207,12 @@ describe("skills engine", () => {
     fs.writeFileSync(skillFile(agent), content, "utf-8");
   };
   const status = (agent: "agents" | "claude"): string =>
-    skillsStatus(shipped, { scope: "project", base, agents: [agent] }).targets[0].state;
+    skillsStatus(shipped, { home: unrelatedHome, scope: "project", base, agents: [agent] }).targets[0].state;
   const apply = (flags: { create?: boolean; update?: boolean; force?: boolean; agents?: readonly SkillAgentId[] } = {}): SkillsApplyReport =>
-    applySkills(shipped, { scope: "project", base, create: false, update: false, force: false, ...flags });
+    applySkills(shipped, { home: unrelatedHome, scope: "project", base, create: false, update: false, force: false, ...flags });
 
   it("reports missing when nothing is installed", () => {
-    const report = skillsStatus(shipped, { scope: "project", base });
+    const report = skillsStatus(shipped, { home: unrelatedHome, scope: "project", base });
     expect(report.targets.map((t) => [t.agent, t.state])).toEqual([
       ["agents", "missing"],
       ["claude", "missing"],
@@ -226,7 +227,7 @@ describe("skills engine", () => {
 
     put("agents", older);
     expect(status("agents")).toBe("outdated");
-    expect(skillsStatus(shipped, { scope: "project", base, agents: ["agents"] }).targets[0].installedVersion).toBe("0.0.1");
+    expect(skillsStatus(shipped, { home: unrelatedHome, scope: "project", base, agents: ["agents"] }).targets[0].installedVersion).toBe("0.0.1");
 
     put("agents", olderRelease);
     expect(status("agents")).toBe("outdated");
@@ -367,8 +368,8 @@ describe("skills engine", () => {
     fs.writeFileSync(newerPath, stampSkill(shipped.content.replace("## Rules", "## Newer Rules"), "9.9.9"), "utf-8");
     const newer = loadShippedSkill(newerPath);
 
-    expect(skillsStatus(newer, { scope: "project", base, agents: ["agents"] }).targets[0].state).toBe("outdated");
-    applySkills(newer, { scope: "project", base, create: false, update: true, force: false, agents: ["agents"] });
+    expect(skillsStatus(newer, { home: unrelatedHome, scope: "project", base, agents: ["agents"] }).targets[0].state).toBe("outdated");
+    applySkills(newer, { home: unrelatedHome, scope: "project", base, create: false, update: true, force: false, agents: ["agents"] });
     expect(fs.readFileSync(skillFile("agents"), "utf-8")).toBe(newer.content);
   });
 
@@ -424,9 +425,9 @@ describe("content rule across version stamps", () => {
     fs.writeFileSync(file, stampSkill(edit(current.content), `3.0.0-canary.${sha}`), "utf-8");
     return loadShippedSkill(file);
   };
-  const stateWith = (cli: ShippedSkill): string => skillsStatus(cli, { scope: "project", base: fixture.base, agents: ["agents"] }).targets[0].state;
+  const stateWith = (cli: ShippedSkill): string => skillsStatus(cli, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"] }).targets[0].state;
   const upgradeWith = (cli: ShippedSkill): string =>
-    applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false }).targets[0].action;
+    applySkills(cli, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false }).targets[0].action;
 
   it.each([current.version, "3.0.0-canary.aaaaaaa", "3.0.0-canary.zzzzzzz", "99.0.0", "0.0.1"])(
     "a copy with the shipped content under version %s is current",
@@ -471,7 +472,7 @@ describe("content rule across version stamps", () => {
     const copyAt = (version: string, edit = (text: string): string => text.replace("## Rules", "## Other Rules")): string =>
       stampSkill(edit(current.content), version);
     const applyWith = (cli: ShippedSkill, force: boolean): string =>
-      applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force }).targets[0].action;
+      applySkills(cli, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force }).targets[0].action;
 
     it.each([
       ["3.0.0-canary.aaaaaaa", "3.1.0", "newer"],
@@ -509,9 +510,9 @@ describe("content rule across version stamps", () => {
       expect(applyWith(cli, false)).toBe("skipped");
       expect(fs.readFileSync(skillFile(), "utf-8")).toBe(copy);
       expect(fs.statSync(skillFile()).mtimeMs).toBe(mtime);
-      expect(skillsStatus(cli, { scope: "project", base: fixture.base, agents: ["agents"] }).fixes).toEqual([]);
+      expect(skillsStatus(cli, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"] }).fixes).toEqual([]);
 
-      expect(applySkills(cli, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: false, force: false }).targets[0].action).toBe(
+      expect(applySkills(cli, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], create: true, update: false, force: false }).targets[0].action).toBe(
         "unchanged",
       );
       expect(fs.readFileSync(skillFile(), "utf-8")).toBe(copy);
@@ -538,11 +539,11 @@ describe("agent selection and write safety", () => {
   const skillFile = (agent: "agents" | "claude"): string =>
     path.join(fixture.base, agent === "agents" ? ".agents" : ".claude", "skills", "codebase-intelligence", "SKILL.md");
   const writeAll = (agents: readonly SkillAgentId[]): SkillsApplyReport =>
-    applySkills(shipped, { scope: "project", base: fixture.base, agents, create: true, update: true, force: true });
+    applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents, create: true, update: true, force: true });
 
   it("ignores duplicate agents for status and for writes, keeping first-seen order", () => {
     const agents: SkillAgentId[] = ["claude", "agents", "claude", "agents"];
-    expect(skillsStatus(shipped, { scope: "project", base: fixture.base, agents }).targets.map((t) => t.agent)).toEqual(["claude", "agents"]);
+    expect(skillsStatus(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents }).targets.map((t) => t.agent)).toEqual(["claude", "agents"]);
 
     const report = writeAll(agents);
     expect(report.targets.map((t) => [t.agent, t.action])).toEqual([
@@ -556,7 +557,7 @@ describe("agent selection and write safety", () => {
     const asRoot = process.getuid?.() === 0;
     const claudeDir = (): string => path.join(fixture.base, ".claude");
     const apply = (flags: { create?: boolean; update?: boolean }): SkillsApplyReport =>
-      applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents", "claude"], create: false, update: false, force: false, ...flags });
+      applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents", "claude"], create: false, update: false, force: false, ...flags });
 
     (asRoot ? it.skip : it)("is reported on its own target while the other targets are still written", () => {
       fs.mkdirSync(claudeDir());
@@ -690,7 +691,7 @@ describe("agent selection and write safety", () => {
     const before = [listTree(fixture.base), listTree(fixture.outside)];
     const expected = entry(fixture);
 
-    const status = skillsStatus(shipped, { scope: "project", base: fixture.base, agents: ["agents"] }).targets[0];
+    const status = skillsStatus(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"] }).targets[0];
     expect(status.state).toBe(state);
     expect(status.entry).toMatchObject(expected);
 
@@ -705,7 +706,7 @@ describe("agent selection and write safety", () => {
     fs.writeFileSync(file, withOlderBody(shipped.content, "0.0.1"), "utf-8");
     fs.chmodSync(file, 0o600);
 
-    const report = applySkills(shipped, { scope: "project", base: fixture.base, agents: ["claude"], create: false, update: true, force: false });
+    const report = applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["claude"], create: false, update: true, force: false });
     expect(report.targets[0].action).toBe("updated");
     expect(fs.readdirSync(path.dirname(file))).toEqual(["SKILL.md"]);
     expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
@@ -739,7 +740,7 @@ describe("installs owned by the skills CLI", () => {
     return file;
   };
   const status = (extra: { scope?: "project" | "user"; cwd?: string; xdgStateHome?: string } = {}): SkillsStatusReport =>
-    skillsStatus(shipped, { scope: "project", base: fixture.base, agents: ["agents"], ...extra });
+    skillsStatus(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], ...extra });
   const lockReview = (lockFile: string, reason: string): string =>
     `The skills lock ${lockFile} ${reason}. Writes are skipped while it is unclear whether the skills CLI owns this install, and nothing here edits or removes the lock: review it yourself, then run \`skills status\` again.`;
 
@@ -772,7 +773,7 @@ describe("installs owned by the skills CLI", () => {
     const file = installOlder();
     expect(status().managedBy).toBeNull();
     expect(status().lockProblem).toBeNull();
-    const report = applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false });
+    const report = applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], create: false, update: true, force: false });
     expect(report.targets[0].action).toBe("updated");
     expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
   });
@@ -792,7 +793,7 @@ describe("installs owned by the skills CLI", () => {
     writeLock(projectLock(), lock);
     const file = installOlder();
     const apply = (force: boolean): SkillsApplyReport =>
-      applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force });
+      applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], create: true, update: true, force });
 
     const review = lockReview(projectLock(), reason);
 
@@ -825,7 +826,7 @@ describe("installs owned by the skills CLI", () => {
     for (const { xdg, lock } of locations) {
       writeLock(lock, text);
       const file = installOlder();
-      const options = { scope: "user", base: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
+      const options = { scope: "user", base: fixture.base, home: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
 
       const report = skillsStatus(shipped, options);
       expect(report.lockProblem).toEqual({ lockFile: lock, reason: "has no skills map" });
@@ -852,7 +853,7 @@ describe("installs owned by the skills CLI", () => {
     for (const { xdg, lock } of locations) {
       if (text !== undefined) writeLock(lock, text);
       const file = installOlder();
-      const options = { scope: "user", base: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
+      const options = { scope: "user", base: fixture.base, home: fixture.base, agents: ["agents"], xdgStateHome: xdg } as const;
 
       expect(skillsStatus(shipped, options).lockProblem).toBeNull();
       expect(skillsStatus(shipped, options).manualReview).toEqual([]);
@@ -873,7 +874,7 @@ describe("installs owned by the skills CLI", () => {
     const file = installOlder();
     const lock = fs.readFileSync(projectLock(), "utf-8");
     const apply = (flags: { create: boolean; update: boolean; force: boolean }): string =>
-      applySkills(shipped, { scope: "project", base: fixture.base, agents: ["agents"], ...flags }).targets[0].action;
+      applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, agents: ["agents"], ...flags }).targets[0].action;
 
     expect(apply({ create: true, update: false, force: false })).toBe("unchanged");
     expect(apply({ create: false, update: true, force: false })).toBe("skipped");
@@ -886,7 +887,7 @@ describe("installs owned by the skills CLI", () => {
 
   it("does not create a copy next to a managed install", () => {
     writeLock(projectLock(), { "codebase-intelligence": entry });
-    const report = applySkills(shipped, { scope: "project", base: fixture.base, create: true, update: true, force: false });
+    const report = applySkills(shipped, { home: unrelatedHome, scope: "project", base: fixture.base, create: true, update: true, force: false });
     expect(report.targets.map((t) => [t.state, t.action])).toEqual([
       ["missing", "skipped"],
       ["missing", "skipped"],
@@ -936,7 +937,7 @@ describe("recommended commands", () => {
   });
 
   const fixes = (extra: { scope?: "project" | "user"; cwd?: string; agents?: readonly SkillAgentId[] } = {}): string[] =>
-    skillsStatus(shipped, { scope: "project", base, ...extra }).fixes;
+    skillsStatus(shipped, { home: unrelatedHome, scope: "project", base, ...extra }).fixes;
 
   it("installs what is missing, naming the path only when run from elsewhere, and quotes it", () => {
     expect(fixes()).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents agents,claude"]);
@@ -946,7 +947,7 @@ describe("recommended commands", () => {
   });
 
   it("targets only the selected agents that need work", () => {
-    applySkills(shipped, { scope: "project", base, agents: ["agents"], create: true, update: false, force: false });
+    applySkills(shipped, { home: unrelatedHome, scope: "project", base, agents: ["agents"], create: true, update: false, force: false });
     expect(fixes()).toEqual(["npx codebase-intelligence@canary skills install --scope project --agents claude"]);
     expect(fixes({ agents: ["agents"] })).toEqual([]);
   });
@@ -958,7 +959,7 @@ describe("recommended commands", () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ci-skills-fixes-out-"));
     try {
       fs.symlinkSync(outside, path.join(base, ".claude"), "dir");
-      const report = skillsStatus(shipped, { scope: "project", base });
+      const report = skillsStatus(shipped, { home: unrelatedHome, scope: "project", base });
       expect(report.fixes).toEqual([]);
       expect(report.manualReview).toEqual([
         `${path.join(dir, "SKILL.md")} is a link that points to ${path.join(base, "gone.md")}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
@@ -1045,14 +1046,14 @@ describe("recommended commands", () => {
     const entryPath = path.join(base, ...link);
     const expectedDetail = detail === "gone" ? gone() : detail;
 
-    const status = skillsStatus(shipped, { scope: "project", base, agents: [agent] });
+    const status = skillsStatus(shipped, { home: unrelatedHome, scope: "project", base, agents: [agent] });
     expect(status.targets[0]).toMatchObject({ state: "symlink", entry: { path: entryPath, kind, detail: expectedDetail } });
     expect(status.fixes).toEqual([]);
     expect(status.manualReview).toEqual([
       `${entryPath} is a link that ${sentence.replace("<gone>", gone())}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
     ]);
 
-    const applied = applySkills(shipped, { scope: "project", base, agents: [agent], create: true, update: true, force: true });
+    const applied = applySkills(shipped, { home: unrelatedHome, scope: "project", base, agents: [agent], create: true, update: true, force: true });
     expect(applied.targets[0].action).toBe("skipped");
     expect(applied.fixes).toEqual([]);
     expect(applied.manualReview).toEqual(status.manualReview);
@@ -1069,7 +1070,7 @@ describe("recommended commands", () => {
       ...fixes(),
       ...fixes({ cwd: os.tmpdir() }),
       ...fixes({ scope: "user", cwd: os.tmpdir() }),
-      ...skillsStatus(shipped, { scope: "project", base, agents: ["claude"] }).manualReview,
+      ...skillsStatus(shipped, { home: unrelatedHome, scope: "project", base, agents: ["claude"] }).manualReview,
     ];
     expect(fixes().length).toBeGreaterThan(0);
     for (const fix of fixes({ cwd: os.tmpdir() })) {

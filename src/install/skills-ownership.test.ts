@@ -14,6 +14,7 @@ afterAll(() => {
 });
 
 const shipped = loadShippedSkill();
+const unrelatedHome = path.join(os.tmpdir(), "ci-skills-unrelated-home");
 const older = stampSkill(shipped.content.replace("## Rules", "## Older Rules"), "0.0.1");
 const entry = { computedHash: "c80ceec304cb50e356b9f29b60dd2f6b977e8fbdc04946db101504823decceb7", source: "bntvllnt/codebase-intelligence", sourceType: "github" };
 
@@ -53,7 +54,10 @@ describe("lock ownership follows the directory of the copy", () => {
   };
   const status = (scope: "project" | "user", extra: { base?: string; home?: string; cwd?: string; xdgStateHome?: string } = {}): ReturnType<typeof skillsStatus> =>
     skillsStatus(shipped, { scope, base: home, home, agents: ["agents"], ...extra });
-  const upgrade = (scope: "project" | "user", extra: { base?: string; home?: string } = {}): ReturnType<typeof applySkills> =>
+  const upgrade = (
+    scope: "project" | "user",
+    extra: { base?: string; home?: string; cwd?: string; xdgStateHome?: string; force?: boolean } = {},
+  ): ReturnType<typeof applySkills> =>
     applySkills(shipped, { scope, base: home, home, agents: ["agents"], create: true, update: true, force: false, ...extra });
 
   describe("a project rooted at HOME also answers to the user lock", () => {
@@ -81,10 +85,11 @@ describe("lock ownership follows the directory of the copy", () => {
       expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
     });
 
-    it("does not know HOME unless the caller says so", () => {
+    it("reads the user lock only for a project rooted at the home it is told about", () => {
       copy();
       write(userLock(), lockWith());
-      expect(skillsStatus(shipped, { scope: "project", base: home, agents: ["agents"] }).managedBy).toBeNull();
+      expect(status("project", { home: elsewhere }).managedBy).toBeNull();
+      expect(status("project", { home }).managedBy).toMatchObject({ lockFile: userLock() });
     });
 
     it("counts a HOME reached through a link as HOME", () => {
@@ -239,6 +244,327 @@ describe("lock ownership follows the directory of the copy", () => {
       expect(status("user").managedBy).toBeNull();
     });
   });
+
+  /**
+   * The skills CLI reads one user lock: the XDG one when `XDG_STATE_HOME` is
+   * non-empty, else `~/.agents/.skill-lock.json`. Setting the variable hides the
+   * default lock from it, but not the copies that lock described, so the CLI
+   * here keeps reading every lock that applies to the directory.
+   */
+  describe("XDG_STATE_HOME changes the lock the skills CLI reads, not the locks that describe the copy", () => {
+    const scopes = ["project", "user"] as const;
+    const state = (): string => path.join(root, "state");
+    const xdgLock = (): string => path.join(state(), "skills", ".skill-lock.json");
+    const withXdg = (): { xdgStateHome: string } => ({ xdgStateHome: state() });
+    const globalUpdate = "npx skills update codebase-intelligence --global --yes";
+
+    it("keeps the copy the default lock owns when XDG points at a folder with no lock, and prints no command", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.lockProblem).toBeNull();
+        expect(report.managedBy).toMatchObject({ lockFile: userLock() });
+        expect(report.fixes).toEqual([]);
+        expect(report.manualReview).toHaveLength(1);
+        expect(report.manualReview[0]).toContain(
+          `The skills lock ${userLock()} lists codebase-intelligence, but with XDG_STATE_HOME set the skills CLI reads ${xdgLock()} instead`,
+        );
+        expect(report.manualReview[0]).not.toMatch(/npx skills (update|install|sync)/);
+        expect(skillFixes(report.targets, { scope, base: home, xdgStateHome: state(), managedBy: report.managedBy })).toEqual([]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("lets force update a copy whose lock the skills CLI cannot see", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+      expect(upgrade("user", { ...withXdg(), force: true }).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+
+    it("manages through the XDG lock when it lists the skill and the default lock does not", () => {
+      const file = copy();
+      write(xdgLock(), lockWith());
+      write(userLock(), { version: 3, skills: { other: entry } });
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.managedBy).toMatchObject({ lockFile: xdgLock() });
+        expect(report.fixes).toEqual([globalUpdate]);
+        expect(report.manualReview).toEqual([]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("manages through the project lock at HOME with XDG set, and recommends the project command", () => {
+      const file = copy();
+      write(projectLock(), lockWith());
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
+        expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it.each([
+      ["agree", entry],
+      ["disagree", { ...entry, source: "someone-else/other-skills" }],
+    ])("fails closed when both user locks list the skill and they %s about the source", (_name, xdgEntry) => {
+      const file = copy();
+      write(xdgLock(), lockWith(xdgEntry));
+      write(userLock(), lockWith());
+      const reason = `lists codebase-intelligence, and so does the skills lock ${userLock()}, so it is unclear which one owns the install`;
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.managedBy).toBeNull();
+        expect(report.lockProblem).toEqual({ lockFile: xdgLock(), reason });
+        expect(report.fixes).toEqual([]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it.each([
+      ["the default lock is malformed and the XDG lock owns it", "{ not json", lockWith(), (): string => userLock()],
+      ["the XDG lock is malformed and the default lock owns it", lockWith(), "{ not json", (): string => xdgLock()],
+    ])("fails closed when %s", (_name, userContent, xdgContent, flagged) => {
+      const file = copy();
+      write(userLock(), userContent);
+      write(xdgLock(), xdgContent);
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.lockProblem).toEqual({ lockFile: flagged(), reason: "is not valid JSON" });
+        expect(report.managedBy).toBeNull();
+        expect(report.fixes).toEqual([]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("still fails closed on the project lock next to the user locks", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+
+      write(projectLock(), "{ not json");
+      expect(status("user", withXdg()).lockProblem).toEqual({ lockFile: projectLock(), reason: "is not valid JSON" });
+      expect(upgrade("user", withXdg()).targets[0].action).toBe("skipped");
+
+      write(projectLock(), lockWith());
+      const conflict = status("project", withXdg()).lockProblem;
+      expect(conflict?.lockFile).toBe(projectLock());
+      expect(conflict?.reason).toContain(`and so does the skills lock ${userLock()}`);
+      expect(upgrade("project", withXdg()).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("reads the default lock when XDG_STATE_HOME is empty, as the skills CLI does", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+
+      for (const scope of scopes) {
+        const report = status(scope, { xdgStateHome: "" });
+        expect(report.managedBy).toMatchObject({ lockFile: userLock() });
+        expect(report.fixes).toEqual([globalUpdate]);
+        expect(report.manualReview).toEqual([]);
+        expect(upgrade(scope, { xdgStateHome: "" }).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    describe("a relative XDG_STATE_HOME is ambiguous: the skills CLI reads it from the folder it runs in, the XDG rule calls it invalid", () => {
+      const relativeLock = (cwd: string): string => path.join(cwd, "rel", "skills", ".skill-lock.json");
+      const ambiguity = (cwd: string): string =>
+        `lists codebase-intelligence, but XDG_STATE_HOME is the relative path "rel": the skills CLI reads ${relativeLock(cwd)} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${userLock()}, so it is unclear which user lock applies`;
+      const runs = (): Array<{ scope: "project" | "user"; cwd: string }> => [
+        { scope: "project", cwd: home },
+        { scope: "user", cwd: elsewhere },
+      ];
+
+      it("fails closed when only the default lock lists the skill, and never writes", () => {
+        const file = copy();
+        write(userLock(), lockWith());
+
+        for (const { scope, cwd } of runs()) {
+          const report = status(scope, { xdgStateHome: "rel", cwd });
+          expect(report.managedBy).toBeNull();
+          expect(report.lockProblem).toEqual({ lockFile: userLock(), reason: ambiguity(cwd) });
+          expect(report.fixes).toEqual([]);
+          expect(upgrade(scope, { xdgStateHome: "rel", cwd }).targets[0].action).toBe("skipped");
+        }
+        expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      });
+
+      it("fails closed when only the lock the relative path reaches lists the skill, and never writes", () => {
+        const file = copy();
+
+        for (const { scope, cwd } of runs()) {
+          write(relativeLock(cwd), lockWith());
+          const report = status(scope, { xdgStateHome: "rel", cwd });
+          expect(report.managedBy).toBeNull();
+          expect(report.lockProblem).toEqual({ lockFile: relativeLock(cwd), reason: ambiguity(cwd) });
+          expect(report.fixes).toEqual([]);
+          expect(upgrade(scope, { xdgStateHome: "rel", cwd }).targets[0].action).toBe("skipped");
+        }
+        expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      });
+
+      it("keeps the conflict and malformed-lock reasons when both places hold a lock", () => {
+        const file = copy();
+        write(userLock(), lockWith());
+        write(relativeLock(home), lockWith());
+        const both = status("project", { xdgStateHome: "rel", cwd: home }).lockProblem;
+        expect(both?.lockFile).toBe(relativeLock(home));
+        expect(both?.reason).toContain(`and so does the skills lock ${userLock()}`);
+
+        write(relativeLock(home), "{ not json");
+        expect(status("project", { xdgStateHome: "rel", cwd: home }).lockProblem).toEqual({ lockFile: relativeLock(home), reason: "is not valid JSON" });
+        expect(upgrade("project", { xdgStateHome: "rel", cwd: home }).targets[0].action).toBe("skipped");
+        expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      });
+
+      it("trusts the project lock at HOME, which a relative value does not move", () => {
+        copy();
+        write(projectLock(), lockWith());
+        for (const { scope, cwd } of runs()) {
+          const report = status(scope, { xdgStateHome: "rel", cwd });
+          expect(report.lockProblem).toBeNull();
+          expect(report.managedBy).toMatchObject({ lockFile: projectLock() });
+        }
+      });
+
+      it("is one lock when the relative path reaches the default lock through a link", () => {
+        const file = copy();
+        write(userLock(), lockWith());
+        fs.mkdirSync(path.join(home, "rel"), { recursive: true });
+        fs.symlinkSync(path.join(home, ".agents"), path.join(home, "rel", "skills"), "dir");
+
+        const report = status("project", { xdgStateHome: "rel", cwd: home });
+        expect(report.lockProblem).toBeNull();
+        expect(report.managedBy).toMatchObject({ lockFile: relativeLock(home) });
+        expect(upgrade("project", { xdgStateHome: "rel", cwd: home }).targets[0].action).toBe("skipped");
+        expect(fs.readFileSync(file, "utf-8")).toBe(older);
+      });
+
+      it.each([
+        ["no lock in either place", undefined],
+        ["locks in both places that list other skills only", { version: 3, skills: { other: entry } }],
+        ["valid empty skills maps in both places", { version: 3, skills: {} }],
+      ])("still upgrades with %s", (_name, content) => {
+        const file = copy();
+        if (content !== undefined) {
+          write(userLock(), content);
+          write(relativeLock(elsewhere), content);
+        }
+        for (const { scope, cwd } of runs()) expect(status(scope, { xdgStateHome: "rel", cwd }).lockProblem).toBeNull();
+        expect(upgrade("user", { xdgStateHome: "rel", cwd: elsewhere }).targets[0].action).toBe("updated");
+        expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+      });
+    });
+
+    it.each([
+      [
+        "a link to the folder that holds it",
+        (): void => {
+          fs.mkdirSync(state(), { recursive: true });
+          fs.symlinkSync(path.join(home, ".agents"), path.join(state(), "skills"), "dir");
+        },
+      ],
+      [
+        "a link to the lock itself",
+        (): void => {
+          fs.mkdirSync(path.dirname(xdgLock()), { recursive: true });
+          fs.symlinkSync(userLock(), xdgLock());
+        },
+      ],
+      [
+        "a hard link to the lock, which no real path can show",
+        (): void => {
+          fs.mkdirSync(path.dirname(xdgLock()), { recursive: true });
+          fs.linkSync(userLock(), xdgLock());
+        },
+      ],
+    ])("counts one lock once when the XDG lock is %s", (_name, alias) => {
+      const file = copy();
+      write(userLock(), lockWith());
+      alias();
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.lockProblem).toBeNull();
+        expect(report.managedBy).toMatchObject({ lockFile: xdgLock() });
+        expect(report.fixes).toEqual([globalUpdate]);
+        expect(report.manualReview).toEqual([]);
+        expect(upgrade(scope, withXdg()).targets[0].action).toBe("skipped");
+      }
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("treats an XDG_STATE_HOME that is a link to ~/.agents as another place", () => {
+      const file = copy();
+      write(userLock(), lockWith());
+      fs.symlinkSync(path.join(home, ".agents"), state(), "dir");
+
+      const report = status("user", withXdg());
+      expect(report.managedBy).toMatchObject({ lockFile: userLock() });
+      expect(report.fixes).toEqual([]);
+      expect(report.manualReview[0]).toContain(`the skills CLI reads ${xdgLock()} instead`);
+      expect(upgrade("user", withXdg()).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it("leaves a project that is not rooted at HOME with its own lock only, whatever XDG says", () => {
+      write(userLock(), lockWith());
+      write(xdgLock(), lockWith());
+      const file = copy(elsewhere);
+
+      for (const xdgStateHome of [state(), ""]) {
+        expect(status("project", { base: elsewhere, xdgStateHome }).managedBy).toBeNull();
+      }
+      expect(upgrade("project", { base: elsewhere, ...withXdg() }).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+
+    it("still honours the project lock of a project that is not rooted at HOME", () => {
+      write(projectLock(elsewhere), lockWith());
+      const file = copy(elsewhere);
+
+      const report = status("project", { base: elsewhere, ...withXdg() });
+      expect(report.managedBy).toMatchObject({ lockFile: projectLock(elsewhere) });
+      expect(report.fixes).toEqual(["npx skills update codebase-intelligence --project --yes"]);
+      expect(upgrade("project", { base: elsewhere, ...withXdg() }).targets[0].action).toBe("skipped");
+      expect(fs.readFileSync(file, "utf-8")).toBe(older);
+    });
+
+    it.each([
+      ["no lock anywhere", undefined],
+      ["both user locks listing other skills only", { version: 3, skills: { other: entry } }],
+      ["both user locks with an empty skills map", { version: 3, skills: {} }],
+    ])("keeps working with %s", (_name, content) => {
+      const file = copy();
+      if (content !== undefined) {
+        write(userLock(), content);
+        write(xdgLock(), content);
+      }
+
+      for (const scope of scopes) {
+        const report = status(scope, withXdg());
+        expect(report.managedBy).toBeNull();
+        expect(report.lockProblem).toBeNull();
+        expect(report.manualReview).toEqual([]);
+      }
+      expect(upgrade("user", withXdg()).targets[0].action).toBe("updated");
+      expect(fs.readFileSync(file, "utf-8")).toBe(shipped.content);
+    });
+  });
 });
 
 /**
@@ -262,7 +588,8 @@ describe("a lock source is shown as data, never run as a command", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, older, "utf-8");
   };
-  const report = (scope: "project" | "user" = "project"): ReturnType<typeof skillsStatus> => skillsStatus(shipped, { scope, base, agents: ["agents"] });
+  const report = (scope: "project" | "user" = "project"): ReturnType<typeof skillsStatus> =>
+    skillsStatus(shipped, { scope, base, home: unrelatedHome, agents: ["agents"] });
 
   it("hands a local source to manual review instead of printing an add command", () => {
     seed({ ...entry, sourceType: "local", source: "./src-skill" }, true);

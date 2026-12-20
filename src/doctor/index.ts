@@ -69,7 +69,7 @@ function packageManager(root: string): string {
 }
 
 interface SkillEnvironment {
-  homeDir?: string;
+  homeDir: string;
   cwd?: string;
   xdgStateHome?: string;
 }
@@ -107,13 +107,15 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
   const docs = "docs/cli-reference.md#skills";
   try {
     const shipped = loadShippedSkill();
-    const scopes: Array<{ scope: SkillScope; base: string }> = [{ scope: "project", base: findRepoRoot(root, env.homeDir) ?? root }];
-    if (env.homeDir !== undefined) scopes.push({ scope: "user", base: env.homeDir });
+    const scopes: Array<{ scope: SkillScope; base: string }> = [
+      { scope: "project", base: findRepoRoot(root, env.homeDir) ?? root },
+      { scope: "user", base: env.homeDir },
+    ];
 
     const reports = scopes.map(({ scope, base }) => {
       const report = skillsStatus(shipped, { scope, base, cwd: env.cwd, xdgStateHome: env.xdgStateHome, home: env.homeDir });
       const fixesFor = (targets: readonly SkillTargetStatus[]): string[] =>
-        report.lockProblem === null ? skillFixes(targets, { scope, base, cwd: env.cwd, managedBy: report.managedBy }) : [];
+        report.lockProblem === null ? skillFixes(targets, { scope, base, cwd: env.cwd, xdgStateHome: env.xdgStateHome, managedBy: report.managedBy }) : [];
       return { scope, report, fixesFor };
     });
 
@@ -122,8 +124,8 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
     const broken = targets.some(needsSkillFix);
 
     const fixes = [...new Set(reports.flatMap(({ report, fixesFor }) => fixesFor(report.targets.filter(needsSkillFix))))];
-    const lockBlocked = reports.some(({ report }) => report.lockProblem !== null);
-    if (!usable && fixes.length === 0 && !lockBlocked) {
+    const ownedBySkillsCli = reports.some(({ report }) => report.lockProblem !== null || report.managedBy !== null);
+    if (!usable && fixes.length === 0 && !ownedBySkillsCli) {
       const install = reports.map(({ report, fixesFor }) => fixesFor(report.targets.filter((target) => target.state === "missing")));
       fixes.push(...(install.find((commands) => commands.length > 0) ?? []));
     }
@@ -146,10 +148,7 @@ function skillCheck(root: string, env: SkillEnvironment): DoctorCheck {
   }
 }
 
-export function runDoctor(
-  rootDir: string,
-  options: { profile?: DoctorProfile; agent?: DoctorAgent } & SkillEnvironment = {},
-): DoctorResult {
+export function runDoctor(rootDir: string, options: { profile?: DoctorProfile; agent?: DoctorAgent } & SkillEnvironment): DoctorResult {
   const root = path.resolve(rootDir);
   const profile = options.profile ?? "local";
   const agent = options.agent ?? "generic";

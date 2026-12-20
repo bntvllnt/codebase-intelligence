@@ -297,13 +297,16 @@ export function installGitignoreEntry(repoRoot: string): InstallResult {
  *
  * @param homeDir - Home directory to install under (injected, never read from the environment).
  * @param xdgStateHome - `XDG_STATE_HOME` as the caller sees it, used to find the skills CLI lock.
+ * @param cwd - Working directory a relative `XDG_STATE_HOME` is relative to (injected, never read from the process).
  * @returns File path, what happened to it, and why when it was skipped or failed.
  */
-export function installGlobalSkill(homeDir: string, xdgStateHome?: string): GlobalSkillResult {
+export function installGlobalSkill(homeDir: string, xdgStateHome?: string, cwd?: string): GlobalSkillResult {
   const report = applySkills(loadShippedSkill(), {
     scope: "user",
     base: homeDir,
+    home: homeDir,
     xdgStateHome,
+    cwd,
     agents: ["claude"],
     create: true,
     update: true,

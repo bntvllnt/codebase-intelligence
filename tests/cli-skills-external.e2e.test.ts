@@ -415,10 +415,26 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       expect(withoutXdg.managedBy).toBeNull();
     });
 
-    it("ignores the home lock while XDG_STATE_HOME points elsewhere", () => {
+    it("keeps the copy the home lock owns while XDG_STATE_HOME points elsewhere, and prints no command for it", () => {
       seedGlobal(older);
-      const { json } = runJson(["skills", "status", "--scope", "user"], project, home, { XDG_STATE_HOME: path.join(home, "state") });
-      expect(json.managedBy).toBeNull();
+      const state = path.join(home, "state");
+      const homeLock = path.join(home, ".agents", ".skill-lock.json");
+      const env = { XDG_STATE_HOME: state };
+
+      const { json } = runJson(["skills", "status", "--scope", "user"], project, home, env);
+      expect(json.managedBy).toMatchObject({ lockFile: homeLock });
+      expect(json.lockProblem).toBeNull();
+      expect(json.fixes).toEqual([]);
+      expect(json.manualReview).toHaveLength(1);
+      expect(json.manualReview[0]).toContain(`the skills CLI reads ${path.join(state, "skills", ".skill-lock.json")} instead`);
+
+      const upgrade = runJson(["skills", "upgrade", "--scope", "user"], project, home, env).json;
+      expect(upgrade.targets.map((t) => [t.state, t.action])).toEqual([
+        ["outdated", "skipped"],
+        ["symlink", "skipped"],
+      ]);
+      expect(upgrade.fixes).toEqual([]);
+      expect(fs.readFileSync(skillAt(home, ".agents"), "utf-8")).toBe(older);
     });
 
     it("answers to the project lock at HOME, because that lock manages the same directory", () => {

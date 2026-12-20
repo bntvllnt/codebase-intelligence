@@ -543,10 +543,10 @@ describe("canary publish flow", () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, text);
       };
-      const at = (cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } =>
+      const at = (cwd: string, args: string[], env: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string } =>
         spawnSync("node", [cliOf(release.packageDir), ...args], {
           cwd,
-          env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "" },
+          env: { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: "", ...env },
           encoding: "utf-8",
         });
       const skillsAt = (cwd: string, ...args: string[]): SkillsJson => {
@@ -637,6 +637,224 @@ describe("canary publish flow", () => {
         expect(loadShippedSkill(path.join(project, ".agents", "skills", SKILL, "SKILL.md")).version).toBe(release.packageVersion);
         copiesKept();
       }, 180_000);
+
+      describe("with XDG_STATE_HOME set, which hides the default lock from the skills CLI but not the copies it described", () => {
+        const xdgEnv = (): Record<string, string> => ({ XDG_STATE_HOME: path.join(home, "state") });
+        const xdgLock = (): string => path.join(home, "state", "skills", ".skill-lock.json");
+        const otherSkillLock = `${JSON.stringify({ dismissed: {}, skills: { "some-other-skill": { source: "owner/other", sourceType: "github" } }, version: 3 })}\n`;
+        const emptyLock = `${JSON.stringify({ dismissed: {}, skills: {}, version: 3 })}\n`;
+        const runs = (): Array<{ cwd: string; flags: string[] }> => [
+          { cwd: home, flags: [] },
+          { cwd: inner, flags: ["--scope", "user"] },
+        ];
+        const skillsXdg = (cwd: string, ...args: string[]): SkillsJson => {
+          const res = at(cwd, ["skills", ...args, "--json"], xdgEnv());
+          expect(res.status, res.stderr).toBe(0);
+          return JSON.parse(res.stdout);
+        };
+        const initXdg = (cwd: string, agents: string): string => {
+          const res = at(cwd, ["init", "--agents", agents, "--skill", cwd], xdgEnv());
+          expect(res.status, res.stderr).toBe(0);
+          return res.stdout;
+        };
+        const doctorXdg = (): { level: string; evidence: string[]; fix?: string } | undefined => {
+          const res = at(project, ["doctor", home, "--json"], xdgEnv());
+          const parsed: { checks: Array<{ id: string; level: string; evidence: string[]; fix?: string }> } = JSON.parse(res.stdout);
+          return parsed.checks.find((c) => c.id === "agent.skill");
+        };
+        const skipped = (): string[] => ["skipped", "skipped"];
+
+        it("the default lock owns the copy while the skills CLI reads another lock: nothing is overwritten and no command is printed", () => {
+          write(userLock(), userLockText);
+          const review = `The skills lock ${userLock()} lists ${SKILL}, but with XDG_STATE_HOME set the skills CLI reads ${xdgLock()} instead`;
+
+          for (const { cwd, flags } of runs()) {
+            const status = skillsXdg(cwd, "status", ...flags);
+            expect(status.managedBy).toMatchObject({ lockFile: userLock(), sourceType: "github", source: "owner/repo" });
+            expect(status.lockProblem).toBeNull();
+            expect(status.fixes).toEqual([]);
+            expect(status.manualReview).toHaveLength(1);
+            expect(status.manualReview[0]).toContain(review);
+            expect(status.manualReview[0]).not.toMatch(/npx skills (update|install|sync)/);
+            expect(skillsXdg(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(skipped());
+            copiesKept();
+          }
+
+          const inits: Array<{ cwd: string; agents: string }> = [
+            { cwd: project, agents: "" },
+            { cwd: inner, agents: "claude" },
+          ];
+          for (const { cwd, agents } of inits) {
+            expect(initXdg(cwd, agents)).toContain(`skipped   ${homeCopy(".claude")}  (managed by the skills CLI (${userLock()}))`);
+            copiesKept();
+          }
+
+          const check = doctorXdg();
+          expect(check?.level).toBe("warn");
+          expect(check?.evidence).toContainEqual(`user: managed by the skills CLI (${userLock()})`);
+          expect(check?.evidence).toContainEqual(expect.stringContaining(`user: needs a manual review: ${review}`));
+          expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review/);
+          expect(check?.fix).not.toMatch(/skills (install|upgrade|update)/);
+          copiesKept();
+        }, 180_000);
+
+        it("the XDG lock owns the copy and the default lock lists another skill: the global command is the right one", () => {
+          write(xdgLock(), userLockText);
+          write(userLock(), otherSkillLock);
+
+          for (const { cwd, flags } of runs()) {
+            const status = skillsXdg(cwd, "status", ...flags);
+            expect(status.managedBy).toMatchObject({ lockFile: xdgLock(), source: "owner/repo" });
+            expect(status.fixes).toEqual([`npx skills update ${SKILL} --global --yes`]);
+            expect(status.manualReview).toEqual([]);
+            expect(skillsXdg(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(skipped());
+            copiesKept();
+          }
+          expect(initXdg(project, "")).toContain(`skipped   ${homeCopy(".claude")}  (managed by the skills CLI (${xdgLock()}))`);
+          copiesKept();
+          expect(doctorXdg()?.fix).toContain(`npx skills update ${SKILL} --global --yes`);
+        }, 180_000);
+
+        it.each([
+          [
+            "both user locks list the skill and agree about the source",
+            (): void => { write(xdgLock(), userLockText); write(userLock(), userLockText); },
+            (): string => xdgLock(),
+            /and so does the skills lock .+, so it is unclear which one owns the install/,
+          ],
+          [
+            "both user locks list the skill and disagree about the source",
+            (): void => { write(xdgLock(), userLockText.replace("owner/repo", "someone-else/other")); write(userLock(), userLockText); },
+            (): string => xdgLock(),
+            /and so does the skills lock .+, so it is unclear which one owns the install/,
+          ],
+          [
+            "the default lock is malformed and the XDG lock lists the skill",
+            (): void => { write(userLock(), "{ not json"); write(xdgLock(), userLockText); },
+            (): string => userLock(),
+            /is not valid JSON/,
+          ],
+          [
+            "the XDG lock is malformed and the default lock lists the skill",
+            (): void => { write(xdgLock(), "{ not json"); write(userLock(), userLockText); },
+            (): string => xdgLock(),
+            /is not valid JSON/,
+          ],
+          [
+            "the project lock at HOME and the default lock both list the skill",
+            (): void => { write(projectLock(), projectLockText); write(userLock(), userLockText); },
+            (): string => projectLock(),
+            /and so does the skills lock .+, so it is unclear which one owns the install/,
+          ],
+        ])("fails closed when %s, in both scopes, with no command to run", (_name, seed, flagged, reason) => {
+          seed();
+
+          for (const { cwd, flags } of runs()) {
+            const status = skillsXdg(cwd, "status", ...flags);
+            expect(status.managedBy).toBeNull();
+            expect(status.lockProblem?.lockFile).toBe(flagged());
+            expect(status.lockProblem?.reason).toMatch(reason);
+            expect(status.fixes).toEqual([]);
+            expect(status.manualReview.join(" ")).not.toMatch(/--force|\brm\b|npx/);
+            expect(skillsXdg(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(skipped());
+          }
+          expect(initXdg(project, "")).toContain(`skipped   ${homeCopy(".claude")}`);
+          copiesKept();
+          expect(doctorXdg()?.fix).not.toMatch(/skills (install|upgrade)|--force|\brm\b/);
+        }, 180_000);
+
+        it("counts one lock once when the XDG lock is the default lock reached through a link", () => {
+          write(userLock(), userLockText);
+          fs.mkdirSync(path.join(home, "state"), { recursive: true });
+          fs.symlinkSync(path.join(home, ".agents"), path.join(home, "state", "skills"), "dir");
+
+          for (const { cwd, flags } of runs()) {
+            const status = skillsXdg(cwd, "status", ...flags);
+            expect(status.lockProblem).toBeNull();
+            expect(status.managedBy).toMatchObject({ lockFile: xdgLock() });
+            expect(status.fixes).toEqual([`npx skills update ${SKILL} --global --yes`]);
+            expect(status.manualReview).toEqual([]);
+            expect(skillsXdg(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(skipped());
+          }
+          copiesKept();
+        }, 180_000);
+
+        it("treats an XDG_STATE_HOME that is a link to ~/.agents as another place, so the default lock is unseen", () => {
+          write(userLock(), userLockText);
+          fs.symlinkSync(path.join(home, ".agents"), path.join(home, "state"), "dir");
+
+          for (const { cwd, flags } of runs()) {
+            const status = skillsXdg(cwd, "status", ...flags);
+            expect(status.managedBy).toMatchObject({ lockFile: userLock() });
+            expect(status.fixes).toEqual([]);
+            expect(status.manualReview[0]).toContain(`the skills CLI reads ${xdgLock()} instead`);
+            expect(skillsXdg(cwd, "upgrade", ...flags).targets.map((t) => t.action)).toEqual(skipped());
+          }
+          copiesKept();
+        }, 180_000);
+
+        it("treats a relative XDG_STATE_HOME as ambiguous: the default lock is not trusted and nothing is written", () => {
+          write(userLock(), userLockText);
+          const reads = path.join(fs.realpathSync(inner), "state", "skills", ".skill-lock.json");
+
+          const res = at(inner, ["skills", "status", "--scope", "user", "--json"], { XDG_STATE_HOME: "state" });
+          expect(res.status, res.stderr).toBe(0);
+          const status: SkillsJson = JSON.parse(res.stdout);
+          expect(status.managedBy).toBeNull();
+          expect(status.lockProblem?.lockFile).toBe(userLock());
+          expect(status.lockProblem?.reason).toContain('XDG_STATE_HOME is the relative path "state"');
+          expect(status.lockProblem?.reason).toContain(`the skills CLI reads ${reads} from the folder it runs in`);
+          expect(status.lockProblem?.reason).toContain(`ignores a relative path and reads ${userLock()}`);
+          expect(status.fixes).toEqual([]);
+          expect(status.manualReview.join(" ")).not.toMatch(/--force|\brm\b|npx/);
+
+          const upgrade = at(inner, ["skills", "upgrade", "--scope", "user", "--json"], { XDG_STATE_HOME: "state" });
+          const applied: SkillsJson = JSON.parse(upgrade.stdout);
+          expect(applied.targets.map((t) => t.action)).toEqual(skipped());
+          copiesKept();
+        }, 180_000);
+
+        it("a relative XDG_STATE_HOME with a lock in neither place still upgrades", () => {
+          const upgrade = at(inner, ["skills", "upgrade", "--scope", "user", "--agents", "agents", "--json"], { XDG_STATE_HOME: "state" });
+          expect(upgrade.status, upgrade.stderr).toBe(0);
+          const applied: SkillsJson = JSON.parse(upgrade.stdout);
+          expect(applied.lockProblem).toBeNull();
+          expect(applied.targets[0]).toMatchObject({ action: "updated" });
+        }, 180_000);
+
+        it("a separate project keeps its own lock only, so neither user lock holds it back", () => {
+          write(userLock(), userLockText);
+          write(xdgLock(), userLockText);
+          write(path.join(project, ".agents", "skills", SKILL, "SKILL.md"), olderCopy);
+
+          const status = skillsXdg(project, "status", "--agents", "agents");
+          expect(status.managedBy).toBeNull();
+          expect(status.lockProblem).toBeNull();
+          expect(skillsXdg(project, "upgrade", "--agents", "agents").targets[0]).toMatchObject({ action: "updated", state: "current" });
+          expect(loadShippedSkill(path.join(project, ".agents", "skills", SKILL, "SKILL.md")).version).toBe(release.packageVersion);
+          copiesKept();
+        }, 180_000);
+
+        it.each([
+          ["no lock anywhere", (): void => undefined],
+          [
+            "both user locks listing another skill only",
+            (): void => { write(userLock(), otherSkillLock); write(xdgLock(), otherSkillLock); },
+          ],
+          [
+            "both user locks with an empty skills map",
+            (): void => { write(userLock(), emptyLock); write(xdgLock(), emptyLock); },
+          ],
+        ])("still upgrades with %s", (_name, seed) => {
+          seed();
+
+          for (const { cwd, flags } of runs()) expect(skillsXdg(cwd, "status", ...flags).lockProblem).toBeNull();
+          const upgrade = skillsXdg(inner, "upgrade", "--scope", "user", "--agents", "agents");
+          expect(upgrade.lockProblem).toBeNull();
+          expect(upgrade.targets[0]).toMatchObject({ action: "updated" });
+          expect(loadShippedSkill(homeCopy(".agents")).version).toBe(release.packageVersion);
+        }, 180_000);
+      });
     });
   });
 });

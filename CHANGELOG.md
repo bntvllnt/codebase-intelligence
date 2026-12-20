@@ -50,11 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`skills-lock.json`, `~/.agents/.skill-lock.json`, `$XDG_STATE_HOME/skills/.skill-lock.json`),
     reported as `managedBy`, and left alone; `status` prints the `npx skills …` command and
     only `upgrade --force` rewrites them.
-  - Which lock applies follows the directory of the copy, not the scope: under the home
-    directory (compared by real path) every command, in either scope, reads both
-    `<home>/skills-lock.json` and the user lock (home or XDG), so a project rooted at `HOME` and
-    the global install protect each other's copies in `status`, `install`, `upgrade`,
-    `init --skill` and `doctor`. A project rooted elsewhere reads its own lock only.
+  - Which locks apply follows the directory of the copy, not the scope: under the home
+    directory (compared by real path) every command, in either scope, reads
+    `<home>/skills-lock.json`, the user lock the skills CLI reads in this environment and the
+    default `~/.agents/.skill-lock.json`, so a project rooted at `HOME` and the global install
+    protect each other's copies in `status`, `install`, `upgrade`, `init --skill` and `doctor`,
+    even when `XDG_STATE_HOME` hides the default lock from the skills CLI. A path that reaches the
+    same file as another (a link, or a hard link) counts once. A project rooted elsewhere reads
+    its own lock only.
+  - A user lock that lists the skill but is not the one the skills CLI reads is `managedBy`
+    with no command: `fixes` is empty and `manualReview` says to run the skills CLI with
+    `XDG_STATE_HOME` unset. A relative `XDG_STATE_HOME` is ambiguous (the XDG rule calls it
+    invalid, the skills CLI reads it from its own folder), so a user lock that lists the skill
+    behind it is reported as `lockProblem` and nothing is written.
   - Locks fail closed: only a missing lock means "not managed". A lock that cannot be read, is
     not valid JSON or a JSON object, has no `skills` map (`{"version":2}`, `{}`), is a link to a
     file that does not exist, or lists the skill as something other than an object, and two

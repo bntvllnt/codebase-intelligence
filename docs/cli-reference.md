@@ -493,11 +493,15 @@ still replace each other's committed copy; two on different release versions can
 **Installs owned by the `skills` CLI.** [`skills`](https://github.com/vercel-labs/skills)
 (`npx skills add`) records what it installs in `<repo>/skills-lock.json` (project) or
 `~/.agents/.skill-lock.json` (global; `$XDG_STATE_HOME/skills/.skill-lock.json` when that
-variable is set and non-empty). Which lock applies follows the directory a copy lives in, not the
+variable is set and non-empty). Which locks apply follows the directory a copy lives in, not the
 scope you ran with: `~/.agents/skills` is the global install and also the project install of a
-project rooted at the home directory (compared by real path), so there every command reads both
-`<home>/skills-lock.json` and the user lock, whichever scope it ran in (`status`, `install`,
-`upgrade`, `init --skill` and `doctor`). A project rooted anywhere else reads its own
+project rooted at the home directory (compared by real path), so there every command reads three
+locks, whichever scope it ran in (`status`, `install`, `upgrade`, `init --skill` and `doctor`):
+`<home>/skills-lock.json`, the user lock the skills CLI reads in this environment (the XDG one when
+`XDG_STATE_HOME` is non-empty, else the default), and the default `~/.agents/.skill-lock.json`.
+Setting `XDG_STATE_HOME` hides the default lock from the skills CLI, not the copies it described,
+so the default lock is read anyway. Paths that reach the same file count once (a link, a link on
+the way, or a hard link: same device and inode). A project rooted anywhere else reads its own
 `skills-lock.json` only. When exactly one lock lists `codebase-intelligence`, `status` reports it
 as `managedBy`, `install` and `upgrade` skip it (`action: "skipped"`), and `fixes` holds the fixed
 command that tool expects: `npx skills update codebase-intelligence --project --yes` (`--global`
@@ -515,6 +519,21 @@ sentence that shows the lock file and the source as quoted data (cut at 200 char
 output after `upgrade --force` likewise says to re-add the copy from its source with the skills
 CLI yourself.
 
+**A user lock the skills CLI cannot see.** With `XDG_STATE_HOME` set to a folder, the skills CLI
+reads `$XDG_STATE_HOME/skills/.skill-lock.json` only. When the lock that lists
+`codebase-intelligence` is another file (typically the default lock an earlier install wrote),
+`status` still reports it as `managedBy` and `install`, `upgrade` and `init --skill` skip the copy,
+but `fixes` is empty and `manualReview` holds one sentence saying that a skills command would act
+on the wrong lock, so no command is printed: run the skills CLI with `XDG_STATE_HOME` unset, then
+run `skills status` again.
+
+**A relative `XDG_STATE_HOME` is ambiguous.** The XDG rule calls a relative path invalid, while
+the skills CLI joins it as given and so reads it from the folder it runs in. Both are consulted:
+the default lock and `<current folder>/<value>/skills/.skill-lock.json`. When they are the same
+file, or neither lists the skill, nothing changes. When exactly one lists it, that lock is
+reported as `lockProblem` (`unclear which user lock applies`), every write is skipped and `fixes`
+is empty; when both list it, it is the usual two-locks problem. The value is shown as quoted data.
+
 Only a lock file that does not exist (`ENOENT`) means "not managed". Any lock that applies can
 stop writes: one that cannot be read (for example `EACCES`, or a directory), is not valid JSON, is
 not a JSON object, has no `skills` map or a `skills` value that is not an object, lists the skill
@@ -526,8 +545,9 @@ empty because a printed command would be skipped too, and the problem is the fir
 `manualReview` (text output: `Review: …`). A valid empty map (`"skills": {}`), a map that lists
 other skills only and a missing file stay "not managed", and a link to a readable lock is read
 through. Nothing here edits, removes or repairs a lock; `upgrade --force` replaces an existing
-copy anyway. `doctor` names the lock in its evidence and fix, and recommends no install or upgrade
-command while one blocks.
+copy anyway. `doctor` names the lock in its evidence (the `needs a manual review` line), and its fix
+then only says to review that evidence yourself; it recommends no install or upgrade command while
+one blocks.
 
 **`fixes`.** Each command is safe and non-destructive, runnable as printed from the directory you
 ran in on a machine that has only `npx` (no global install), shell-quoted when a path needs it,

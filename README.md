@@ -256,9 +256,11 @@ That uses the [`skills`](https://github.com/vercel-labs/skills) CLI, which finds
 variable is set). `codebase-intelligence skills status` reads those files: a skill listed there
 is reported as managed by the `skills` CLI, its symlinks show up as `symlink`, and `install` and
 `upgrade` leave it alone and print the `skills` command to run (`npx skills update
-codebase-intelligence --project --yes`, or `--global`). The lock that applies follows the folder
-the copy lives in: under your home directory both `skills-lock.json` and the global lock are read,
-whichever scope you run in. A lock that cannot be read or understood (not JSON, no `skills` map, a
+codebase-intelligence --project --yes`, or `--global`). The locks that apply follow the folder
+the copy lives in: under your home directory `skills-lock.json`, the lock the `skills` CLI reads
+and the default `~/.agents/.skill-lock.json` are all read, whichever scope you run in and whatever
+`XDG_STATE_HOME` says (a relative `XDG_STATE_HOME` is ambiguous, so it blocks writes instead of
+being trusted). A lock that cannot be read or understood (not JSON, no `skills` map, a
 dangling link, or two locks that both list the skill) blocks every write and is shown for you to
 review; nothing here edits it, and no command is built from what a lock says. Only
 `upgrade --force` rewrites a managed copy; the lock then still describes the old content, and

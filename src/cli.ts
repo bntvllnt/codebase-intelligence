@@ -1534,7 +1534,7 @@ program
 
     const repoResults = installRepoFiles(resolved, { agents });
     const gitignoreResult = installGitignore ? installGitignoreEntry(resolved) : undefined;
-    const skillResult = installSkill ? installGlobalSkill(os.homedir(), process.env.XDG_STATE_HOME) : undefined;
+    const skillResult = installSkill ? installGlobalSkill(os.homedir(), process.env.XDG_STATE_HOME, process.cwd()) : undefined;
 
     if (options.json) {
       outputJson({

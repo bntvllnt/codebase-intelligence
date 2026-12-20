@@ -202,9 +202,10 @@ interface SkillsOptions {
   /**
    * The home directory as the caller sees it. A project whose root is the home
    * directory shares its `.agents/skills` with the global install, so the user
-   * lock applies to it too. Without it, a project scope only reads its own lock.
+   * lock applies to it too. Required: a caller that left it out would silently
+   * stop reading the user locks.
    */
-  home?: string;
+  home: string;
 }
 
 interface TargetInspection {
@@ -370,17 +371,56 @@ const PROJECT_LOCK_NAME = "skills-lock.json";
  * Where the Vercel `skills` CLI (skills@1.10) records installs: the project
  * keeps `skills-lock.json` at the repo root; a global install keeps
  * `~/.agents/.skill-lock.json`, or `$XDG_STATE_HOME/skills/.skill-lock.json`
- * instead when that variable is set.
+ * instead when that variable is non-empty. The skills CLI joins the variable
+ * as it is, so a relative value is relative to the folder it runs in: here, to
+ * `cwd`. Only the one path is ever read, so a lock in the other place is
+ * invisible to it. The XDG base directory rule calls a relative value invalid,
+ * so what a relative value means is ambiguous (see `applicableLocks`).
  *
- * @param options - Scope, base directory and `XDG_STATE_HOME`.
- * @returns Absolute path of the lock file for that scope.
+ * @param options - Scope, base directory, `XDG_STATE_HOME` and the working directory it is relative to.
+ * @returns Path of the lock file the skills CLI reads for that scope.
  */
-export function skillsCliLockFile(options: Pick<SkillsOptions, "scope" | "base" | "xdgStateHome">): string {
+export function skillsCliLockFile(options: Pick<SkillsOptions, "scope" | "base" | "xdgStateHome" | "cwd">): string {
   if (options.scope === "project") return path.join(options.base, PROJECT_LOCK_NAME);
   if (options.xdgStateHome !== undefined && options.xdgStateHome !== "") {
-    return path.join(options.xdgStateHome, "skills", ".skill-lock.json");
+    const stateHome = options.cwd === undefined ? options.xdgStateHome : path.resolve(options.cwd, options.xdgStateHome);
+    return path.join(stateHome, "skills", ".skill-lock.json");
   }
   return path.join(options.base, ".agents", ".skill-lock.json");
+}
+
+/**
+ * A key that is equal for two paths exactly when they are the same file: the
+ * device and inode of what exists (so a link, or a link on the way, to a lock
+ * is the lock), otherwise the real path of the folder plus the file name (a
+ * dangling link is still one name in one folder).
+ */
+function physicalKey(file: string): string {
+  try {
+    const { dev, ino } = fs.statSync(file);
+    return `${String(dev)}:${String(ino)}`;
+  } catch {
+    const resolved = path.resolve(file);
+    try {
+      return path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
+function sameFile(a: string, b: string): boolean {
+  return physicalKey(a) === physicalKey(b);
+}
+
+function distinctFiles(files: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return files.filter((file) => {
+    const key = physicalKey(file);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** The scope a lock file belongs to: the project lock has its own name, every other lock is the user's. */
@@ -441,24 +481,53 @@ function readLock(lockFile: string): LockFacts {
  * Every lock that can own the copies under `options.base`. Who owns a copy
  * follows the directory it lives in, not the scope the command ran with: a
  * project's own `skills-lock.json` always applies, and under the home
- * directory (a user scope run, or a project rooted there) the user lock applies
+ * directory (a user scope run, or a project rooted there) the user locks apply
  * as well, because `<home>/.agents/skills` is the global install and also the
  * project install of a project rooted at the home directory.
+ *
+ * There are two user locks there: the one the skills CLI reads in this
+ * environment (the XDG one when `XDG_STATE_HOME` is non-empty, else the
+ * default), and the default `~/.agents/.skill-lock.json`, which an earlier
+ * install may have written before the variable was set. Setting the variable
+ * hides the default lock from the skills CLI, but not the copies it described.
+ * A path that reaches the same file as another counts once, whether it is a
+ * link, a link on the way or a hard link.
+ *
+ * A relative `XDG_STATE_HOME` is ambiguous: the skills CLI reads it relative to
+ * the folder it runs in, while the XDG rule calls it invalid and a tool that
+ * follows the rule reads the default lock. Both are consulted, and `relative`
+ * says so that `readLocks` can refuse to pick one.
  */
-function applicableLocks(options: SkillsOptions): string[] {
-  const lockFor = (scope: SkillScope): string => skillsCliLockFile({ scope, base: options.base, xdgStateHome: options.xdgStateHome });
-  const underHome = options.scope === "user" || (options.home !== undefined && isSameDirectory(options.base, options.home));
-  return underHome ? [lockFor("project"), lockFor("user")] : [lockFor("project")];
+function applicableLocks(options: SkillsOptions): AppliedLocks {
+  const project = skillsCliLockFile({ scope: "project", base: options.base });
+  const underHome = options.scope === "user" || isSameDirectory(options.base, options.home);
+  if (!underHome) return { files: [project], relative: null };
+  const seen = skillsCliLockFile({ scope: "user", base: options.base, xdgStateHome: options.xdgStateHome, cwd: options.cwd });
+  const fallback = skillsCliLockFile({ scope: "user", base: options.base });
+  const value = options.xdgStateHome;
+  const isRelative = value !== undefined && value !== "" && !path.isAbsolute(value);
+  return { files: distinctFiles([project, seen, fallback]), relative: isRelative ? { value, reads: seen, fallback } : null };
+}
+
+interface AppliedLocks {
+  files: string[];
+  relative: { value: string; reads: string; fallback: string } | null;
+}
+
+function relativeStateReason(relative: NonNullable<AppliedLocks["relative"]>): string {
+  return `lists ${SKILL_NAME}, but XDG_STATE_HOME is the relative path ${quoteLockText(relative.value)}: the skills CLI reads ${relative.reads} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${relative.fallback}, so it is unclear which user lock applies`;
 }
 
 /**
  * Combine the locks that apply to the directory. Any lock that cannot be read
  * or understood blocks writes; so do two locks that both list the skill, since
- * it is then unclear which one owns the install. Otherwise the one lock that
- * lists the skill owns it, or nobody does.
+ * it is then unclear which one owns the install, and a user lock that lists the
+ * skill behind a relative `XDG_STATE_HOME`, since the two places it could mean
+ * disagree. Otherwise the one lock that lists the skill owns it, or nobody does.
  */
 function readLocks(options: SkillsOptions): LockFacts {
-  const reads = applicableLocks(options).map((lockFile) => readLock(lockFile));
+  const { files, relative } = applicableLocks(options);
+  const reads = files.map((lockFile) => readLock(lockFile));
   const broken = reads.find((facts) => facts.lockProblem !== null);
   if (broken !== undefined) return broken;
 
@@ -466,6 +535,9 @@ function readLocks(options: SkillsOptions): LockFacts {
   if (owners.length > 1) {
     const reason = `lists ${SKILL_NAME}, and so does the skills lock ${owners[1].lockFile}, so it is unclear which one owns the install`;
     return { managedBy: null, lockProblem: { lockFile: owners[0].lockFile, reason } };
+  }
+  if (owners.length === 1 && relative !== null && lockScope(owners[0].lockFile) === "user" && !sameFile(relative.reads, relative.fallback)) {
+    return { managedBy: null, lockProblem: { lockFile: owners[0].lockFile, reason: relativeStateReason(relative) } };
   }
   return { managedBy: owners.length === 1 ? owners[0] : null, lockProblem: null };
 }
@@ -496,6 +568,7 @@ interface SkillFixContext {
   scope: SkillScope;
   base: string;
   cwd?: string;
+  xdgStateHome?: string;
   managedBy: SkillManagedBy | null;
 }
 
@@ -560,16 +633,36 @@ interface ManagedAdvice {
   review: string[];
 }
 
+/**
+ * The user lock the skills CLI reads in this environment, when it is not the
+ * one that lists the skill. A `skills ... --global` command acts on that lock
+ * only, so it would act on the wrong one. The project lock is always the one a
+ * `--project` command reads from the folder it is run in.
+ */
+function unseenLock(context: ManagedContext): string | null {
+  if (lockScope(context.managedBy.lockFile) === "project") return null;
+  const seen = skillsCliLockFile({ scope: "user", base: context.base, xdgStateHome: context.xdgStateHome, cwd: context.cwd });
+  return sameFile(context.managedBy.lockFile, seen) ? null : seen;
+}
+
+function unseenLockReview(context: ManagedContext, seen: string): string {
+  return `The skills lock ${context.managedBy.lockFile} lists ${SKILL_NAME}, but with XDG_STATE_HOME set the skills CLI reads ${seen} instead, so it cannot see that lock and a skills command would act on the wrong one. No command is printed: run the skills CLI with XDG_STATE_HOME unset to update the copy, then run \`skills status\` again.`;
+}
+
 function managedAdvice(targets: readonly SkillTargetStatus[], context: ManagedContext): ManagedAdvice {
+  const outdated = targets.some((target) => target.state === "outdated");
+  const missing = targets.length > 0 && targets.every((target) => target.state === "missing");
+  if (!outdated && !missing) return { fixes: [], review: [] };
+
+  const seen = unseenLock(context);
+  if (seen !== null) return { fixes: [], review: [unseenLockReview(context, seen)] };
+
   const refer: ManagedAdvice = { fixes: [], review: [lockSourceReview(context.managedBy)] };
-  if (targets.some((target) => target.state === "outdated")) {
+  if (outdated) {
     const refresh = skillsCliRefresh(context);
     return refresh === null ? refer : { fixes: [refresh], review: [] };
   }
-  if (targets.length > 0 && targets.every((target) => target.state === "missing")) {
-    return context.scope === "project" ? { fixes: [`${skillsCliPrefix(context)}npx skills install`], review: [] } : refer;
-  }
-  return { fixes: [], review: [] };
+  return context.scope === "project" ? { fixes: [`${skillsCliPrefix(context)}npx skills install`], review: [] } : refer;
 }
 
 /** The install is the lock owner's, so its commands use the owner's scope: `--global` for the user lock, `--project` for a project lock, whichever scope the run used. */
@@ -660,7 +753,7 @@ function manualReviews(targets: readonly SkillTargetStatus[], lock: LockFacts, c
 }
 
 function fixContext(options: SkillsOptions, managedBy: SkillManagedBy | null): SkillFixContext {
-  return { scope: options.scope, base: options.base, cwd: options.cwd, managedBy };
+  return { scope: options.scope, base: options.base, cwd: options.cwd, xdgStateHome: options.xdgStateHome, managedBy };
 }
 
 /**
@@ -842,7 +935,7 @@ export function applySkills(shipped: ShippedSkill, options: SkillsApplyOptions):
 function isSameDirectory(a: string, b: string): boolean {
   if (path.resolve(a) === path.resolve(b)) return true;
   try {
-    return fs.realpathSync(a) === fs.realpathSync(b);
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
   } catch {
     return false;
   }

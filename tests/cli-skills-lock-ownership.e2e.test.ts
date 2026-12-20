@@ -56,7 +56,13 @@ const userLockText = (entry: Record<string, unknown> = userEntry, name: string =
 
 type Expectation =
   | { kind: "managed"; lockFile: (d: Dirs) => string; flag: "--project" | "--global" }
+  | { kind: "unseen"; lockFile: (d: Dirs) => string; seen: (d: Dirs) => string }
   | { kind: "blocked"; lockFile: (d: Dirs) => string; reason: RegExp };
+
+const stateAlias = (d: Dirs): string => path.join(d.outside, "state-alias");
+const stateAliasLock = (d: Dirs): string => path.join(stateAlias(d), "skills", ".skill-lock.json");
+const agentsAlias = (d: Dirs): string => path.join(d.outside, "agents-alias");
+const agentsAliasLock = (d: Dirs): string => path.join(agentsAlias(d), "skills", ".skill-lock.json");
 
 interface Layout {
   name: string;
@@ -68,6 +74,8 @@ interface Layout {
 const CONFLICT = /^lists codebase-intelligence, and so does the skills lock .+, so it is unclear which one owns the install$/;
 const NOT_JSON = /^is not valid JSON$/;
 const DANGLING = /^is a link to a file that does not exist$/;
+const AMBIGUOUS =
+  /^lists codebase-intelligence, but XDG_STATE_HOME is the relative path ".*": the skills CLI reads .+ from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads .+, so it is unclear which user lock applies$/;
 
 const layouts: Layout[] = [
   {
@@ -154,6 +162,114 @@ const layouts: Layout[] = [
     },
     expected: { kind: "blocked", lockFile: userLock, reason: DANGLING },
   },
+  {
+    name: "XDG_STATE_HOME is set to a folder with no lock, and the default lock owns it",
+    seed: (d) => {
+      put(userLock(d), userLockText());
+      fs.mkdirSync(d.state, { recursive: true });
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "unseen", lockFile: userLock, seen: xdgLock },
+  },
+  {
+    name: "XDG_STATE_HOME is set, the XDG lock owns it and the default lock lists other skills",
+    seed: (d) => {
+      put(xdgLock(d), userLockText());
+      put(userLock(d), userLockText(userEntry, "another-skill"));
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "managed", lockFile: xdgLock, flag: "--global" },
+  },
+  {
+    name: "XDG_STATE_HOME is set and both user locks list it with the same source",
+    seed: (d) => {
+      put(xdgLock(d), userLockText());
+      put(userLock(d), userLockText());
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: xdgLock, reason: CONFLICT },
+  },
+  {
+    name: "XDG_STATE_HOME is set and the two user locks disagree about the source",
+    seed: (d) => {
+      put(xdgLock(d), userLockText(otherSourceEntry));
+      put(userLock(d), userLockText());
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: xdgLock, reason: CONFLICT },
+  },
+  {
+    name: "XDG_STATE_HOME is set, the default lock is malformed and the XDG lock owns it",
+    seed: (d) => {
+      put(xdgLock(d), userLockText());
+      put(userLock(d), "{ not json");
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: userLock, reason: NOT_JSON },
+  },
+  {
+    name: "XDG_STATE_HOME is set, the XDG lock is malformed and the default lock owns it",
+    seed: (d) => {
+      put(xdgLock(d), "{ not json");
+      put(userLock(d), userLockText());
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: xdgLock, reason: NOT_JSON },
+  },
+  {
+    name: "XDG_STATE_HOME is set, the default lock owns it and the project lock is malformed",
+    seed: (d) => {
+      put(userLock(d), userLockText());
+      put(projectLock(d), "{ not json");
+      fs.mkdirSync(d.state, { recursive: true });
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: projectLock, reason: NOT_JSON },
+  },
+  {
+    name: "XDG_STATE_HOME is set, the default lock owns it and the project lock at HOME owns it too",
+    seed: (d) => {
+      put(userLock(d), userLockText());
+      put(projectLock(d), projectLockText());
+      fs.mkdirSync(d.state, { recursive: true });
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "blocked", lockFile: projectLock, reason: CONFLICT },
+  },
+  {
+    name: "XDG_STATE_HOME is set and the project lock at HOME owns it",
+    seed: (d) => {
+      put(projectLock(d), projectLockText());
+      fs.mkdirSync(d.state, { recursive: true });
+    },
+    env: (d) => ({ XDG_STATE_HOME: d.state }),
+    expected: { kind: "managed", lockFile: projectLock, flag: "--project" },
+  },
+  {
+    name: "XDG_STATE_HOME is empty, so the default lock is the one in use",
+    seed: (d) => put(userLock(d), userLockText()),
+    env: () => ({ XDG_STATE_HOME: "" }),
+    expected: { kind: "managed", lockFile: userLock, flag: "--global" },
+  },
+  {
+    name: "XDG_STATE_HOME reaches the default lock through a link, so it is one lock",
+    seed: (d) => {
+      put(userLock(d), userLockText());
+      fs.mkdirSync(stateAlias(d), { recursive: true });
+      fs.symlinkSync(path.join(d.home, ".agents"), path.join(stateAlias(d), "skills"), "dir");
+    },
+    env: (d) => ({ XDG_STATE_HOME: stateAlias(d) }),
+    expected: { kind: "managed", lockFile: stateAliasLock, flag: "--global" },
+  },
+  {
+    name: "XDG_STATE_HOME is a link to ~/.agents, which makes its lock a different file from the default lock",
+    seed: (d) => {
+      put(userLock(d), userLockText());
+      fs.symlinkSync(path.join(d.home, ".agents"), agentsAlias(d), "dir");
+    },
+    env: (d) => ({ XDG_STATE_HOME: agentsAlias(d) }),
+    expected: { kind: "unseen", lockFile: userLock, seen: agentsAliasLock },
+  },
 ];
 
 interface Invocation {
@@ -198,6 +314,17 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
   });
 
   const expectOwnedOrBlocked = (json: SkillsJson, expected: Expectation): void => {
+    if (expected.kind === "unseen") {
+      expect(json.managedBy).toMatchObject({ lockFile: expected.lockFile(d) });
+      expect(json.lockProblem).toBeNull();
+      expect(json.fixes).toEqual([]);
+      expect(json.manualReview).toHaveLength(1);
+      expect(json.manualReview[0]).toContain(
+        `The skills lock ${expected.lockFile(d)} lists ${SKILL}, but with XDG_STATE_HOME set the skills CLI reads ${expected.seen(d)} instead, so it cannot see that lock`,
+      );
+      expect(json.manualReview[0]).not.toMatch(/--force|\brm\b|npx/);
+      return;
+    }
     if (expected.kind === "managed") {
       expect(json.managedBy).toMatchObject({ lockFile: expected.lockFile(d) });
       expect(json.lockProblem).toBeNull();
@@ -212,6 +339,18 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
     expect(json.fixes).toEqual([]);
     expect(json.manualReview[0]).toContain(expected.lockFile(d));
     expect(json.manualReview.join(" ")).not.toMatch(/--force|\brm\b|npx/);
+  };
+
+  const expectInitLine = (stdout: string, expected: Expectation): void => {
+    const claude = skillAt(d.home, ".claude");
+    if (expected.kind !== "blocked") {
+      expect(stdout).toContain(`skipped   ${claude}  (managed by the skills CLI (${expected.lockFile(d)}))`);
+      return;
+    }
+    const line = stdout.split("\n").find((l) => l.includes(claude))?.trim() ?? "";
+    const prefix = `skipped   ${claude}  (the skills lock ${expected.lockFile(d)} `;
+    expect(line.startsWith(prefix)).toBe(true);
+    expect(line.slice(prefix.length, -1)).toMatch(expected.reason);
   };
 
   describe.each(layouts)("$name", (layout) => {
@@ -246,16 +385,7 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
 
       const res = run(["init", "--agents", "", "--skill", d.project], d.project, d.home, env);
       expect(res.status).toBe(0);
-      const claude = skillAt(d.home, ".claude");
-      const { expected } = layout;
-      if (expected.kind === "managed") {
-        expect(res.stdout).toContain(`skipped   ${claude}  (managed by the skills CLI (${expected.lockFile(d)}))`);
-      } else {
-        const line = res.stdout.split("\n").find((l) => l.includes(claude))?.trim() ?? "";
-        const prefix = `skipped   ${claude}  (the skills lock ${expected.lockFile(d)} `;
-        expect(line.startsWith(prefix)).toBe(true);
-        expect(line.slice(prefix.length, -1)).toMatch(expected.reason);
-      }
+      expectInitLine(res.stdout, layout.expected);
       expect(snapshotTree(d.home)).toEqual(before);
     });
 
@@ -277,6 +407,11 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
           expect(check?.evidence).toContain(`user: managed by the skills CLI (${expected.lockFile(d)})`);
           expect(check?.fix).toContain(`npx skills update ${SKILL} ${expected.flag} --yes`);
           expect(check?.fix).not.toMatch(/skills (install|upgrade)|--scope|@canary/);
+        } else if (expected.kind === "unseen") {
+          expect(check?.evidence).toContain(`user: managed by the skills CLI (${expected.lockFile(d)})`);
+          expect(check?.evidence).toContainEqual(expect.stringContaining(`needs a manual review: The skills lock ${expected.lockFile(d)} lists ${SKILL}, but with XDG_STATE_HOME set`));
+          expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
+          expect(check?.fix).not.toMatch(/--force|skills (install|upgrade|update)|\brm\b|--scope/);
         } else {
           expect(check?.evidence).toContainEqual(expect.stringContaining(`needs a manual review: The skills lock ${expected.lockFile(d)} `));
           expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
@@ -367,6 +502,186 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
       const { json } = runJson(["skills", "status", "--scope", "user"], d.other, d.home);
       expect(json.managedBy).toMatchObject({ lockFile: userLock(d) });
       expect(json.lockProblem).toBeNull();
+    });
+
+    it("XDG_STATE_HOME set and no lock anywhere", () => {
+      fs.mkdirSync(d.state, { recursive: true });
+      writable(["--scope", "user"], () => d.other, { XDG_STATE_HOME: d.state });
+    });
+
+    it("XDG_STATE_HOME set and both user locks list other skills only", () => {
+      put(xdgLock(d), userLockText(userEntry, "another-skill"));
+      put(userLock(d), userLockText(userEntry, "another-skill"));
+      writable([], () => d.home, { XDG_STATE_HOME: d.state });
+    });
+
+    it("XDG_STATE_HOME set and both user locks are valid empty maps", () => {
+      put(xdgLock(d), '{"version":3,"skills":{}}\n');
+      put(userLock(d), '{"version":3,"skills":{}}\n');
+      writable(["--scope", "user"], () => d.other, { XDG_STATE_HOME: d.state });
+    });
+
+    it("a project whose root is not HOME never reads the default lock, with XDG_STATE_HOME set or not", () => {
+      put(userLock(d), userLockText());
+      put(xdgLock(d), userLockText());
+      for (const env of [{ XDG_STATE_HOME: d.state }, { XDG_STATE_HOME: "" }]) {
+        put(skillAt(d.project, ".agents"), older);
+        const { json } = runJson(["skills", "upgrade", "--agents", "agents"], d.project, d.home, env);
+        expect(json.managedBy).toBeNull();
+        expect(json.lockProblem).toBeNull();
+        expect(json.targets[0]).toMatchObject({ action: "updated" });
+        expect(fs.readFileSync(skillAt(d.project, ".agents"), "utf-8")).toBe(shipped.content);
+      }
+    });
+  });
+
+  describe("a relative XDG_STATE_HOME is ambiguous, so no lock behind it is trusted and nothing is written", () => {
+    const relative = { XDG_STATE_HOME: "state" };
+    const lockUnder = (dir: string): string => path.join(dir, "state", "skills", ".skill-lock.json");
+
+    it("a lock the relative path reaches from HOME is not trusted for a project run", () => {
+      put(lockUnder(d.home), userLockText());
+      const { json } = runJson(["skills", "status"], d.home, d.home, relative);
+      expectOwnedOrBlocked(json, { kind: "blocked", lockFile: () => lockUnder(d.home), reason: AMBIGUOUS });
+      expect(json.manualReview[0]).toContain(`the skills CLI reads ${lockUnder(d.home)} from the folder it runs in`);
+    });
+
+    it("a lock the relative path reaches from a folder inside HOME is not trusted for a user run", () => {
+      put(lockUnder(d.other), userLockText());
+      const { json } = runJson(["skills", "status", "--scope", "user"], d.other, d.home, relative);
+      expectOwnedOrBlocked(json, { kind: "blocked", lockFile: () => lockUnder(d.other), reason: AMBIGUOUS });
+    });
+
+    it("a default lock that owns the copy is ambiguous too, and upgrade writes nothing", () => {
+      put(userLock(d), userLockText());
+      const before = snapshotTree(d.home);
+      const status = runJson(["skills", "status", "--scope", "user"], d.other, d.home, relative).json;
+      expectOwnedOrBlocked(status, { kind: "blocked", lockFile: userLock, reason: AMBIGUOUS });
+      const upgrade = runJson(["skills", "upgrade", "--scope", "user"], d.other, d.home, relative).json;
+      expect(upgrade.targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
+      expect(snapshotTree(d.home)).toEqual(before);
+    });
+
+    it("the project lock at HOME is not moved by a relative value", () => {
+      put(projectLock(d), projectLockText());
+      const { json } = runJson(["skills", "status", "--scope", "user"], d.other, d.home, relative);
+      expect(json.lockProblem).toBeNull();
+      expect(json.managedBy).toMatchObject({ lockFile: projectLock(d) });
+    });
+
+    it("init --skill reads the relative path against the folder init runs in, and writes nothing", () => {
+      put(lockUnder(d.project), userLockText());
+      const before = snapshotTree(d.home);
+      const res = run(["init", "--agents", "", "--skill", d.project], d.project, d.home, relative);
+      expect(res.status).toBe(0);
+      expectInitLine(res.stdout, { kind: "blocked", lockFile: () => lockUnder(d.project), reason: AMBIGUOUS });
+      expect(snapshotTree(d.home)).toEqual(before);
+    });
+
+    it.each([
+      ["no lock in either place", (): void => undefined],
+      [
+        "locks in both places that list other skills only",
+        (): void => {
+          put(userLock(d), userLockText(userEntry, "another-skill"));
+          put(lockUnder(d.other), userLockText(userEntry, "another-skill"));
+        },
+      ],
+    ])("still upgrades with %s", (_name, seed) => {
+      seed();
+      const { json } = runJson(["skills", "upgrade", "--scope", "user"], d.other, d.home, relative);
+      expect(json.managedBy).toBeNull();
+      expect(json.lockProblem).toBeNull();
+      expect(json.targets.map((t) => t.action)).toEqual(["updated", "updated"]);
+      expect(fs.readFileSync(skillAt(d.home, ".agents"), "utf-8")).toBe(shipped.content);
+    });
+  });
+
+  describe("every spelling of XDG_STATE_HOME: upgrade in user scope, upgrade at HOME and init --skill", () => {
+    interface Form {
+      name: string;
+      value: (dirs: Dirs) => string;
+      lock: (dirs: Dirs, cwd: string) => string;
+      relative: boolean;
+    }
+    interface Case {
+      name: string;
+      seed: (dirs: Dirs, xdg: string) => void;
+      expected: (xdg: string, relative: boolean) => Expectation;
+    }
+    interface Command {
+      name: string;
+      cwd: (dirs: Dirs) => string;
+      run: (dirs: Dirs) => string[];
+    }
+
+    const forms: Form[] = [
+      { name: "plain", value: (dirs) => dirs.state, lock: (dirs) => xdgLock(dirs), relative: false },
+      { name: "with a trailing slash", value: (dirs) => `${dirs.state}/`, lock: (dirs) => xdgLock(dirs), relative: false },
+      { name: "with a .. segment", value: (dirs) => `${dirs.other}/../state`, lock: (dirs) => xdgLock(dirs), relative: false },
+      { name: "relative", value: () => "state", lock: (_dirs, cwd) => path.join(cwd, "state", "skills", ".skill-lock.json"), relative: true },
+    ];
+    const cases: Case[] = [
+      {
+        name: "the default lock owns it and the XDG folder has no lock",
+        seed: (dirs) => put(userLock(dirs), userLockText()),
+        expected: (xdg, relative) =>
+          relative ? { kind: "blocked", lockFile: userLock, reason: AMBIGUOUS } : { kind: "unseen", lockFile: userLock, seen: () => xdg },
+      },
+      {
+        name: "the XDG lock owns it and the default lock has none",
+        seed: (_dirs, xdg) => put(xdg, userLockText()),
+        expected: (xdg, relative) =>
+          relative ? { kind: "blocked", lockFile: () => xdg, reason: AMBIGUOUS } : { kind: "managed", lockFile: () => xdg, flag: "--global" },
+      },
+      {
+        name: "the default lock owns it and the XDG lock is malformed",
+        seed: (dirs, xdg) => {
+          put(userLock(dirs), userLockText());
+          put(xdg, "{ not json");
+        },
+        expected: (xdg) => ({ kind: "blocked", lockFile: () => xdg, reason: NOT_JSON }),
+      },
+      {
+        name: "both locks own it",
+        seed: (dirs, xdg) => {
+          put(userLock(dirs), userLockText());
+          put(xdg, userLockText());
+        },
+        expected: (xdg) => ({ kind: "blocked", lockFile: () => xdg, reason: CONFLICT }),
+      },
+    ];
+    const commands: Command[] = [
+      { name: "upgrade --scope user, from a folder inside HOME", cwd: (dirs) => dirs.other, run: () => ["skills", "upgrade", "--scope", "user"] },
+      { name: "upgrade, as a project rooted at HOME", cwd: (dirs) => dirs.home, run: () => ["skills", "upgrade"] },
+      { name: "init --skill", cwd: (dirs) => dirs.project, run: (dirs) => ["init", "--agents", "", "--skill", dirs.project] },
+    ];
+
+    describe.each(forms)("$name", (form) => {
+      describe.each(cases)("$name", (testCase) => {
+        it.each(commands)("$name writes nothing and says why", (command) => {
+          const cwd = command.cwd(d);
+          const xdg = form.lock(d, cwd);
+          testCase.seed(d, xdg);
+          const env = { XDG_STATE_HOME: form.value(d) };
+          const expected = testCase.expected(xdg, form.relative);
+          const before = snapshotTree(d.home);
+
+          const args = command.run(d);
+          if (args[0] === "init") {
+            const res = run(args, cwd, d.home, env);
+            expect(res.status).toBe(0);
+            expectInitLine(res.stdout, expected);
+          } else {
+            const { result, json } = runJson(args, cwd, d.home, env);
+            expect(result.status).toBe(0);
+            expect(json.targets.map((t) => t.action)).toEqual(["skipped", "skipped"]);
+            expectOwnedOrBlocked(json, expected);
+          }
+          expect(snapshotTree(d.home)).toEqual(before);
+          expect(fs.readFileSync(skillAt(d.home, ".agents"), "utf-8")).toBe(older);
+        });
+      });
     });
   });
 
