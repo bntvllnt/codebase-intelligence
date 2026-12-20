@@ -74,4 +74,36 @@ describe("config loader", () => {
     expect(configPath).toBe(custom);
     expect(config.rules?.["no-circular-deps"]).toBe("off");
   });
+
+  it("keeps valid gate values, including fractions and explicit zeros", () => {
+    write("codebase-intelligence.json", {
+      thresholds: { health: { minScore: 72.5 } },
+      baseline: "known.json",
+      ci: { minScore: 0, maxNew: 0 },
+    });
+    const { config } = loadConfig(dir);
+    expect(config.thresholds?.health?.minScore).toBe(72.5);
+    expect(config.baseline).toBe("known.json");
+    expect(config.ci?.minScore).toBe(0);
+    expect(config.ci?.maxNew).toBe(0);
+  });
+
+  it.each([
+    ["thresholds.health.minScore", { thresholds: { health: { minScore: 100.1 } } }],
+    ["thresholds.health.minScore", { thresholds: { health: { minScore: -1 } } }],
+    ["ci.minScore", { ci: { minScore: 101 } }],
+    ["ci.maxNew", { ci: { maxNew: -1 } }],
+    ["ci.maxNew", { ci: { maxNew: 2.5 } }],
+    ["ci.maxNew", { ci: { maxNew: 2 ** 60 } }],
+    ["baseline", { baseline: "" }],
+  ])("rejects an out-of-range value and names %s", (field, content) => {
+    write("codebase-intelligence.json", content);
+    expect(() => loadConfig(dir)).toThrow(ConfigError);
+    expect(() => loadConfig(dir)).toThrow(field);
+  });
+
+  it("rejects ci.tolerance with a message that points at ci.maxNew", () => {
+    write("codebase-intelligence.json", { ci: { tolerance: 0 } });
+    expect(() => loadConfig(dir)).toThrow(/ci\.tolerance — not supported.*ci\.maxNew/);
+  });
 });

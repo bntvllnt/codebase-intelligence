@@ -417,7 +417,6 @@ export interface CodebaseIntelligenceConfig {
     failOn?: FindingSeverity | "never";
     maxWarnings?: number;
     maxNew?: number;
-    tolerance?: number;
     base?: string;
     minScore?: number;
     production?: boolean;

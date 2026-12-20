@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxNewSchema, minScoreSchema } from "./config/gates.js";
 
 /** Outcome of validating one numeric CLI flag. `value` is undefined when the flag was not given. */
 export type FlagParse = { ok: true; value: number | undefined } | { ok: false; error: string };
@@ -7,13 +8,13 @@ const scoreSchema = z
   .string()
   .regex(/^[+-]?(\d+(\.\d*)?|\.\d+)$/)
   .transform(Number)
-  .pipe(z.number().min(0).max(100));
+  .pipe(minScoreSchema);
 
 const countSchema = z
   .string()
   .regex(/^\d+$/)
   .transform(Number)
-  .pipe(z.number().int());
+  .pipe(maxNewSchema);
 
 function invalid(flag: string, expectation: string, raw: string): FlagParse {
   return { ok: false, error: `${flag} must be ${expectation} (got ${JSON.stringify(raw)})` };

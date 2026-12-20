@@ -2,6 +2,15 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import type { CodebaseIntelligenceConfig, OutputFormat } from "../types/index.js";
+import { maxNewSchema, minScoreSchema } from "./gates.js";
+
+/**
+ * `ci.tolerance` was documented as "percent growth in findings vs baseline" but no code read it.
+ * Percent of what, and net or new growth, has no single safe answer next to `--baseline` and
+ * `ci.maxNew`, so the key is rejected instead of being accepted and ignored.
+ */
+const TOLERANCE_UNSUPPORTED =
+  "not supported: a percent growth allowance has no single safe meaning next to --baseline and ci.maxNew. Remove it and use ci.maxNew for an absolute allowance of new findings.";
 
 /** Thrown on missing/invalid config. The CLI maps this to exit code 2. */
 export class ConfigError extends Error {
@@ -94,7 +103,7 @@ const configSchema = z
       .strict()
       .optional(),
     thresholds: z
-      .object({ health: z.object({ minScore: z.number() }).strict().optional() })
+      .object({ health: z.object({ minScore: minScoreSchema.optional() }).strict().optional() })
       .strict()
       .optional(),
     output: z
@@ -105,16 +114,16 @@ const configSchema = z
       })
       .strict()
       .optional(),
-    baseline: z.string().optional(),
+    baseline: z.string().min(1).optional(),
     ci: z
       .object({
         gate: z.enum(["all", "new-only"]).optional(),
         failOn: z.enum(["error", "warn", "never"]).optional(),
         maxWarnings: z.number().optional(),
-        maxNew: z.number().optional(),
-        tolerance: z.number().optional(),
+        maxNew: maxNewSchema.optional(),
+        tolerance: z.never({ error: TOLERANCE_UNSUPPORTED }).optional(),
         base: z.string().optional(),
-        minScore: z.number().optional(),
+        minScore: minScoreSchema.optional(),
         production: z.boolean().optional(),
       })
       .strict()
