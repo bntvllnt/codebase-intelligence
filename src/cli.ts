@@ -100,10 +100,11 @@ function validatedFlag(parsed: FlagParse): number | undefined {
  * Run a step that loads the project config and turn a ConfigError into the usage-error exit.
  * The operation runner reports any thrown error as a generic failure (exit 1), so commands whose
  * gates come from the config check it here first and exit 2 with nothing on stdout.
+ * @returns the loaded value, so the caller can pass the validated config on instead of reading it again.
  */
-function exitOnConfigError(load: () => unknown): void {
+function exitOnConfigError<T>(load: () => T): T {
   try {
-    load();
+    return load();
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
     process.stderr.write(`Config error: ${err.message}\n`);
@@ -847,9 +848,10 @@ program
       minScore: validatedFlag(parseScoreFlag("--min-score", options.minScore)),
       score: options.score,
     });
+    const rootDir = path.resolve(targetPath);
+    const { config } = exitOnConfigError(() => loadConfig(rootDir));
     const { graph } = loadGraph(targetPath, forceOption(options));
-    exitOnConfigError(() => loadConfig(path.resolve(targetPath)));
-    const result = runCliOperation(operations.health, graph, input, { rootDir: path.resolve(targetPath) });
+    const result = runCliOperation(operations.health, graph, input, { rootDir, config });
 
     if (options.json) {
       outputJson(result);

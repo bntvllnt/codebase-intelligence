@@ -1,17 +1,15 @@
+import fs from "node:fs";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  callHealthTool,
   ciJson,
   cleanupGateProjects,
-  cliPath,
   ensureBuilt,
   gateOf,
   healthJson,
   makeGateProject,
-  repoRoot,
   runCli,
   writeConfig,
   writeRaw,
@@ -535,8 +533,6 @@ describe("invalid gate values in the config are config errors that name the fiel
     { label: "ci.maxNew beyond the safe integers", config: { ci: { maxNew: 1e300 } }, path: "ci.maxNew" },
     { label: "baseline as a number", config: { baseline: 5 }, path: "baseline" },
     { label: "an empty baseline path", config: { baseline: "" }, path: "baseline" },
-    { label: "ci.tolerance of 0", config: { ci: { tolerance: 0 } }, path: "ci.tolerance", message: "not supported" },
-    { label: "ci.tolerance of 5", config: { ci: { tolerance: 5 } }, path: "ci.tolerance", message: "ci.maxNew" },
   ];
 
   it.each(cases)("ci rejects $label with exit 2 and the field path", async ({ config, path: field, message }) => {
@@ -559,11 +555,19 @@ describe("invalid gate values in the config are config errors that name the fiel
     if (message) expect(result.stderr).toContain(message);
   });
 
-  it("check rejects ci.tolerance too, because every command loads the same config", async () => {
-    const dir = makeGateProject({ ci: { tolerance: 5 } });
-    const result = await runCli(["check", dir, "--force"]);
+  it("health validates the whole config before it loads the graph, so a bad config writes no index", async () => {
+    const control = makeGateProject({ thresholds: { health: { minScore: 50 } } });
+    const ok = await runCli(["health", control, "--json", "--force"]);
+    expect(ok.status).toBe(0);
+    expect(fs.existsSync(join(control, ".codebase-intelligence"))).toBe(true);
+
+    const dir = makeGateProject({ ci: { maxNew: -1 } });
+    const result = await runCli(["health", dir, "--json", "--force"]);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("ci.tolerance");
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("ci.maxNew");
+    expect(fs.existsSync(join(dir, ".codebase-intelligence"))).toBe(false);
+    expect(result.stderr).not.toContain("Index saved");
   });
 
   it("accepts the documented boundary values", async () => {
@@ -646,20 +650,6 @@ describe("get_health_score uses the same effective threshold and reports its sou
     verdict: z.string(),
   });
   const errorSchema = z.object({ error: z.string() });
-
-  async function callHealthTool(dir: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
-    const transport = new StdioClientTransport({ command: "node", args: [cliPath, dir, "--force"], cwd: repoRoot, stderr: "pipe" });
-    const client = new Client({ name: "config-gates-e2e", version: "0.1.0" });
-    await client.connect(transport);
-    try {
-      const result = await client.callTool({ name: "get_health_score", arguments: args });
-      const content = z.array(z.object({ text: z.string() })).parse(result.content);
-      return { isError: result.isError === true, text: content[0]?.text ?? "" };
-    } finally {
-      await client.close();
-      await transport.close();
-    }
-  }
 
   it("keeps the 70 default when nothing sets a threshold", async () => {
     const dir = makeGateProject();

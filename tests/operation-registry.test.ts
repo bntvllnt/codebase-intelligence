@@ -82,6 +82,18 @@ describe("operation registry", () => {
     }
   });
 
+  it("uses a config the caller already validated instead of reading the file again", () => {
+    const { codebaseGraph } = getFixturePipeline();
+    const config = { thresholds: { health: { minScore: 99 } } };
+    const given = runOperation(operations.health, codebaseGraph, {}, { config });
+    const missingFile = runOperation(operations.health, codebaseGraph, {}, { config, configPath: "no-such-config.json" });
+
+    for (const result of [given, missingFile]) {
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.data).toMatchObject({ minScore: 99, minScoreSource: "config:thresholds.health.minScore" });
+    }
+  });
+
   it("wraps shared operation errors without losing the original payload", () => {
     const { codebaseGraph } = getFixturePipeline();
     const result = runOperation(operations.fileContext, codebaseGraph, { filePath: "missing.ts" });

@@ -96,6 +96,8 @@ export type OperationName = typeof operationNames[number];
 export interface OperationContext {
   rootDir?: string;
   configPath?: string;
+  /** A config the caller already loaded and validated. It is used as is, so the file is not read again. */
+  config?: CodebaseIntelligenceConfig;
 }
 
 export interface Operation<TInput extends object, TResult> {
@@ -260,8 +262,12 @@ type ClustersInput = z.infer<typeof clustersInputSchema>;
 type OwnershipInput = z.infer<typeof ownershipInputSchema>;
 type WorkspacesInput = z.infer<typeof workspacesInputSchema>;
 
-/** The project config for an operation, or an empty config when the caller gave no root or config path. */
+/**
+ * The project config for an operation: the one the caller already validated, else the config loaded
+ * from the root or config path, else an empty config when the caller gave none of them.
+ */
 function loadContextConfig(context: OperationContext): CodebaseIntelligenceConfig {
+  if (context.config) return context.config;
   if (!context.rootDir && !context.configPath) return {};
   return loadConfig(context.rootDir ?? process.cwd(), { configPath: context.configPath }).config;
 }

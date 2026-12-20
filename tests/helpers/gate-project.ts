@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -89,6 +91,16 @@ export function writeConfig(dir: string, name: string, config: Record<string, un
   return file;
 }
 
+/**
+ * Replace the discovered `codebase-intelligence.json` and commit it, so the next run sees a clean
+ * working tree. A modified tracked file would otherwise show up in the `changes` section of `ci`.
+ */
+export function commitConfig(dir: string, config: Record<string, unknown>): void {
+  writeConfig(dir, "codebase-intelligence.json", config);
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "update config", "--allow-empty"]);
+}
+
 /** Write raw JSON text next to the fixture, for baselines and deliberately broken files. */
 export function writeRaw(dir: string, name: string, text: string): string {
   const file = path.join(dir, name);
@@ -128,6 +140,24 @@ export function makeGateProject(config: Record<string, unknown> = {}, options: P
     fs.mkdirSync(path.join(dir, "coverage"));
     fs.writeFileSync(path.join(dir, "coverage", "coverage-final.json"), JSON.stringify(coverage));
   }
+  return dir;
+}
+
+/** Only `no-unused-deps` is on, for the fixture made by makeUnusedDependencyProject. */
+export const UNUSED_DEPENDENCY_RULES = { ...GATE_RULES, "no-comments": "off", "no-unused-deps": "warn" };
+
+/**
+ * Create a project whose only finding is one unused dependency, with `ci.failOn: "warn"` so that
+ * finding fails an unbaselined `ci --all` run with exit 1.
+ */
+export function makeUnusedDependencyProject(config: Record<string, unknown> = {}): string {
+  const dir = makeGateProject({ rules: UNUSED_DEPENDENCY_RULES, ci: { failOn: "warn" }, ...config });
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "unused-dependency-fixture", version: "1.0.0", dependencies: { "left-pad": "1.3.0" } }),
+  );
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "add an unused dependency"]);
   return dir;
 }
 
@@ -187,6 +217,65 @@ export async function ciJson(dir: string, args: readonly string[]): Promise<{ st
 export async function healthJson(dir: string, args: readonly string[]): Promise<{ status: number; health: HealthJson }> {
   const result = await runCli(["health", dir, "--json", "--force", ...args]);
   return { status: result.status, health: healthJsonSchema.parse(JSON.parse(result.stdout)) };
+}
+
+export interface ToolCall {
+  isError: boolean;
+  text: string;
+}
+
+export interface HealthSession {
+  calls: ToolCall[];
+  /** Everything the MCP server process wrote to stderr, read until the process ended. */
+  stderr: string;
+  /** Transport or protocol errors the client saw, such as a stdout line that is not JSON-RPC. */
+  clientErrors: string[];
+}
+
+/**
+ * Start a real MCP stdio server on the project and call `get_health_score` the given number of
+ * times in one session, so tests can see per-process behaviour such as a warning printed once.
+ */
+export async function callHealthTools(dir: string, args: Record<string, unknown>, times: number): Promise<HealthSession> {
+  const transport = new StdioClientTransport({ command: "node", args: [cliPath, dir, "--force"], cwd: repoRoot, stderr: "pipe" });
+  const client = new Client({ name: "config-gates-e2e", version: "0.1.0" });
+  const clientErrors: string[] = [];
+  client.onerror = (error) => {
+    clientErrors.push(error.message);
+  };
+  let stderr = "";
+  const stream = transport.stderr;
+  const ended = stream
+    ? new Promise<void>((resolve) => {
+        stream.once("end", resolve);
+        stream.once("close", resolve);
+      })
+    : Promise.resolve();
+  stream?.on("data", (chunk: Buffer | string) => {
+    stderr += chunk.toString();
+  });
+  await client.connect(transport);
+  const calls: ToolCall[] = [];
+  try {
+    for (let index = 0; index < times; index += 1) {
+      const result = await client.callTool({ name: "get_health_score", arguments: args });
+      const content = z.array(z.object({ text: z.string() })).parse(result.content);
+      calls.push({ isError: result.isError === true, text: content[0]?.text ?? "" });
+    }
+  } finally {
+    await client.close();
+    await transport.close();
+  }
+  await Promise.race([ended, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
+  return { calls, stderr, clientErrors };
+}
+
+/** Call `get_health_score` once against a real MCP stdio server. */
+export async function callHealthTool(dir: string, args: Record<string, unknown>): Promise<ToolCall> {
+  const session = await callHealthTools(dir, args, 1);
+  const call = session.calls[0];
+  if (!call) throw new Error("get_health_score returned no result");
+  return call;
 }
 
 /** Find one gate by name, failing loudly when it is missing. */
