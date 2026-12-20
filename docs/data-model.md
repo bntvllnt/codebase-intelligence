@@ -56,6 +56,8 @@ ParsedImport {
   importedSymbols?: string[] // Original names in the source module
   isStarReExport?: boolean // export * from "…"
   isTypeOnly: boolean     // import type { X }
+  isDynamic?: boolean     // Literal import("…"); absent for static imports and re-exports
+  consumesAllExports?: boolean // Dynamic only: the module namespace escapes analysis, so every export of the target counts as consumed
 }
 ```
 
@@ -78,6 +80,7 @@ GraphEdge {
   target: string          // Imported file ID
   symbols: string[]       // What's imported
   isTypeOnly: boolean     // Type-only import (no runtime dep)
+  isDynamic?: boolean     // Set only when every import behind the edge is a dynamic import(); a static import of the same file clears it
   weight: number          // Edge weight (default 1)
 }
 

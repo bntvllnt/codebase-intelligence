@@ -124,7 +124,8 @@ export function formatFileContextText(result: FileContextResult | FileContextErr
       `Imports (${result.imports.length})`,
       ...result.imports.map((fileImport) => {
         const typeTag = fileImport.isTypeOnly ? " [type]" : "";
-        return `  ${fileImport.from} → {${fileImport.symbols.join(", ")}}${typeTag}`;
+        const dynamicTag = fileImport.isDynamic ? " [dynamic]" : "";
+        return `  ${fileImport.from} → {${fileImport.symbols.join(", ")}}${typeTag}${dynamicTag}`;
       }),
       "",
     );
@@ -135,7 +136,8 @@ export function formatFileContextText(result: FileContextResult | FileContextErr
       `Dependents (${result.dependents.length})`,
       ...result.dependents.map((dependent) => {
         const typeTag = dependent.isTypeOnly ? " [type]" : "";
-        return `  ${dependent.path} → {${dependent.symbols.join(", ")}}${typeTag}`;
+        const dynamicTag = dependent.isDynamic ? " [dynamic]" : "";
+        return `  ${dependent.path} → {${dependent.symbols.join(", ")}}${typeTag}${dynamicTag}`;
       }),
       "",
     );
