@@ -10,13 +10,14 @@ interface Consumption {
   allLabel: string;
 }
 
-type TransparentWrapper =
-  | ts.AwaitExpression
+type TypeOnlyWrapper =
   | ts.ParenthesizedExpression
   | ts.NonNullExpression
   | ts.AsExpression
   | ts.SatisfiesExpression
   | ts.TypeAssertion;
+
+type TransparentWrapper = ts.AwaitExpression | TypeOnlyWrapper;
 
 interface PromiseMethodCall {
   call: ts.CallExpression;
@@ -43,15 +44,19 @@ function consumeOnly(name: string): Consumption {
   return consumption;
 }
 
-function isTransparentWrapper(node: ts.Node): node is TransparentWrapper {
+/** Parentheses and type assertions change no runtime value, so they never change what a use of a namespace does. */
+function isTypeOnlyWrapper(node: ts.Node): node is TypeOnlyWrapper {
   return (
-    ts.isAwaitExpression(node) ||
     ts.isParenthesizedExpression(node) ||
     ts.isNonNullExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isTypeAssertionExpression(node)
   );
+}
+
+function isTransparentWrapper(node: ts.Node): node is TransparentWrapper {
+  return ts.isAwaitExpression(node) || isTypeOnlyWrapper(node);
 }
 
 function unwrap(expression: ts.Expression): ts.Expression {
@@ -95,16 +100,18 @@ function consumeObjectPattern(pattern: ts.ObjectBindingPattern, consumption: Con
 }
 
 function consumeNamespaceUse(identifier: ts.Identifier, consumption: Consumption): void {
-  const parent = identifier.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === identifier) {
+  let use: ts.Expression = identifier;
+  while (isTypeOnlyWrapper(use.parent) && use.parent.expression === use) use = use.parent;
+  const parent = use.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === use) {
     consumeName(consumption, parent.name.text);
-  } else if (ts.isQualifiedName(parent) && parent.left === identifier) {
+  } else if (ts.isQualifiedName(parent) && parent.left === use) {
     consumeName(consumption, parent.right.text);
-  } else if (ts.isElementAccessExpression(parent) && parent.expression === identifier) {
+  } else if (ts.isElementAccessExpression(parent) && parent.expression === use) {
     const key = literalText(parent.argumentExpression);
     if (key === undefined) consumeEverything(consumption);
     else consumeName(consumption, key);
-  } else if (ts.isVariableDeclaration(parent) && parent.initializer === identifier && ts.isObjectBindingPattern(parent.name)) {
+  } else if (ts.isVariableDeclaration(parent) && parent.initializer === use && ts.isObjectBindingPattern(parent.name)) {
     consumeObjectPattern(parent.name, consumption);
   } else {
     consumeEverything(consumption);
@@ -140,6 +147,18 @@ function consumeDeclaration(declaration: ts.VariableDeclaration): Consumption {
   return consumeEverything(createConsumption());
 }
 
+function decoratorsOf(node: ts.Node): readonly ts.Decorator[] {
+  return ts.canHaveDecorators(node) ? (ts.getDecorators(node) ?? []) : [];
+}
+
+/**
+ * The parts of a nested regular function that are evaluated in the enclosing scope: a computed name and the
+ * decorators of the function and of its parameters. Its parameters, defaults and body see its own `arguments`.
+ */
+function partsInEnclosingScope(fn: ts.SignatureDeclaration): ts.Node[] {
+  return [...(fn.name === undefined ? [] : [fn.name]), ...decoratorsOf(fn), ...fn.parameters.flatMap(decoratorsOf)];
+}
+
 /** A regular function can read its arguments through the implicit `arguments` object, which no parameter name tracks. */
 function readsImplicitArguments(callback: ts.FunctionExpression): boolean {
   let found = false;
@@ -150,7 +169,10 @@ function readsImplicitArguments(callback: ts.FunctionExpression): boolean {
       found = true;
       return;
     }
-    if (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) return;
+    if (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) {
+      partsInEnclosingScope(node).forEach(visit);
+      return;
+    }
     ts.forEachChild(node, visit);
   }
 
@@ -192,6 +214,8 @@ function isIgnoredByThen(argument: ts.Expression): boolean {
   const value = unwrap(argument);
   return (
     value.kind === ts.SyntaxKind.NullKeyword ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
     ts.isLiteralExpression(value) ||
     ts.isVoidExpression(value) ||
     (ts.isIdentifier(value) && value.text === "undefined" && isUnshadowedGlobal(value))

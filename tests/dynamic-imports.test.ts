@@ -748,3 +748,100 @@ describe.each(MODES)("dynamic import scope edges (%s analysis)", (_mode, limit) 
     expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
   });
 });
+
+const NESTED_FUNCTION_ARGUMENTS: Array<[string, string]> = [
+  ["case a0: an object literal method", `await import("./lib.js").then(function () { const obj = { [arguments[0].used]() {} }; console.log(Object.keys(obj)[0]); });`],
+  ["case a1: a class method", `await import("./lib.js").then(function () { class Obj { [arguments[0].used]() {} } console.log(Object.getOwnPropertyNames(Obj.prototype)[1]); });`],
+  ["case a2: a getter", `await import("./lib.js").then(function () { const obj = { get [arguments[0].used]() { return 0; } }; console.log(Object.keys(obj)[0]); });`],
+  ["case a5: an arrow function in the computed name", `await import("./lib.js").then(function () { const obj = { [(() => arguments[0].used)()]() {} }; console.log(Object.keys(obj)[0]); });`],
+  ["case a6: a callback that also names its parameter", `await import("./lib.js").then(function (m) { const obj = { [arguments[0].used]() {} }; console.log(Object.keys(obj)[0]); });`],
+  ["a setter", `await import("./lib.js").then(function () { const obj = { set [arguments[0].used](value: number) { console.log(value); } }; console.log(Object.keys(obj)[0]); });`],
+  ["a static method", `await import("./lib.js").then(function () { class Obj { static [arguments[0].used]() {} } console.log(Object.getOwnPropertyNames(Obj)[3]); });`],
+  ["an async generator method", `await import("./lib.js").then(function () { const obj = { async *[arguments[0].used]() {} }; console.log(Object.keys(obj)[0]); });`],
+  ["case h03b: a computed class key", `export function load() { return import("./lib.js").then(function () { class K { [arguments[0].used]() { return 1; } } return Object.getOwnPropertyNames(K.prototype).join(","); }); }`],
+  ["a decorator on a method", `declare function tag(value: unknown): MethodDecorator;\nawait import("./lib.js").then(function () { class K { @tag(arguments[0].used) read() { return 1; } } return K; });`],
+  ["a decorator on a parameter of a method", `declare function tag(value: unknown): ParameterDecorator;\nawait import("./lib.js").then(function () { class K { read(@tag(arguments[0].used) x: number) { return x; } } return K; });`],
+  ["a decorator on a class", `declare function tag(value: unknown): ClassDecorator;\nawait import("./lib.js").then(function () { @tag(arguments[0].used) class K {} return K; });`],
+  ["an extends expression", `await import("./lib.js").then(function () { class K extends (arguments[0] as { used: new () => object }).used {} return K; });`],
+];
+
+const NESTED_FUNCTION_SCOPES: Array<[string, string]> = [
+  ["case a3: a nested method body reads its own arguments", `await import("./lib.js").then(function (m) { const obj = { fn() { return arguments[0].sibling; } }; console.log(m.used, obj); });`],
+  ["case a4: an ordinary computed name", `await import("./lib.js").then(function (m) { const obj = { [m.used]() {} }; console.log(Object.keys(obj)[0]); });`],
+  ["a nested method parameter default reads its own arguments", `await import("./lib.js").then(function (m) { const obj = { fn(x = arguments.length) { return x; } }; console.log(m.used, obj); });`],
+  ["a nested getter body", `await import("./lib.js").then(function (m) { const obj = { get size() { return arguments.length; } }; console.log(m.used, obj); });`],
+  ["a nested constructor body", `await import("./lib.js").then(function (m) { class K { constructor() { console.log(arguments.length); } } console.log(m.used, K); });`],
+  ["a nested function declaration default", `await import("./lib.js").then(function (m) { function inner(x = arguments.length) { return x; } console.log(m.used, inner()); });`],
+  ["a nested method whose decorator reads the namespace and whose body reads arguments", `declare function tag(value: unknown): MethodDecorator;\nawait import("./lib.js").then(function (m) { class K { @tag(m.used) read() { return arguments.length; } } return K; });`],
+];
+
+const TYPE_WRAPPERS: Array<[string, string]> = [
+  ["case h06: a non-null assertion after catch()", `const used = await import("./lib.js").catch(() => null).then((m) => m!.used); console.log(used);`],
+  ["a non-null assertion on a namespace variable", `const m = await import("./lib.js"); console.log(m!.used);`],
+  ["an as assertion", `const m = await import("./lib.js"); console.log((m as { used: number }).used);`],
+  ["an angle bracket assertion", `const m = await import("./lib.js"); console.log((<{ used: number }>m).used);`],
+  ["a satisfies expression", `const m = await import("./lib.js"); console.log((m satisfies { used: number }).used);`],
+  ["parentheses", `const m = await import("./lib.js"); console.log((m).used);`],
+  ["nested wrappers", `const m = await import("./lib.js"); console.log(((m as object)! as { used: number }).used);`],
+  ["an element access", `const m = await import("./lib.js"); console.log((m as { used: number })["used"]);`],
+  ["a destructuring", `const m = await import("./lib.js"); const { used } = m as { used: number }; console.log(used);`],
+  ["a then() handler parameter", `await import("./lib.js").then((m) => (m as { used: number }).used);`],
+];
+
+const TYPE_WRAPPER_ESCAPES: Array<[string, string]> = [
+  ["a wrapped namespace that is passed", `const m = await import("./lib.js"); console.log(m as unknown);`],
+  ["a wrapped namespace that is aliased", `const m = await import("./lib.js"); const n = m!; console.log(n.used);`],
+  ["a wrapped namespace that is spread", `const m = await import("./lib.js"); console.log({ ...(m as object) });`],
+];
+
+const NON_CALLABLE_HANDLERS: Array<[string, string]> = [
+  ["case h28: then(false)", `const { used } = await import("./lib.js").then(false as never); console.log(used);`],
+  ["then(true)", `const { used } = await import("./lib.js").then(true as never); console.log(used);`],
+  ["then(false, onRejected)", `const { used } = await import("./lib.js").then(false as never, ${REJECT}); console.log(used);`],
+  ["then(false) before a consuming then()", `const used = await import("./lib.js").then(false as never).then((m) => m.used); console.log(used);`],
+];
+
+describe.each(MODES)("dynamic import callback scopes and wrappers (%s analysis)", (_mode, limit) => {
+  beforeEach(() => {
+    if (limit === undefined) delete process.env.CBI_FULL_PROGRAM_FILE_LIMIT;
+    else process.env.CBI_FULL_PROGRAM_FILE_LIMIT = limit;
+  });
+
+  it.each(NESTED_FUNCTION_ARGUMENTS)("implicit arguments read in a part of a nested function that belongs to the handler consume every export: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ isDynamic: true, consumesAllExports: true });
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each(NESTED_FUNCTION_SCOPES)("a nested function keeps its own arguments and the analysis stays precise: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(TYPE_WRAPPERS)("type-only wrappers around a namespace use are looked through: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(TYPE_WRAPPER_ESCAPES)("a wrapped namespace that escapes still consumes every export: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ isDynamic: true, consumesAllExports: true });
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each(NON_CALLABLE_HANDLERS)("a boolean literal is not a then() handler: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+});
