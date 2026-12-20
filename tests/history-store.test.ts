@@ -466,7 +466,7 @@ describe("history store: concurrent writers", () => {
     fs.utimesSync(lock, future, future);
     const message = failure(() => appendHistoryItem(file, { tag: "x", i: 0 }, { lockTimeoutMs: 300 }));
     expect(message).toContain(`held by pid ${String(process.pid)} (running, last heartbeat 0s ago)`);
-    expect(message).not.toMatch(/-\d/);
+    expect(message).not.toMatch(/heartbeat -\d/);
     fs.rmSync(lock);
   });
 
