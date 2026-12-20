@@ -151,8 +151,8 @@ export interface FileContextResult {
   path: string;
   loc: number;
   exports: Array<{ name: string; type: string; loc: number; typeFacts?: SymbolTypeFacts }>;
-  imports: Array<{ from: string; symbols: string[]; isTypeOnly: boolean; weight: number }>;
-  dependents: Array<{ path: string; symbols: string[]; isTypeOnly: boolean; weight: number }>;
+  imports: Array<{ from: string; symbols: string[]; isTypeOnly: boolean; weight: number; isDynamic?: boolean }>;
+  dependents: Array<{ path: string; symbols: string[]; isTypeOnly: boolean; weight: number; isDynamic?: boolean }>;
   metrics: {
     pageRank: number;
     betweenness: number;
@@ -200,11 +200,11 @@ export function computeFileContext(
 
   const imports = graph.edges
     .filter((e) => e.source === filePath)
-    .map((e) => ({ from: e.target, symbols: e.symbols, isTypeOnly: e.isTypeOnly, weight: e.weight }));
+    .map((e) => ({ from: e.target, symbols: e.symbols, isTypeOnly: e.isTypeOnly, weight: e.weight, ...(e.isDynamic ? { isDynamic: true } : {}) }));
 
   const dependents = graph.edges
     .filter((e) => e.target === filePath)
-    .map((e) => ({ path: e.source, symbols: e.symbols, isTypeOnly: e.isTypeOnly, weight: e.weight }));
+    .map((e) => ({ path: e.source, symbols: e.symbols, isTypeOnly: e.isTypeOnly, weight: e.weight, ...(e.isDynamic ? { isDynamic: true } : {}) }));
 
   return {
     path: filePath,
