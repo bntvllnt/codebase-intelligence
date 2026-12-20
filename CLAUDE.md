@@ -23,6 +23,7 @@ src/
   install/index.ts    <- Agent adoption: managed-block engine + per-agent files + skill (init)
   config/index.ts     <- Config discovery + zod validation (codebase-intelligence.json)
   rules/index.ts      <- Rules engine + registry (check command + MCP check tool)
+  bin.ts              <- Package bin: enables Node's compile cache, then loads cli.ts
   cli.ts              <- CLI entry point (commander)
 docs/
   architecture.md     <- Pipeline, module map, data flow, design decisions

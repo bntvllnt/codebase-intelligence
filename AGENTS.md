@@ -90,6 +90,7 @@ Force analysis: tension files, bridge files, extraction candidates.
 
 ```
 src/
+  bin.ts              Package bin: compile cache, then cli.ts
   cli.ts              Entry point + CLI commands
   core/index.ts       Shared computation (used by MCP + CLI)
   types/index.ts      All interfaces (single source of truth)
