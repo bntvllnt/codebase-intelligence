@@ -9,10 +9,12 @@ import type { ShippedSkill, SkillAgentId, SkillEntryKind, SkillsApplyReport, Ski
 import {
   SKILL_AGENT_IDS,
   applySkills,
+  describeSkillEntry,
   findRepoRoot,
   isSkillAgentId,
   isSkillScope,
   loadShippedSkill,
+  quoteForDisplay,
   skillsCliLockFile,
   skillsStatus,
   stampSkill,
@@ -1062,7 +1064,7 @@ describe("recommended commands", () => {
       const report = skillsStatus(shipped, { home: unrelatedHome, scope: "project", base });
       expect(report.fixes).toEqual([]);
       expect(report.manualReview).toEqual([
-        `${path.join(dir, "SKILL.md")} is a link that points to ${path.join(base, "gone.md")}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+        `${path.join(dir, "SKILL.md")} is a link that points to ${JSON.stringify(path.join(base, "gone.md"))}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
       ]);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
@@ -1125,7 +1127,7 @@ describe("recommended commands", () => {
       },
       kind: "symlink-loop",
       detail: ".claude",
-      sentence: "loops back on itself (.claude)",
+      sentence: 'loops back on itself (".claude")',
     },
     {
       name: "two parents that link to each other",
@@ -1137,7 +1139,7 @@ describe("recommended commands", () => {
       },
       kind: "symlink-loop",
       detail: ".agents-b",
-      sentence: "loops back on itself (.agents-b)",
+      sentence: 'loops back on itself (".agents-b")',
     },
   ];
 
@@ -1150,7 +1152,7 @@ describe("recommended commands", () => {
     expect(status.targets[0]).toMatchObject({ state: "symlink", entry: { path: entryPath, kind, detail: expectedDetail } });
     expect(status.fixes).toEqual([]);
     expect(status.manualReview).toEqual([
-      `${entryPath} is a link that ${sentence.replace("<gone>", gone())}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+      `${entryPath} is a link that ${sentence.replace("<gone>", JSON.stringify(gone()))}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
     ]);
 
     const applied = applySkills(shipped, { home: unrelatedHome, scope: "project", base, agents: [agent], create: true, update: true, force: true });
@@ -1177,5 +1179,69 @@ describe("recommended commands", () => {
       expect(fix).toMatch(/^npx codebase-intelligence@canary skills (install|upgrade) /);
     }
     for (const line of printed) expect(line).not.toMatch(/(^|[\s;&|])rm(\s|$)/);
+  });
+});
+
+describe("quoteForDisplay", () => {
+  const at = (...codes: number[]): string => String.fromCodePoint(...codes);
+
+  it("quotes ordinary text as one JSON literal", () => {
+    expect(quoteForDisplay("owner/repo")).toBe('"owner/repo"');
+    expect(quoteForDisplay("0.0.1")).toBe('"0.0.1"');
+    expect(quoteForDisplay("")).toBe('""');
+  });
+
+  it("escapes quotes, backslashes, newlines and the other C0 controls", () => {
+    expect(quoteForDisplay('a"b\\c\nd\re\tf')).toBe('"a\\"b\\\\c\\nd\\re\\tf"');
+    expect(quoteForDisplay(`${at(0x1b)}]0;title${at(0x07)}${at(0x1b)}[31m`)).toBe('"\\u001b]0;title\\u0007\\u001b[31m"');
+  });
+
+  it.each([
+    [0x7f, "\\u007f"],
+    [0x80, "\\u0080"],
+    [0x85, "\\u0085"],
+    [0x9b, "\\u009b"],
+    [0x9d, "\\u009d"],
+    [0x9f, "\\u009f"],
+    [0x61c, "\\u061c"],
+    [0x200e, "\\u200e"],
+    [0x200f, "\\u200f"],
+    [0x2028, "\\u2028"],
+    [0x2029, "\\u2029"],
+    [0x202a, "\\u202a"],
+    [0x202e, "\\u202e"],
+    [0x2066, "\\u2066"],
+    [0x2069, "\\u2069"],
+    [0xfeff, "\\ufeff"],
+  ])("escapes code point %s, which a terminal acts on, as %s", (code, escaped) => {
+    expect(quoteForDisplay(`a${at(code)}b`)).toBe(`"a${escaped}b"`);
+  });
+
+  it("leaves printable non-ASCII text as it is", () => {
+    const plain = `caf${at(0xe9)} ${at(0x65e5, 0x672c)} ${at(0x1f600)} ${at(0xa0)}`;
+    expect(quoteForDisplay(plain)).toBe(`"${plain}"`);
+  });
+
+  it("cuts a long value at 200 characters and marks the cut", () => {
+    expect(quoteForDisplay("x".repeat(250))).toBe(`"${"x".repeat(200)}${at(0x2026)}"`);
+    expect(quoteForDisplay("y".repeat(200))).toBe(`"${"y".repeat(200)}"`);
+  });
+
+  it("keeps a cut inside a surrogate pair well formed", () => {
+    expect(quoteForDisplay(`${"z".repeat(199)}${at(0x1f600)}`)).toBe(`"${"z".repeat(199)}\\ud83d${at(0x2026)}"`);
+  });
+});
+
+describe("describeSkillEntry", () => {
+  it("shows a link's destination as quoted data and a read error by its code", () => {
+    const entry = (kind: SkillEntryKind, detail: string | null): Parameters<typeof describeSkillEntry>[0] => ({ path: "/p", kind, detail });
+
+    expect(describeSkillEntry(entry("symlink", "../a\nb"))).toBe('/p links to "../a\\nb"; left alone');
+    expect(describeSkillEntry(entry("symlink-without-skill", "/x"))).toBe('/p links to "/x", which has no skill; left alone');
+    expect(describeSkillEntry(entry("dangling-symlink", "gone\nFix: x"))).toBe('/p links to "gone\\nFix: x", which does not exist; left alone');
+    expect(describeSkillEntry(entry("dangling-symlink", null))).toBe("/p links to an unknown path, which does not exist; left alone");
+    expect(describeSkillEntry(entry("symlink-loop", ".claude"))).toBe('/p is a link that loops back on itself (".claude"); left alone');
+    expect(describeSkillEntry(entry("unreadable", "EACCES"))).toBe("/p could not be read (EACCES); left alone");
+    expect(describeSkillEntry(entry("unexpected-type", "file"))).toBe("/p is not a regular file; left alone");
   });
 });

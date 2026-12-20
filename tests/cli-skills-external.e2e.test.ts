@@ -389,7 +389,7 @@ describe("skills coexistence with the Vercel skills CLI (e2e)", () => {
       expect(check?.level).toBe("warn");
       expect(check?.fix).toMatch(/^Review what the evidence marks as needing a manual review yourself/);
       expect(check?.fix).not.toContain("npx skills");
-      expect(check?.evidence).toContain("project/agents: outdated (0.0.1)");
+      expect(check?.evidence).toContain('project/agents: outdated ("0.0.1")');
       expect(check?.evidence).toContain(`project: needs a manual review: ${reviewFor(lockPath(), "github", "bntvllnt/codebase-intelligence")}`);
     });
   });

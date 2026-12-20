@@ -122,7 +122,7 @@ describe("skills command (e2e)", () => {
       expect(status).toBe(0);
       expect(stdout).toContain("Codebase Intelligence — skills status");
       expect(stdout).toContain("outdated");
-      expect(stdout).toContain("installed 0.0.1");
+      expect(stdout).toContain('installed "0.0.1"');
       expect(stdout).toContain("Fix: npx codebase-intelligence@canary skills upgrade --scope project --agents agents");
       expect(stdout).toContain("Fix: npx codebase-intelligence@canary skills install --scope project --agents claude");
     });
@@ -343,7 +343,7 @@ describe("skills command (e2e)", () => {
 
       const check = doctorSkill();
       expect(check.level).toBe("pass");
-      expect(check.evidence).toContain("project/agents: newer (99.0.0)");
+      expect(check.evidence).toContain('project/agents: newer ("99.0.0")');
     });
 
     it("is kept by upgrade, and replaced only by upgrade --force", () => {
@@ -415,7 +415,7 @@ describe("skills command (e2e)", () => {
       expect(check.fix).toBe(
         "npx codebase-intelligence@canary skills upgrade --scope project --agents claude; npx codebase-intelligence@canary skills upgrade --scope user --agents agents",
       );
-      expect(check.evidence).toContain("project/claude: outdated (0.0.1)");
+      expect(check.evidence).toContain('project/claude: outdated ("0.0.1")');
 
       run(["skills", "upgrade", "--scope", "project"], project, home);
       run(["skills", "upgrade", "--scope", "user"], project, home);
@@ -462,7 +462,7 @@ describe("skills command (e2e)", () => {
       fs.symlinkSync(target, userClaude());
       const linked = init();
       expect(linked.status).toBe(0);
-      expect(linked.stdout).toContain(`skipped   ${userClaude()}  (${userClaude()} links to ${target}; left alone)`);
+      expect(linked.stdout).toContain(`skipped   ${userClaude()}  (${userClaude()} links to ${JSON.stringify(target)}; left alone)`);
       expect(fs.lstatSync(userClaude()).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(target, "utf-8")).toBe(older);
     });

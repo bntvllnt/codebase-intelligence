@@ -529,7 +529,7 @@ interface AppliedLocks {
 }
 
 function relativeStateReason(relative: NonNullable<AppliedLocks["relative"]>): string {
-  return `lists ${SKILL_NAME}, but XDG_STATE_HOME is the relative path ${quoteLockText(relative.value)}: the skills CLI reads ${relative.reads} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${relative.fallback}, so it is unclear which user lock applies`;
+  return `lists ${SKILL_NAME}, but XDG_STATE_HOME is the relative path ${quoteForDisplay(relative.value)}: the skills CLI reads ${quoteForDisplay(relative.reads)} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${relative.fallback}, so it is unclear which user lock applies`;
 }
 
 /**
@@ -594,19 +594,45 @@ function runsAtBase(context: SkillFixContext): boolean {
   return context.scope === "user" || context.cwd === undefined || path.resolve(context.cwd) === context.base;
 }
 
-const LOCK_TEXT_LIMIT = 200;
+const DISPLAY_TEXT_LIMIT = 200;
 
 /**
- * Show text that came from a lock file as quoted data on one line: a lock
- * lives in the repository, so whoever wrote the repository wrote it, and it must
- * not be able to start a line of its own or pass for a command.
- *
- * @param value - Text read from a lock file.
- * @returns A JSON string literal of at most 200 characters of the value.
- * @example quoteLockText("owner/repo")
+ * Characters a JSON string literal leaves as they are but a terminal acts on:
+ * the DEL and C1 controls (the 8-bit CSI and OSC introducers among them), the
+ * Unicode line and paragraph separators, and the bidirectional and byte-order
+ * marks that reorder or hide the text around them.
  */
-export function quoteLockText(value: string): string {
-  return JSON.stringify(value.length > LOCK_TEXT_LIMIT ? `${value.slice(0, LOCK_TEXT_LIMIT)}…` : value);
+const TERMINAL_ACTIVE_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x7f, 0x9f],
+  [0x61c, 0x61c],
+  [0x200e, 0x200f],
+  [0x2028, 0x2029],
+  [0x202a, 0x202e],
+  [0x2066, 0x2069],
+  [0xfeff, 0xfeff],
+];
+
+const TERMINAL_ACTIVE = new RegExp(
+  `[${TERMINAL_ACTIVE_RANGES.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`,
+  "gu",
+);
+
+/**
+ * Show text that a repository or the filesystem controls (a lock's source, a
+ * link's destination, a version stamp, a relative `XDG_STATE_HOME`) as quoted
+ * data on one line. It cannot start a line of its own, move the cursor, set
+ * the window title, reorder the text around it or pass for a command: a JSON
+ * string literal escapes the quote, the backslash and the C0 controls (newline
+ * and ESC included), and the characters a terminal still acts on are escaped as
+ * `\uXXXX` on top. Long values are cut at 200 characters.
+ *
+ * @param value - Text read from a lock file, a link, a skill file or the environment.
+ * @returns A quoted literal of at most 200 characters of the value, safe to print.
+ * @example quoteForDisplay("owner/repo")
+ */
+export function quoteForDisplay(value: string): string {
+  const shown = value.length > DISPLAY_TEXT_LIMIT ? `${value.slice(0, DISPLAY_TEXT_LIMIT)}…` : value;
+  return JSON.stringify(shown).replace(TERMINAL_ACTIVE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /**
@@ -616,7 +642,7 @@ export function quoteLockText(value: string): string {
  */
 function lockSourceReview(managedBy: SkillManagedBy): string {
   const type = managedBy.sourceType !== null && /^[\w-]{1,32}$/.test(managedBy.sourceType) ? managedBy.sourceType : "an unrecognised type";
-  const recorded = managedBy.source === null ? " with no source" : ` as coming from ${type} ${quoteLockText(managedBy.source)}`;
+  const recorded = managedBy.source === null ? " with no source" : ` as coming from ${type} ${quoteForDisplay(managedBy.source)}`;
   return `The skills lock ${managedBy.lockFile} records ${SKILL_NAME}${recorded}. That text comes from the lock, not from this CLI, so no command is built from it: if you trust that source, update the copy with the skills CLI yourself, then run \`skills status\` again.`;
 }
 
@@ -700,6 +726,14 @@ export function skillFixes(targets: readonly SkillTargetStatus[], context: Skill
   return fixes;
 }
 
+/**
+ * Where a link points, as quoted data: the destination is text stored in the
+ * link, which the repository that holds the link wrote.
+ */
+function linkDestination(entry: SkillEntry): string {
+  return entry.detail === null ? "an unknown path" : quoteForDisplay(entry.detail);
+}
+
 function reviewSentence(entry: SkillEntry, how: string): string {
   return `${entry.path} is a link that ${how}. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`;
 }
@@ -717,8 +751,8 @@ function reviewSentence(entry: SkillEntry, how: string): string {
  */
 function skillManualReviews(targets: readonly SkillTargetStatus[]): string[] {
   return targets.flatMap(({ entry }) => {
-    if (entry?.kind === "dangling-symlink") return [reviewSentence(entry, `points to ${entry.detail ?? "an unknown path"}, which does not exist`)];
-    if (entry?.kind === "symlink-loop") return [reviewSentence(entry, `loops back on itself (${entry.detail ?? "an unknown path"})`)];
+    if (entry?.kind === "dangling-symlink") return [reviewSentence(entry, `points to ${linkDestination(entry)}, which does not exist`)];
+    if (entry?.kind === "symlink-loop") return [reviewSentence(entry, `loops back on itself (${linkDestination(entry)})`)];
     return [];
   });
 }
@@ -848,7 +882,7 @@ function applyTarget(shipped: ShippedSkill, item: TargetInspection, options: Ski
  * @returns A phrase such as `<path> links to <dest>, which does not exist; left alone`.
  */
 export function describeSkillEntry(entry: SkillEntry): string {
-  const destination = entry.detail ?? "an unknown path";
+  const destination = linkDestination(entry);
   switch (entry.kind) {
     case "symlink":
       return `${entry.path} links to ${destination}; left alone`;
@@ -861,7 +895,7 @@ export function describeSkillEntry(entry: SkillEntry): string {
     case "unexpected-type":
       return `${entry.path} is not a ${entry.detail === "file" ? "regular file" : "directory"}; left alone`;
     case "unreadable":
-      return `${entry.path} could not be read (${destination}); left alone`;
+      return `${entry.path} could not be read (${entry.detail ?? "an unknown path"}); left alone`;
   }
 }
 
@@ -880,7 +914,7 @@ export function describeNotWritten(report: SkillsApplyReport, target: SkillTarge
   if (target.action !== "skipped") return null;
   if (target.entry !== null) return describeSkillEntry(target.entry);
   if (target.state === "customized") return "edited locally";
-  if (target.state === "newer") return `version ${target.installedVersion ?? "unknown"} is newer than this CLI's ${report.shipped.version}`;
+  if (target.state === "newer") return `version ${target.installedVersion === null ? "unknown" : quoteForDisplay(target.installedVersion)} is newer than this CLI's ${report.shipped.version}`;
   if (report.managedBy !== null) return `managed by the skills CLI (${report.managedBy.lockFile})`;
   return report.lockProblem === null ? "left alone" : `the skills lock ${report.lockProblem.lockFile} ${report.lockProblem.reason}`;
 }

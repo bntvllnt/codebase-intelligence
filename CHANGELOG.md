@@ -80,6 +80,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `local` or `node_modules` source, a `well-known` or `download` source, a source without
     `skillPath`, a missing copy and a lock the skills CLI does not read stay a `manualReview`
     item. An unmanaged copy keeps the ordinary `skills install|upgrade` command.
+  - Text a repository controls is shown as quoted data. In the text output of `skills`,
+    `init --skill` and `doctor`, a link destination, a lock's recorded source and the version a
+    copy carries are each printed as one JSON string literal, cut at 200 characters, with
+    terminal-active characters (escape sequences, line and paragraph separators, bidirectional
+    controls, the byte order mark) written as `\uXXXX`. A hostile link target can no longer start a
+    forged `Fix:` or `Review:` line, set the window title or reorder the text around it. `--json`
+    keeps the raw value.
   - `init --skill` no longer says `unchanged` for a copy it left alone: an edited, newer, linked
     or skills-CLI-owned copy (or an unreadable skills lock) is `skipped` with the reason, in text
     and in `--json` (`skill.action`, `skill.reason`). A refused write is `failed`, with its

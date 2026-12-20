@@ -204,7 +204,7 @@ describe("skills safety (e2e)", () => {
       const { status, stdout, stderr } = run(["init", "--agents", "", "--skill", project], project, home);
       expect(status).toBe(0);
       expect(stderr).not.toMatch(STACK_FRAME);
-      expect(stdout).toContain(`skipped   ${skillAt(home, ".claude")}  (${path.join(home, ".claude")} links to ${outside}, which has no skill; left alone)`);
+      expect(stdout).toContain(`skipped   ${skillAt(home, ".claude")}  (${path.join(home, ".claude")} links to ${JSON.stringify(outside)}, which has no skill; left alone)`);
       expect(snapshotTree(outside)).toEqual(before);
       expect(fs.lstatSync(path.join(home, ".claude")).isSymbolicLink()).toBe(true);
     });
@@ -536,7 +536,7 @@ describe("skills safety (e2e)", () => {
       expect(json.targets[0]).toMatchObject({ state: "symlink", entry: { path: file, kind: "dangling-symlink" } });
       expect(json.fixes).toEqual([`npx codebase-intelligence@canary skills install ${project} --scope project --agents claude`]);
       expect(json.manualReview).toEqual([
-        `${file} is a link that points to ${gone}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+        `${file} is a link that points to ${JSON.stringify(gone)}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
       ]);
       for (const printed of [...json.fixes, ...json.manualReview]) expect(printed).not.toMatch(/(^|[\s;&|])rm(\s|$)/);
 
@@ -628,7 +628,7 @@ describe("skills safety (e2e)", () => {
       expect(check.level).toBe("warn");
       expect(check.evidence).toContain("project/agents: symlink (dangling-symlink)");
       expect(check.evidence).toContain(
-        `project: needs a manual review: ${file} is a link that points to ${gone}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
+        `project: needs a manual review: ${file} is a link that points to ${JSON.stringify(gone)}, which does not exist. Nothing here changes it: repair or replace it yourself, then run \`skills status\` again.`,
       );
       expect(check.fix).toBe(`npx codebase-intelligence@canary skills install ${project} --scope project --agents claude`);
 

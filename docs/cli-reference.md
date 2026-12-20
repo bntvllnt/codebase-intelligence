@@ -541,6 +541,14 @@ file, or neither lists the skill, nothing changes. When exactly one lists it, th
 reported as `lockProblem` (`unclear which user lock applies`), every write is skipped and `fixes`
 is empty; when both list it, it is the usual two-locks problem. The value is shown as quoted data.
 
+**Text from a repository is shown as quoted data.** A link destination, a lock's recorded source
+and the version a copy carries come from files someone else may have written, so the text output
+prints each of them as one JSON string literal, cut at 200 characters: a newline, an escape
+sequence, a bidirectional control or a line separator in it appears as `\n`, `\u001b`, `‮`
+and cannot start a line of its own, such as a forged `Fix:` or `Review:`. `--json` keeps the value
+as it is, because a program reads it as data. Paths of your own (the folder you run in, your home
+and the lock files under it) and the fixed sentences are printed as they are.
+
 Only a lock file that does not exist (`ENOENT`) means "not managed". Any lock that applies can
 stop writes: one that cannot be read (for example `EACCES`, or a directory), is not valid JSON, is
 not a JSON object, has no `skills` map or a `skills` value that is not an object, lists the skill

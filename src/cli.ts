@@ -61,7 +61,7 @@ import {
   isSkillAgentId,
   isSkillScope,
   loadShippedSkill,
-  quoteLockText,
+  quoteForDisplay,
   skillsStatus,
 } from "./install/skills.js";
 import { runCheck, exitCodeFor } from "./rules/check.js";
@@ -1354,11 +1354,12 @@ function resolveSkillsBase(targetPath: string, scopeOption: string | undefined):
 function skillNote(target: SkillTargetStatus | SkillTargetResult, shippedVersion: string): string {
   if ("error" in target && target.error !== null) return `  (${target.error})`;
   if (target.entry !== null) return `  (${describeSkillEntry(target.entry)})`;
+  const installed = target.installedVersion === null ? "unversioned" : quoteForDisplay(target.installedVersion);
   switch (target.state) {
     case "outdated":
-      return `  (installed ${target.installedVersion ?? "unversioned"}, shipped ${shippedVersion})`;
+      return `  (installed ${installed}, shipped ${shippedVersion})`;
     case "newer":
-      return `  (installed ${target.installedVersion ?? "unversioned"} is newer than this CLI's ${shippedVersion}; left alone, \`skills upgrade --force\` replaces it)`;
+      return `  (installed ${installed} is newer than this CLI's ${shippedVersion}; left alone, \`skills upgrade --force\` replaces it)`;
     case "customized":
       return "  (edited locally; `skills upgrade --force` replaces it)";
     default:
@@ -1378,7 +1379,7 @@ function formatSkillsText(command: SkillsAction, report: SkillsStatusReport | Sk
   ];
   const { managedBy } = report;
   if (managedBy !== null) {
-    const source = managedBy.source === null ? "" : `, source ${quoteLockText(managedBy.source)}`;
+    const source = managedBy.source === null ? "" : `, source ${quoteForDisplay(managedBy.source)}`;
     lines.push(`Managed: this skill is managed by the skills CLI (${managedBy.lockFile}${source}); codebase-intelligence leaves it to that tool.`);
   }
   for (const target of report.targets) {

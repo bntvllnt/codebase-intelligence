@@ -4,7 +4,7 @@ import path from "path";
 import { loadConfig } from "../config/index.js";
 import { loadCodebaseGraph } from "../graph-loader/index.js";
 import { operationList } from "../operations/index.js";
-import { findRepoRoot, loadShippedSkill, skillFixes, skillsStatus } from "../install/skills.js";
+import { findRepoRoot, loadShippedSkill, quoteForDisplay, skillFixes, skillsStatus } from "../install/skills.js";
 import { getCacheFactsForTarget } from "../persistence/index-dir.js";
 import type { SkillScope, SkillTargetStatus } from "../types/index.js";
 
@@ -90,7 +90,7 @@ function needsSkillFix(target: SkillTargetStatus): boolean {
 function skillEvidence(scope: SkillScope, target: SkillTargetStatus): string {
   const detail =
     target.installedVersion !== null
-      ? ` (${target.installedVersion})`
+      ? ` (${quoteForDisplay(target.installedVersion)})`
       : target.entry !== null && target.entry.kind !== "symlink"
         ? ` (${target.entry.kind})`
         : "";

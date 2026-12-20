@@ -235,7 +235,7 @@ describe("installGlobalSkill", () => {
       put(withBody("99.0.0"));
       const result = installGlobalSkill(home);
       expect(result).toMatchObject({ path: skillPath(), action: "skipped" });
-      expect(result.reason).toBe(`version 99.0.0 is newer than this CLI's ${shipped.version}`);
+      expect(result.reason).toBe(`version "99.0.0" is newer than this CLI's ${shipped.version}`);
     });
 
     it("a link on the path is skipped and named", () => {
@@ -244,7 +244,7 @@ describe("installGlobalSkill", () => {
       fs.symlinkSync(elsewhere, path.join(home, ".claude"), "dir");
       const result = installGlobalSkill(home);
       expect(result.action).toBe("skipped");
-      expect(result.reason).toBe(`${path.join(home, ".claude")} links to ${elsewhere}, which has no skill; left alone`);
+      expect(result.reason).toBe(`${path.join(home, ".claude")} links to ${JSON.stringify(elsewhere)}, which has no skill; left alone`);
       expect(fs.readdirSync(elsewhere)).toEqual([]);
     });
 

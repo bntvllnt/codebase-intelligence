@@ -807,7 +807,7 @@ describe("canary publish flow", () => {
           expect(status.managedBy).toBeNull();
           expect(status.lockProblem?.lockFile).toBe(userLock());
           expect(status.lockProblem?.reason).toContain('XDG_STATE_HOME is the relative path "state"');
-          expect(status.lockProblem?.reason).toContain(`the skills CLI reads ${reads} from the folder it runs in`);
+          expect(status.lockProblem?.reason).toContain(`the skills CLI reads ${JSON.stringify(reads)} from the folder it runs in`);
           expect(status.lockProblem?.reason).toContain(`ignores a relative path and reads ${userLock()}`);
           expect(status.fixes).toEqual([]);
           expect(status.manualReview.join(" ")).not.toMatch(/--force|\brm\b|npx/);

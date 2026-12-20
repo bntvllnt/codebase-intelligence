@@ -559,7 +559,7 @@ describe("skills lock ownership follows the target directory (e2e)", () => {
       put(lockUnder(d.home), userLockText());
       const { json } = runJson(["skills", "status"], d.home, d.home, relative);
       expectOwnedOrBlocked(json, { kind: "blocked", lockFile: () => lockUnder(d.home), reason: AMBIGUOUS });
-      expect(json.manualReview[0]).toContain(`the skills CLI reads ${lockUnder(d.home)} from the folder it runs in`);
+      expect(json.manualReview[0]).toContain(`the skills CLI reads ${JSON.stringify(lockUnder(d.home))} from the folder it runs in`);
     });
 
     it("a lock the relative path reaches from a folder inside HOME is not trusted for a user run", () => {

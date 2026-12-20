@@ -387,7 +387,7 @@ describe("lock ownership follows the directory of the copy", () => {
     describe("a relative XDG_STATE_HOME is ambiguous: the skills CLI reads it from the folder it runs in, the XDG rule calls it invalid", () => {
       const relativeLock = (cwd: string): string => path.join(cwd, "rel", "skills", ".skill-lock.json");
       const ambiguity = (cwd: string): string =>
-        `lists codebase-intelligence, but XDG_STATE_HOME is the relative path "rel": the skills CLI reads ${relativeLock(cwd)} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${userLock()}, so it is unclear which user lock applies`;
+        `lists codebase-intelligence, but XDG_STATE_HOME is the relative path "rel": the skills CLI reads ${JSON.stringify(relativeLock(cwd))} from the folder it runs in, while a tool that follows the XDG rule ignores a relative path and reads ${userLock()}, so it is unclear which user lock applies`;
       const runs = (): Array<{ scope: "project" | "user"; cwd: string }> => [
         { scope: "project", cwd: home },
         { scope: "user", cwd: elsewhere },
