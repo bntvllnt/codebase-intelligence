@@ -4,12 +4,17 @@ import { ALL_RULES } from "./registry.js";
 const RULE_DESCRIPTIONS = new Map(ALL_RULES.map((r) => [r.id, r.meta.description]));
 RULE_DESCRIPTIONS.set("no-stale-suppressions", "Report suppressions that no longer hide any finding.");
 
-/** Shared by text output and the CLI --summary flag. */
-export function formatSummaryLine(result: CheckResult): string {
+/** Finding and suppression counts without a verdict, for callers that print their own verdict. */
+export function formatSummaryCounts(result: CheckResult): string {
   const suppressionText = result.summary.suppressed > 0 || result.summary.staleSuppressions > 0
     ? `, ${String(result.summary.suppressed)} suppressed, ${String(result.summary.staleSuppressions)} stale suppression(s)`
     : "";
-  return `${String(result.summary.error)} error(s), ${String(result.summary.warn)} warning(s)${suppressionText} — ${result.verdict.toUpperCase()}`;
+  return `${String(result.summary.error)} error(s), ${String(result.summary.warn)} warning(s)${suppressionText}`;
+}
+
+/** Shared by text output and the CLI --summary flag. */
+export function formatSummaryLine(result: CheckResult): string {
+  return `${formatSummaryCounts(result)} — ${result.verdict.toUpperCase()}`;
 }
 
 export function formatJson(result: CheckResult): string {
@@ -26,7 +31,8 @@ export function formatJson(result: CheckResult): string {
   );
 }
 
-export function formatText(result: CheckResult): string {
+/** The per-file finding listing of text output, without the summary line. */
+export function formatTextFindings(result: CheckResult): string[] {
   const lines: string[] = [];
 
   if (result.findings.length === 0) {
@@ -43,12 +49,18 @@ export function formatText(result: CheckResult): string {
     }
     lines.push("");
   }
-
-  lines.push(formatSummaryLine(result));
-  return lines.join("\n");
+  return lines;
 }
 
-export function formatSarif(result: CheckResult): string {
+export function formatText(result: CheckResult): string {
+  return [...formatTextFindings(result), formatSummaryLine(result)].join("\n");
+}
+
+/**
+ * Render SARIF 2.1.0. `runProperties` lands in the run's property bag, which is where
+ * callers such as `ci` record a verdict that SARIF has no native field for.
+ */
+export function formatSarif(result: CheckResult, runProperties?: Record<string, unknown>): string {
   const ruleIds = [...new Set(result.findings.map((f) => f.ruleId))];
   const propertiesFor = (finding: CheckResult["findings"][number]): Record<string, unknown> | undefined => {
     const properties: Record<string, unknown> = {};
@@ -92,6 +104,7 @@ export function formatSarif(result: CheckResult): string {
           partialFingerprints: { ciFingerprint: f.fingerprint },
           ...(propertiesFor(f) ? { properties: propertiesFor(f) } : {}),
         })),
+        ...(runProperties ? { properties: runProperties } : {}),
       },
     ],
   };
@@ -106,28 +119,28 @@ function severityLabel(severity: CheckResult["findings"][number]["severity"]): "
   return severity === "error" ? "error" : "warning";
 }
 
-export function formatMarkdown(result: CheckResult): string {
-  const lines = [
-    "## Codebase Intelligence",
-    "",
-    `**Verdict:** ${result.verdict.toUpperCase()}`,
-    `**Summary:** ${formatSummaryLine(result)}`,
-    "",
-  ];
+/** The findings table of markdown output, without a heading or verdict. */
+export function formatFindingsTable(result: CheckResult): string[] {
+  if (result.findings.length === 0) return ["No findings."];
 
-  if (result.findings.length === 0) {
-    lines.push("No findings.");
-    return lines.join("\n");
-  }
-
-  lines.push("| Severity | Rule | Location | Finding |");
-  lines.push("|---|---|---|---|");
+  const lines = ["| Severity | Rule | Location | Finding |", "|---|---|---|---|"];
   for (const finding of result.findings.slice(0, 50)) {
     const message = finding.message.replaceAll("|", "\\|");
     lines.push(`| ${finding.severity} | \`${finding.ruleId}\` | \`${finding.file}:${String(finding.line)}\` | ${message} |`);
   }
   if (result.findings.length > 50) lines.push(`| info | truncated | - | ${String(result.findings.length - 50)} more finding(s) omitted from markdown output. |`);
-  return lines.join("\n");
+  return lines;
+}
+
+export function formatMarkdown(result: CheckResult): string {
+  return [
+    "## Codebase Intelligence",
+    "",
+    `**Verdict:** ${result.verdict.toUpperCase()}`,
+    `**Summary:** ${formatSummaryLine(result)}`,
+    "",
+    ...formatFindingsTable(result),
+  ].join("\n");
 }
 
 export function formatAnnotations(result: CheckResult): string {
@@ -148,7 +161,7 @@ export function formatPrComment(result: CheckResult, platform: "github" | "gitla
   return `${body}\n\n${footer}`;
 }
 
-export function formatBadge(result: CheckResult): string {
+export function formatBadge(result: Pick<CheckResult, "verdict">): string {
   const color = result.verdict === "pass" ? "brightgreen" : result.verdict === "warn" ? "yellow" : "red";
   return JSON.stringify(
     {
@@ -179,13 +192,17 @@ export function formatCodeClimate(result: CheckResult): string {
   return JSON.stringify(issues, null, 2);
 }
 
-export function formatCompact(result: CheckResult): string {
-  const lines = [formatSummaryLine(result)];
-  for (const finding of result.findings.slice(0, 10)) {
-    lines.push(`${finding.severity.toUpperCase()} ${finding.file}:${String(finding.line)} ${finding.ruleId} — ${finding.message}`);
-  }
+/** The first ten findings of compact output, without the summary line. */
+export function formatCompactFindings(result: CheckResult): string[] {
+  const lines = result.findings
+    .slice(0, 10)
+    .map((finding) => `${finding.severity.toUpperCase()} ${finding.file}:${String(finding.line)} ${finding.ruleId} — ${finding.message}`);
   if (result.findings.length > 10) lines.push(`… ${String(result.findings.length - 10)} more finding(s)`);
-  return lines.join("\n");
+  return lines;
+}
+
+export function formatCompact(result: CheckResult): string {
+  return [formatSummaryLine(result), ...formatCompactFindings(result)].join("\n");
 }
 
 export function formatResult(result: CheckResult, format: OutputFormat): string {

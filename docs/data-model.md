@@ -534,12 +534,13 @@ CheckResult {
   summary: CheckSummary
   verdict: "pass" | "warn" | "fail"
   configPath: string | null
+  baselineIgnored?: number   // set only when a baseline was applied: findings it dropped
 }
 ```
 
 ## CI Result
 
-`ci --json` wraps the rules gate with PR-friendly metadata.
+`ci --json` wraps the rules gate with PR-friendly metadata. `verdict` is `fail` when any entry in `gates` is `fail`, otherwise `pass`; `exitCode` follows it. `check.verdict` is the check gate's own verdict and can be `warn` while `verdict` is `fail`.
 
 ```typescript
 CiResult {

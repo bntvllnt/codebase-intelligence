@@ -1,10 +1,20 @@
 import fs from "fs";
 import path from "path";
-import type { CheckResult, CodebaseGraph, Finding, OutputFormat, Verdict } from "../types/index.js";
+import type { CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
 import { computeChanges } from "../core/index.js";
 import { computeHealth, type HealthResult } from "../health/index.js";
 import { runCheck } from "../rules/check.js";
-import { formatCompact, formatMarkdown, formatResult, formatSummaryLine } from "../rules/format.js";
+import {
+  formatAnnotations,
+  formatBadge,
+  formatCodeClimate,
+  formatCompactFindings,
+  formatFindingsTable,
+  formatSarif,
+  formatSummaryCounts,
+  formatSummaryLine,
+  formatTextFindings,
+} from "../rules/format.js";
 import { computeWorkspaces, type WorkspacesResult } from "../workspaces/index.js";
 
 export type CiFormat = OutputFormat;
@@ -50,31 +60,6 @@ export interface CiResult {
   };
 }
 
-function summarize(findings: Finding[], source: CheckResult): CheckResult["summary"] {
-  const rules: Record<string, number> = {};
-  let error = 0;
-  let warn = 0;
-  for (const finding of findings) {
-    rules[finding.ruleId] = (rules[finding.ruleId] ?? 0) + 1;
-    if (finding.severity === "error") error += 1;
-    else warn += 1;
-  }
-  return {
-    error,
-    warn,
-    suppressed: source.summary.suppressed,
-    staleSuppressions: source.summary.staleSuppressions,
-    rules,
-  };
-}
-
-function verdictFor(summary: CheckResult["summary"], failOn: CiOptions["failOn"]): Verdict {
-  if (summary.error + summary.warn === 0) return "pass";
-  if (failOn === "never") return "warn";
-  if (failOn === "warn") return "fail";
-  return summary.error > 0 ? "fail" : "warn";
-}
-
 function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
   if (!baselinePath) return new Set<string>();
   const resolved = path.resolve(rootDir, baselinePath);
@@ -98,34 +83,29 @@ function baselineFingerprints(rootDir: string, baselinePath: string | undefined)
   return new Set<string>();
 }
 
-function applyBaseline(result: CheckResult, rootDir: string, baselinePath: string | undefined, failOn: CiOptions["failOn"]): { result: CheckResult; ignored: number } {
-  const fingerprints = baselineFingerprints(rootDir, baselinePath);
-  if (fingerprints.size === 0) return { result, ignored: 0 };
-  const findings = result.findings.filter((finding) => !fingerprints.has(finding.fingerprint));
-  const ignored = result.findings.length - findings.length;
-  const summary = summarize(findings, result);
-  return {
-    result: {
-      ...result,
-      findings,
-      summary,
-      verdict: verdictFor(summary, failOn),
-    },
-    ignored,
-  };
+/**
+ * The one place the overall CI verdict is decided: FAIL when any gate fails, otherwise PASS.
+ * The exit code, every output format and the JSON verdict all read this value.
+ */
+function overallVerdict(gates: readonly CiGate[]): CiResult["verdict"] {
+  return gates.some((gate) => gate.verdict === "fail") ? "fail" : "pass";
 }
 
-function gateVerdict(check: CheckResult, health: HealthResult, options: CiOptions): "pass" | "fail" {
-  if (check.verdict === "fail") return "fail";
-  if (health.verdict === "fail") return "fail";
-  if (options.maxNew !== undefined && check.findings.length > options.maxNew) return "fail";
-  return "pass";
+function ciSummary(verdict: CiResult["verdict"], gates: readonly CiGate[], check: CheckResult, health: HealthResult, workspaces: WorkspacesResult | undefined): string {
+  const gateList = gates.map((gate) => `${gate.name} ${gate.verdict.toUpperCase()}`).join(", ");
+  return `CI ${verdict.toUpperCase()} [${gateList}]: ${formatSummaryCounts(check)}; health ${health.score.toFixed(2)}/${String(health.minScore)}.${workspaces ? ` ${workspaces.summary}` : ""}`;
 }
 
+/**
+ * Run check, health and the optional max-new gate and combine them into one verdict.
+ * A baseline drops known findings before the check gate is evaluated, so the effective
+ * config (ci.failOn, ci.maxWarnings) and explicit overrides still apply to what remains.
+ * Numeric options must already be validated; a non-finite maxNew fails its gate.
+ */
 export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions = {}): CiResult {
   const base = options.base ?? "origin/main";
   const newOnly = options.newOnly !== false;
-  const rawCheck = runCheck(graph, rootDir, {
+  const { baselineIgnored = 0, ...check } = runCheck(graph, rootDir, {
     configPath: options.configPath,
     failOn: options.failOn,
     gate: newOnly ? "new-only" : "all",
@@ -133,64 +113,90 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     production: options.production,
     changedSince: options.changedSince,
     diffFile: options.diffFile,
+    baseline: baselineFingerprints(rootDir, options.baseline),
   });
-  const baseline = applyBaseline(rawCheck, rootDir, options.baseline, options.failOn);
-  const minScore = options.minScore ?? 0;
-  const health = computeHealth(graph, { minScore }, { rootDir });
+  const health = computeHealth(graph, { minScore: options.minScore ?? 0 }, { rootDir });
   const changes = computeChanges(graph, "all", rootDir);
   const workspaces = options.changedWorkspaces ? computeWorkspaces(graph, rootDir, { base, changedOnly: true }) : undefined;
-  const verdict = gateVerdict(baseline.result, health, options);
   const gates: CiGate[] = [
-    { name: "check", verdict: baseline.result.verdict, summary: formatSummaryLine(baseline.result) },
+    { name: "check", verdict: check.verdict, summary: formatSummaryLine(check) },
     { name: "health", verdict: health.verdict, summary: health.summary },
   ];
   if (options.maxNew !== undefined) {
     gates.push({
       name: "max-new",
-      verdict: baseline.result.findings.length <= options.maxNew ? "pass" : "fail",
-      summary: `${String(baseline.result.findings.length)} finding(s) <= ${String(options.maxNew)} allowed`,
+      verdict: check.findings.length <= options.maxNew ? "pass" : "fail",
+      summary: `${String(check.findings.length)} finding(s), limit ${String(options.maxNew)}`,
     });
   }
+  const verdict = overallVerdict(gates);
 
   return {
     verdict,
     exitCode: verdict === "pass" ? 0 : 1,
     base,
     newOnly,
-    summary: `CI ${verdict.toUpperCase()}: ${formatSummaryLine(baseline.result)}; health ${health.score.toFixed(2)}/${health.minScore}.${workspaces ? ` ${workspaces.summary}` : ""}`,
+    summary: ciSummary(verdict, gates, check, health, workspaces),
     gates,
-    check: baseline.result,
+    check,
     health,
     changes,
     workspaces,
-    baseline: { path: options.baseline, ignoredFindings: baseline.ignored },
+    baseline: { path: options.baseline, ignoredFindings: baselineIgnored },
   };
 }
 
+function ciMarkdown(result: CiResult, format: "markdown" | "pr-comment-github" | "pr-comment-gitlab"): string {
+  return [
+    "## Codebase Intelligence CI",
+    "",
+    `**Verdict:** ${result.verdict.toUpperCase()}`,
+    `**Base:** \`${result.base}\``,
+    `**Mode:** ${result.newOnly ? "new-only" : "all findings"}`,
+    result.workspaces ? `**Changed workspaces:** ${result.workspaces.summary}` : "",
+    "",
+    "| Gate | Verdict | Summary |",
+    "|---|---|---|",
+    ...result.gates.map((gate) => `| ${gate.name} | ${gate.verdict} | ${gate.summary.replaceAll("|", "\\|")} |`),
+    "",
+    ...formatFindingsTable(result.check),
+    format === "pr-comment-github" ? "<!-- codebase-intelligence:ci-pr-comment-github -->" : "",
+    format === "pr-comment-gitlab" ? "<!-- codebase-intelligence:ci-pr-comment-gitlab -->" : "",
+  ].filter(Boolean).join("\n");
+}
+
+function ciAnnotations(result: CiResult): string {
+  const level = result.verdict === "fail" ? "error" : "notice";
+  const gates = result.gates.map((gate) => `${gate.name} ${gate.verdict}`).join("; ");
+  const verdictLine = `::${level} title=Codebase Intelligence CI::CI ${result.verdict.toUpperCase()} (${gates})`;
+  return [formatAnnotations(result.check), verdictLine].filter(Boolean).join("\n");
+}
+
+/**
+ * Render a CI result. Every format leads with, or carries, the overall CI verdict
+ * (`result.verdict`, the same value as the exit code) and never re-states the check
+ * gate's own verdict as if it were the overall one. Code Climate output is a bare
+ * issue array with no verdict field, so the exit code is its only verdict.
+ */
 export function formatCiResult(result: CiResult, format: CiFormat = "compact", summary = false): string {
-  if (format === "json") return JSON.stringify(result, null, 2);
-  if (format === "sarif") return formatResult(result.check, "sarif");
-  if (format === "markdown" || format === "pr-comment-github" || format === "pr-comment-gitlab") {
-    return [
-      "## Codebase Intelligence CI",
-      "",
-      `**Verdict:** ${result.verdict.toUpperCase()}`,
-      `**Base:** \`${result.base}\``,
-      `**Mode:** ${result.newOnly ? "new-only" : "all findings"}`,
-      result.workspaces ? `**Changed workspaces:** ${result.workspaces.summary}` : "",
-      "",
-      "| Gate | Verdict | Summary |",
-      "|---|---|---|",
-      ...result.gates.map((gate) => `| ${gate.name} | ${gate.verdict} | ${gate.summary.replaceAll("|", "\\|")} |`),
-      "",
-      formatMarkdown(result.check),
-      format === "pr-comment-github" ? "<!-- codebase-intelligence:ci-pr-comment-github -->" : "",
-      format === "pr-comment-gitlab" ? "<!-- codebase-intelligence:ci-pr-comment-gitlab -->" : "",
-    ].filter(Boolean).join("\n");
+  switch (format) {
+    case "json":
+      return JSON.stringify(result, null, 2);
+    case "sarif":
+      return formatSarif(result.check, { verdict: result.verdict });
+    case "markdown":
+    case "pr-comment-github":
+    case "pr-comment-gitlab":
+      return ciMarkdown(result, format);
+    case "annotations":
+      return ciAnnotations(result);
+    case "badge":
+      return formatBadge(result);
+    case "codeclimate":
+      return formatCodeClimate(result.check);
+    case "compact":
+      return summary ? result.summary : [result.summary, ...formatCompactFindings(result.check)].join("\n");
+    default:
+      return summary ? result.summary : [result.summary, ...formatTextFindings(result.check)].join("\n").trimEnd();
   }
-  if (format === "annotations") return formatResult(result.check, "annotations");
-  if (format === "badge") return formatResult(result.check, "badge");
-  if (format === "codeclimate") return formatResult(result.check, "codeclimate");
-  if (summary) return result.summary;
-  return format === "compact" ? `${result.summary}\n${formatCompact(result.check)}` : formatResult(result.check, "text");
 }
