@@ -146,3 +146,57 @@ export function extraTools(): string[] { return []; }
     expect(output.levels[0]?.affected).toEqual([expect.objectContaining({ file: "src/cli.ts", symbol: "main" })]);
   });
 });
+
+const PAIR = "export const used = 42;\nexport const sibling = 12;\n";
+
+// Every case is a module that exports `used` and `sibling` and a loader that really uses
+// `used` at runtime. `dead` is what the CLI must report for the module afterwards.
+const ACCURACY_CASES: Array<{ id: string; name: string; source: string; dead: string[] }> = [
+  { id: "c0", name: "case 0: then() without a callback forwards the namespace", source: `const { used } = await import("./lib.js").then(); console.log(used);`, dead: ["sibling"] },
+  { id: "c1", name: "case 1: the erased this parameter is not the namespace", source: `const n = await import("./lib.js").then(function (this: void, m) { return m.used; }); console.log(n);`, dead: ["sibling"] },
+  { id: "c2", name: "case 2: implicit arguments consume every export", source: `const n = await import("./lib.js").then(function () { return arguments[0].used; }); console.log(n);`, dead: [] },
+  { id: "c3", name: "case 3: a shadowing parameter does not hide a dead export", source: `const m = await import("./lib.js"); console.log(m.used);\nfunction other(m: { sibling: number }) { return m.sibling; }\nconsole.log(other({ sibling: 10 }));`, dead: ["sibling"] },
+  { id: "c4", name: "case 4: a parenthesized specifier still creates the edge", source: `const { used } = await import(("./lib.js")); console.log(used);`, dead: ["sibling"] },
+  { id: "c5", name: "case 5 (control): plain destructuring", source: `const { used } = await import("./lib.js"); console.log(used);`, dead: ["sibling"] },
+  { id: "c6", name: "catch() forwards the namespace", source: `const { used } = await import("./lib.js").catch((error: unknown) => { throw error; }); console.log(used);`, dead: ["sibling"] },
+  { id: "c7", name: "finally() forwards the namespace", source: `const { used } = await import("./lib.js").finally(() => undefined); console.log(used);`, dead: ["sibling"] },
+  { id: "c8", name: "then(undefined, onRejected) forwards the namespace", source: `const { used } = await import("./lib.js").then(undefined, (error: unknown) => { throw error; }); console.log(used);`, dead: ["sibling"] },
+  { id: "c9", name: "a shadowing block const does not hide a dead export", source: `const m = await import("./lib.js"); console.log(m.used);\n{ const m = { sibling: 10 }; console.log(m.sibling); }`, dead: ["sibling"] },
+];
+
+describe("dynamic import accuracy through the real CLI", () => {
+  let deadByPath: Record<string, string[]> = {};
+
+  beforeAll(async () => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "ci-dynamic-accuracy-e2e-"));
+    for (const accuracyCase of ACCURACY_CASES) {
+      write(`src/${accuracyCase.id}/lib.ts`, PAIR);
+      write(`src/${accuracyCase.id}/app.ts`, `export {};\n${accuracyCase.source}\n`);
+    }
+    const git = (...args: string[]): void => {
+      execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.email=e2e@example.invalid", "-c", "user.name=e2e", ...args], {
+        cwd: repo,
+        stdio: "ignore",
+      });
+    };
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const output = await runJson<DeadExportsOutput>(["dead-exports", repo, "--limit", "1000"]);
+    deadByPath = Object.fromEntries(output.files.map((file) => [file.path, file.deadExports]));
+  });
+
+  afterAll(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it.each(ACCURACY_CASES)("dead-exports: $name", ({ id, dead }) => {
+    expect(deadByPath[`src/${id}/lib.ts`] ?? []).toEqual(dead);
+  });
+
+  it("file shows the edge of a parenthesized specifier", async () => {
+    const output = await runJson<FileOutput>(["file", repo, "src/c4/app.ts"]);
+
+    expect(output.imports).toEqual([expect.objectContaining({ from: "src/c4/lib.ts", symbols: ["used"], isDynamic: true })]);
+  });
+});

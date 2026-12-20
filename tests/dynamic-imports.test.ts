@@ -292,3 +292,185 @@ export async function two() { return (await import("./lib.js")).a(); }
     }
   });
 });
+
+const PAIR = "export const used = 42;\nexport const sibling = 12;\n";
+const REJECT = "(error: unknown) => { throw error; }";
+
+function analyzePair(source: string): Analysis {
+  return analyze({ "app.ts": `export {};\n${source}\n`, "lib.ts": PAIR });
+}
+
+const MODES: Array<[string, string | undefined]> = [
+  ["full-program", undefined],
+  ["ast-only", "1"],
+];
+
+const FORWARDING: Array<[string, string]> = [
+  ["case 0: then() without a callback", `const { used } = await import("./lib.js").then(); console.log(used);`],
+  ["then(undefined)", `const { used } = await import("./lib.js").then(undefined); console.log(used);`],
+  ["then(null)", `const { used } = await import("./lib.js").then(null); console.log(used);`],
+  ["then(void 0)", `const { used } = await import("./lib.js").then(void 0); console.log(used);`],
+  ["then(undefined, onRejected)", `const { used } = await import("./lib.js").then(undefined, ${REJECT}); console.log(used);`],
+  ["catch()", `const { used } = await import("./lib.js").catch(${REJECT}); console.log(used);`],
+  ["finally()", `const { used } = await import("./lib.js").finally(() => undefined); console.log(used);`],
+  ["a chain of forwarding calls", `const { used } = await import("./lib.js").then().catch(${REJECT}).finally(() => undefined); console.log(used);`],
+  ["a parenthesized chain", `const { used } = await (import("./lib.js").then()); console.log(used);`],
+  ["forwarding before a consuming then()", `const used = await import("./lib.js").then().then((m) => m.used); console.log(used);`],
+  ["forwarding before member access", `const used = (await import("./lib.js").catch(${REJECT})).used; console.log(used);`],
+  ["forwarding before a namespace binding", `const m = await import("./lib.js").finally(() => undefined); console.log(m.used);`],
+];
+
+const THIS_PARAMETER: Array<[string, string]> = [
+  ["case 1: a this parameter before a namespace parameter", `await import("./lib.js").then(function (this: void, m) { return m.used; });`],
+  ["a this parameter before a destructured parameter", `await import("./lib.js").then(function (this: void, { used }) { return used; });`],
+  ["a this parameter in a parenthesized callback", `await import("./lib.js").then((function (this: void, m) { return m.used; }));`],
+];
+
+const OPAQUE_CALLBACKS: Array<[string, string]> = [
+  ["case 2: implicit arguments in a regular function", `await import("./lib.js").then(function () { return arguments[0].used; });`],
+  ["implicit arguments next to a named parameter", `await import("./lib.js").then(function (m) { return arguments.length + m.used; });`],
+  ["implicit arguments read by a nested arrow", `await import("./lib.js").then(function () { return (() => arguments[0].used)(); });`],
+  ["a rest parameter", `await import("./lib.js").then((...args) => args[0].used);`],
+  ["an array pattern parameter", `await import("./lib.js").then(([first]) => first);`],
+  ["a spread argument", `await import("./lib.js").then(...[(m) => m.used]);`],
+];
+
+const PRECISE_CALLBACKS: Array<[string, string]> = [
+  ["a nested regular function with its own arguments", `await import("./lib.js").then(function (m) { return m.used + (function () { return arguments.length; })(); });`],
+  ["an arrow callback that reads the outer arguments", `export function outer() { return import("./lib.js").then((m) => m.used + arguments.length); }`],
+  ["a property that happens to be called arguments", `declare const options: { arguments: number };\nawait import("./lib.js").then(function (m) { return m.used + options.arguments; });`],
+];
+
+const PARENTHESIZED_SPECIFIERS: Array<[string, string]> = [
+  ["case 4: a parenthesized specifier", `const { used } = await import(("./lib.js")); console.log(used);`],
+  ["nested parentheses", `const { used } = await import(((("./lib.js")))); console.log(used);`],
+  ["a type assertion", `const { used } = await import("./lib.js" as string); console.log(used);`],
+  ["a satisfies expression", `const { used } = await import(("./lib.js" satisfies string)); console.log(used);`],
+  ["a parenthesized template literal", "const { used } = await import((`./lib.js`)); console.log(used);"],
+  ["a second options argument", `const { used } = await import(("./lib.js"), { with: { type: "javascript" } }); console.log(used);`],
+];
+
+const SHADOWED: Array<[string, string]> = [
+  ["case 3: a parameter of another function", `function other(m: { sibling: number }) { return m.sibling; }\nconsole.log(other({ sibling: 10 }));`],
+  ["an arrow function parameter", `const read = (m: { sibling: number }) => m.sibling;\nconsole.log(read({ sibling: 10 }));`],
+  ["a destructured parameter", `const read = ({ m }: { m: { sibling: number } }) => m.sibling;\nconsole.log(read({ m: { sibling: 10 } }));`],
+  ["a method parameter", `class Reader { read(m: { sibling: number }) { return m.sibling; } }\nconsole.log(new Reader().read({ sibling: 10 }));`],
+  ["a block scoped const", `{ const m = { sibling: 10 }; console.log(m.sibling); }`],
+  ["a for-of variable", `for (const m of [{ sibling: 10 }]) console.log(m.sibling);`],
+  ["a for loop variable", `for (let m = { sibling: 10 }, i = 0; i < 1; i++) console.log(m.sibling);`],
+  ["a catch variable", `try { throw { sibling: 10 }; } catch (m) { console.log((m as { sibling: number }).sibling); }`],
+  ["a var hoisted inside another function", `function other() { if (Math.random() > 2) { var m = { sibling: 10 }; } return m?.sibling; }\nconsole.log(other());`],
+  ["the name of a function expression", `const named = function m(): number { return (m as unknown as { sibling: number }).sibling; };\nconsole.log(named);`],
+  ["a switch case const", `switch (Math.random()) { case 42: const m = { sibling: 10 }; console.log(m.sibling); }`],
+];
+
+const NOT_REFERENCES: Array<[string, string]> = [
+  ["an object literal method and property", `const o = { m() { return 1; }, k: { m: 2 } };\nconsole.log(o);`],
+  ["class members", `class K { m = 3; other() { return this.m; } }\nconsole.log(new K());`],
+  ["an interface member", `interface Shape { m: number }\nconsole.log(0 as unknown as Shape);`],
+  ["a label", `m: for (;;) { break m; }`],
+];
+
+describe.each(MODES)("dynamic import accuracy (%s analysis)", (_mode, limit) => {
+  beforeEach(() => {
+    if (limit === undefined) delete process.env.CBI_FULL_PROGRAM_FILE_LIMIT;
+    else process.env.CBI_FULL_PROGRAM_FILE_LIMIT = limit;
+  });
+
+  it.each(FORWARDING)("forwards the namespace through %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(edge(analysis, "app.ts", "lib.ts")).toMatchObject({ isDynamic: true });
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(THIS_PARAMETER)("skips the erased this parameter: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(OPAQUE_CALLBACKS)("falls back to consuming every export for %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ isDynamic: true, consumesAllExports: true });
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each(PRECISE_CALLBACKS)("stays precise for %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(PARENTHESIZED_SPECIFIERS)("resolves %s like a plain literal", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ from: "./lib.js", resolvedFrom: "lib.ts", isDynamic: true });
+    expect(edge(analysis, "app.ts", "lib.ts")).toMatchObject({ isDynamic: true, symbols: ["used"] });
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it("still ignores a parenthesized non-literal specifier", () => {
+    const analysis = analyzePair(`const loaded = await import(("./lib" + ".js")); console.log(loaded);`);
+
+    expect(importsOf(analysis, "app.ts")).toEqual([]);
+    expect(edge(analysis, "app.ts", "lib.ts")).toBeUndefined();
+  });
+
+  it.each(SHADOWED)("does not count a shadowing binding as a use: %s", (_name, shadow) => {
+    const analysis = analyzePair(`const m = await import("./lib.js");\nconsole.log(m.used);\n${shadow}`);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(NOT_REFERENCES)("does not count a same-named property, member or label as a use: %s", (_name, other) => {
+    const analysis = analyzePair(`const m = await import("./lib.js");\nconsole.log(m.used);\n${other}`);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it("a shadowing scope hides only its own uses, not the uses after it", () => {
+    const analysis = analyzePair(
+      `const m = await import("./lib.js");\n{ const m = { used: 1 }; console.log(m.used); }\nconsole.log(m.sibling);`,
+    );
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["sibling"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["used"]);
+  });
+
+  it("a closure over the namespace still counts as a use", () => {
+    const analysis = analyzePair(
+      `const m = await import("./lib.js");\nconst read = () => m.sibling;\nconsole.log(read(), m.used);`,
+    );
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["sibling", "used"]);
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each([
+    ["a shorthand property", `console.log({ m });`],
+    ["an alias", `const alias = m;\nconsole.log(alias);`],
+    ["an export clause", `export { m };`],
+  ])("a real use of the namespace that is not a member access still consumes everything: %s", (_name, use) => {
+    const analysis = analyzePair(`const m = await import("./lib.js");\nconsole.log(m.used);\n${use}`);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ consumesAllExports: true });
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it("a shadowed use inside a then() callback does not count either", () => {
+    const analysis = analyzePair(
+      `await import("./lib.js").then((m) => { const read = (m: { sibling: number }) => m.sibling; return m.used + read({ sibling: 10 }); });`,
+    );
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+});
