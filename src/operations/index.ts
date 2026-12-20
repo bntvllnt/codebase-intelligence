@@ -143,7 +143,7 @@ const forcesInputShape = {
 const forcesInputSchema = z.object(forcesInputShape).strict();
 const deadExportsInputShape = {
   module: z.string().min(1).optional().describe("Filter by module path (default: all modules)"),
-  limit: z.number().int().positive().optional().describe("Max results (default: 20)"),
+  limit: z.number().int().positive().optional().describe("Max files (default: 20)"),
 } satisfies z.ZodRawShape;
 const deadExportsInputSchema = z.object(deadExportsInputShape).strict();
 const opportunitiesInputShape = {

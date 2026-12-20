@@ -582,7 +582,7 @@ program
   .description("Find unused exports across the codebase")
   .argument("<path>", "Path to TypeScript codebase")
   .option("--module <module>", "Filter by module path")
-  .option("--limit <n>", "Max results (default: 20)")
+  .option("--limit <n>", "Max files (default: 20)")
   .option("--json", "Output as JSON")
   .option("--force", "Re-index even if HEAD unchanged")
   .action((targetPath: string, options: DeadExportsOptions) => {
