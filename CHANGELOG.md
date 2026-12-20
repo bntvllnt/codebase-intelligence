@@ -36,6 +36,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
+  `--min-score` must be a plain number from 0 to 100 (fractions such as `72.5`
+  are allowed) and `--max-new` must be a non-negative integer. Before, `ci
+  --max-new typo` exited 0 with verdict PASS while its `max-new` gate was FAIL,
+  `--min-score typo` produced a string threshold, and `--min-score -1` and `101`
+  were accepted. An empty `health --min-score ""` no longer silently disables the
+  threshold. The overall `ci` verdict is now derived from the gates in one place,
+  so it can never be PASS while a gate is FAIL.
+- **`ci --baseline` no longer drops the effective config gates.** The baseline is
+  applied inside the check run, before the verdict is computed, so `ci.failOn` and
+  `ci.maxWarnings` from the config (and explicit `--fail-on`) still apply to the
+  findings that remain. Before, any baseline file reset the check gate to
+  `failOn: error`, turning a failing run into exit 0.
+- **Every `ci` output format reports the overall verdict.** `--min-score 90` at a
+  score of 64.87 exited 1 while text, compact and the badge said WARN. The
+  compact, text, markdown, PR-comment, badge, SARIF (`runs[0].properties.verdict`)
+  and annotations (a closing `::error` or `::notice` line) outputs now carry the
+  same PASS/FAIL as the exit code and the JSON `verdict`, and no longer embed the
+  check gate's own verdict as if it were the overall one. `codeclimate` is a bare
+  issue array with no verdict field; its exit code is the verdict. The first line
+  of compact and text output is now `CI <VERDICT> [<gate> <VERDICT>, ...]: ...`.
 - **`detect_changes` no-git errors no longer leak raw `git diff` usage output.**
   The command now suppresses git stderr and returns the structured
   `Git not available or not in a git repository` error with recovery steps.
