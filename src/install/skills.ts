@@ -317,7 +317,7 @@ function walkToSkill(base: string, agent: SkillAgentId, file: string): Walk {
       }
       const isLast = index === parts.length - 1;
       if (isLast ? !stat.isFile() : !stat.isDirectory()) {
-        return { outcome: "entry", state: "blocked", entry: { path: current, kind: "unexpected-type", detail: null } };
+        return { outcome: "entry", state: "blocked", entry: { path: current, kind: "unexpected-type", detail: isLast ? "file" : "directory" } };
       }
       if (isLast) return { outcome: "file", mode: stat.mode & 0o777 };
     } catch (err) {
@@ -684,7 +684,7 @@ export function describeSkillEntry(entry: SkillEntry): string {
     case "symlink-loop":
       return `${entry.path} is a link that loops back on itself (${destination}); left alone`;
     case "unexpected-type":
-      return `${entry.path} is not a regular file or directory; left alone`;
+      return `${entry.path} is not a ${entry.detail === "file" ? "regular file" : "directory"}; left alone`;
     case "unreadable":
       return `${entry.path} could not be read (${destination}); left alone`;
   }

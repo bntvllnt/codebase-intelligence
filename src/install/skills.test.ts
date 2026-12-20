@@ -666,7 +666,15 @@ describe("agent selection and write safety", () => {
       build: (fx) => {
         fs.writeFileSync(agentsDir(fx), "not a directory\n");
       },
-      entry: (fx) => ({ path: agentsDir(fx), kind: "unexpected-type" }),
+      entry: (fx) => ({ path: agentsDir(fx), kind: "unexpected-type", detail: "directory" }),
+      state: "blocked",
+    },
+    {
+      name: "SKILL.md is a directory",
+      build: (fx) => {
+        fs.mkdirSync(path.join(skillDir(fx), "SKILL.md"), { recursive: true });
+      },
+      entry: (fx) => ({ path: path.join(skillDir(fx), "SKILL.md"), kind: "unexpected-type", detail: "file" }),
       state: "blocked",
     },
   ];

@@ -517,7 +517,8 @@ export interface ShippedSkillInfo {
  * - symlink-without-skill: a link to something that exists but holds no skill
  * - dangling-symlink: a link whose destination does not exist
  * - symlink-loop: a link that leads back to itself (a link to itself, or links that point at each other)
- * - unexpected-type: a path that is neither a regular file nor a directory
+ * - unexpected-type: a path of the wrong type; `detail` is the type that was expected there:
+ *   `directory` for a folder on the way, `file` for `SKILL.md` itself
  * - unreadable: lstat failed (permissions, I/O); `detail` is the error code
  */
 export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-symlink" | "symlink-loop" | "unexpected-type" | "unreadable";
@@ -525,7 +526,7 @@ export type SkillEntryKind = "symlink" | "symlink-without-skill" | "dangling-sym
 export interface SkillEntry {
   path: string;
   kind: SkillEntryKind;
-  /** Link destination as stored in the link, or the error code for `unreadable`. */
+  /** Link destination as stored in the link, the expected type for `unexpected-type`, or the error code for `unreadable`. */
   detail: string | null;
 }
 

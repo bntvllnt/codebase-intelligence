@@ -432,7 +432,7 @@ the other `init` agents have no skill directory and are rejected.
 
 | Action | What it does |
 |---|---|
-| `status` | Read-only. Reports one state per target, plus the exact fix command. Exits `0` unless the input is invalid (`2`). |
+| `status` | Read-only. Reports one state per target, plus the exact fix command. Exits `0` once it has reported (a skipped or non-current target is not an error), `2` for invalid input, `1` if the shipped skill cannot be read. |
 | `install` | Writes missing targets. Idempotent: a second run reports `unchanged` and leaves the files byte-identical. Never changes an existing file. Exits `1` when a write fails, after reporting every target. |
 | `upgrade` | Replaces `outdated` targets. `customized` and `newer` targets (and installs owned by the `skills` CLI) are kept unless `--force`. Never creates missing targets. Exits `1` when a write fails, after reporting every target. |
 
@@ -555,7 +555,7 @@ again; an automated caller should show these to its user and stop.
 - `command` is `status`, `install`, or `upgrade`. `root` is the project root or the home directory (user).
 - `shipped.version` is the version marker of the shipped file; `cliVersion` is the CLI's own version (canaries carry a commit suffix).
 - `installedVersion` is the version marker found in the target, or `null` (missing, link, or a copy without markers).
-- `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink`, `symlink-loop` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination or the error code.
+- `entry` is `null` unless something other than a plain file or a missing path is on the way: `{ "path", "kind", "detail" }` where `path` is the offending entry, `kind` is `symlink`, `symlink-without-skill`, `dangling-symlink`, `symlink-loop` (state `symlink`) or `unexpected-type`, `unreadable` (state `blocked`), and `detail` is the link destination, the expected type for `unexpected-type` (`directory` for a folder on the way, `file` for `SKILL.md` itself) or the error code for `unreadable`.
 - `managedBy` is `null` or `{ "tool": "skills-cli", "lockFile", "sourceType", "source" }` (the last two are `null` when the lock does not record them).
 - `lockProblem` is `null` or `{ "lockFile", "reason" }` for a lock that exists but could not be read or understood; `skipped` then covers every write (see above).
 - `fixes` and `manualReview` are lists of strings (see above): `fixes` holds commands to run, `manualReview` holds links only you can resolve and is never run.

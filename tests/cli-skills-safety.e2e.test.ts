@@ -491,9 +491,23 @@ describe("skills safety (e2e)", () => {
 
       const text = run(["skills", "status"], project, home).stdout;
       expect(text).toContain(path.join(project, ".claude"));
-      expect(text).toMatch(/not a regular file or directory/);
+      expect(text).toMatch(/is not a directory; left alone/);
       expect(text).toMatch(/links to .* which has no skill/);
       expect(text).not.toContain("Fix:");
+    });
+
+    it("says which type was expected where an unexpected entry sits", () => {
+      fs.writeFileSync(path.join(project, ".claude"), "not a directory\n");
+      fs.mkdirSync(skillAt(project, ".agents"), { recursive: true });
+
+      const { json } = runJson(["skills", "status"], project, home);
+      expect(json.targets[0].entry).toEqual({ path: skillAt(project, ".agents"), kind: "unexpected-type", detail: "file" });
+      expect(json.targets[1].entry).toEqual({ path: path.join(project, ".claude"), kind: "unexpected-type", detail: "directory" });
+
+      const text = run(["skills", "status"], project, home).stdout;
+      expect(text).toContain(`${skillAt(project, ".agents")} is not a regular file; left alone`);
+      expect(text).toContain(`${path.join(project, ".claude")} is not a directory; left alone`);
+      expect(text).not.toContain("regular file or directory");
     });
 
     it("hands a dangling link to manual review: no printed command removes it, and the link stays", () => {

@@ -13,7 +13,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { createRequire } from "module";
-import { Command } from "commander";
+import { Argument, Command } from "commander";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
@@ -1405,7 +1405,7 @@ program
   .command("skills")
   .description("Detect, install, and upgrade the agent skill shipped with this package")
   .argument("<action>", "status, install, or upgrade")
-  .argument("[path]", "A path inside the repo (default: current directory)", ".")
+  .addArgument(new Argument("[path]", "A path inside the repo").default(".", "current directory"))
   .option("--scope <scope>", "project (default) or user")
   .option(
     "--agents <list>",
@@ -1428,9 +1428,10 @@ Targets (<base> is the project root or your home):
   Cursor, Gemini CLI and GitHub Copilot their own user folders; install there with: npx skills add -g
 
 Actions:
-  status    Report each target: missing, current, outdated, newer, customized, symlink, blocked. Always exits 0.
+  status    Report each target: missing, current, outdated, newer, customized, symlink, blocked.
   install   Write missing skills. Existing files are never changed.
   upgrade   Replace outdated, unmodified skills. Edited files and copies newer than this CLI need --force.
+  Exit codes: 0 done (a skipped target is not an error), 1 a write failed or the skill could not be read, 2 invalid input.
 
 Safety:
   A link or unexpected file anywhere on the target path is reported and never written through.

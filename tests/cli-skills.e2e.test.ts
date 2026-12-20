@@ -54,9 +54,17 @@ describe("skills command (e2e)", () => {
 
       const { stdout, status } = run(["skills", "--help"], project, home);
       expect(status).toBe(0);
-      for (const text of ["status", "install", "upgrade", "--scope", "--agents", "--force", "--json", ".agents/skills", ".claude/skills", "Always exits 0"]) {
+      for (const text of ["status", "install", "upgrade", "--scope", "--agents", "--force", "--json", ".agents/skills", ".claude/skills"]) {
         expect(stdout).toContain(text);
       }
+    });
+
+    it("states the real exit codes and shows the default path once", () => {
+      const flat = run(["skills", "--help"], project, home).stdout.replace(/\s+/g, " ");
+      expect(flat).not.toContain("Always exits 0");
+      expect(flat).toContain("Exit codes: 0 done (a skipped target is not an error), 1 a write failed or the skill could not be read, 2 invalid input.");
+      expect(flat).toContain("A path inside the repo (default: current directory)");
+      expect(flat).not.toContain('(default: ".")');
     });
 
     it("documents the project root rule, the user-scope agent paths, skills CLI ownership and the version rule", () => {
