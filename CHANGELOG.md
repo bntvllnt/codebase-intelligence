@@ -41,6 +41,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the file count covered only the files shown. The summary now gives both totals
   and, when files are hidden, how many exports and files are shown. JSON and the
   MCP `find_dead_exports` result add `totalFiles` and `shownDeadExports`.
+- **`ci` and `health` reject invalid numeric flags with a usage error (exit 2).**
+  `--min-score` takes a decimal number from 0 to 100, with an optional sign and
+  fraction (`72.5`, `.5` and `+90` are accepted). `--max-new` takes digits only, so
+  `+1` is rejected. Exponents, hex, percent signs, `Infinity`, `NaN` and empty values
+  are rejected by both. Before, `ci
+  --max-new typo` exited 0 with verdict PASS while its `max-new` gate was FAIL,
+  `--min-score typo` produced a string threshold, and `--min-score -1` and `101`
+  were accepted. An empty `health --min-score ""` no longer silently disables the
+  threshold. The overall `ci` verdict is now derived from the gates in one place,
+  so it can never be PASS while a gate is FAIL.
+- **The `ci` max-new gate summary no longer states a false comparison.** It read
+  `189 finding(s) <= 101 allowed` even when the gate failed; it now reads
+  `189 finding(s), limit 101` in JSON and in the markdown and PR-comment tables.
+- **`ci --baseline` no longer drops the effective config gates.** The baseline is
+  applied inside the check run, before the verdict is computed, so `ci.failOn` and
+  `ci.maxWarnings` from the config (and explicit `--fail-on`) still apply to the
+  findings that remain. Before, any baseline file reset the check gate to
+  `failOn: error`, turning a failing run into exit 0.
+- **Every `ci` output format reports the overall verdict.** `--min-score 90` at a
+  score of 64.87 exited 1 while text, compact and the badge said WARN. The
+  compact, text, markdown, PR-comment, badge, SARIF (`runs[0].properties.verdict`)
+  and annotations (a closing `::error` or `::notice` line) outputs now carry the
+  same PASS/FAIL as the exit code and the JSON `verdict`, and no longer embed the
+  check gate's own verdict as if it were the overall one. `codeclimate` is a bare
+  issue array with no verdict field; its exit code is the verdict. The first line
+  of compact and text output is now `CI <VERDICT> [<gate> <VERDICT>, ...]: ...`.
+- **The `ci` JSON `summary` string now matches that first line.** For example
+  `CI PASS: 0 error(s), 6 warning(s) — WARN; health 75.34/0.` became
+  `CI PASS [check WARN, health PASS]: 0 error(s), 6 warning(s); health 75.34/0.`.
+  The summary is display text: agents and scripts should read the structured
+  `verdict` and `gates` fields instead of parsing it.
 - **`detect_changes` no-git errors no longer leak raw `git diff` usage output.**
   The command now suppresses git stderr and returns the structured
   `Git not available or not in a git repository` error with recovery steps.
