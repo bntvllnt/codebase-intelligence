@@ -474,3 +474,156 @@ describe.each(MODES)("dynamic import accuracy (%s analysis)", (_mode, limit) => 
     expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
   });
 });
+
+const LOOP_HEAD_NAMESPACES: Array<[string, string]> = [
+  ["case b0: a const in a for head", `for (const m = await import("./lib.js");;) { console.log(m.used); break; }`],
+  ["case b9: a let in a for head", `let i = 0;\nfor (let ns = await import("./lib.js"); i < 1; ++i) { console.log(ns.used); }`],
+  ["a var in a for head", `for (var m = await import("./lib.js");;) { console.log(m.used); break; }`],
+  ["a let next to another declarator", `for (let m = await import("./lib.js"), i = 0; i < 1; i++) { console.log(m.used); }`],
+  ["a use in the loop condition", `for (const m = await import("./lib.js"); m.used > 0;) { break; }`],
+  ["a use in a closure inside the body", `for (const m = await import("./lib.js");;) { const read = () => m.used; console.log(read()); break; }`],
+  [
+    "an inner loop that redeclares the name",
+    `for (const m = await import("./lib.js");;) { console.log(m.used); for (const m of [{ sibling: 1 }]) console.log(m.sibling); break; }`,
+  ],
+];
+
+const LOOP_HEAD_SHADOWS: Array<[string, string]> = [
+  ["case b5: a for-of const", `const m = await import("./lib.js");\nfor (const m of [{ sibling: 0 }]) { console.log(m.sibling); }\nconsole.log(m.used);`],
+  ["a for-of let", `const m = await import("./lib.js");\nfor (let m of [{ sibling: 0 }]) { console.log(m.sibling); }\nconsole.log(m.used);`],
+  ["a for-in const", `const m = await import("./lib.js");\nfor (const m in { sibling: 0 }) { console.log(m.length); }\nconsole.log(m.used);`],
+  ["a destructured for-of binding", `const m = await import("./lib.js");\nfor (const { m } of [{ m: { sibling: 0 } }]) { console.log(m.sibling); }\nconsole.log(m.used);`],
+  ["a for loop declaring the name again", `const m = await import("./lib.js");\nfor (let m = { sibling: 0 }; m.sibling < 1; m.sibling++) { console.log(m.sibling); }\nconsole.log(m.used);`],
+];
+
+const PARAMETER_DEFAULTS: Array<[string, string]> = [
+  [
+    "case b6: a function declaration with a body var",
+    `const m = await import("./lib.js");\nfunction read(f = () => m.used) { var m = { sibling: 0 }; return f() + m.sibling; }\nconsole.log(read());`,
+  ],
+  [
+    "a default that reads the namespace directly",
+    `const m = await import("./lib.js");\nfunction read(x = m.used) { var m = { sibling: 0 }; return x + m.sibling; }\nconsole.log(read());`,
+  ],
+  [
+    "an arrow function",
+    `const m = await import("./lib.js");\nconst read = (f = () => m.used) => { var m = { sibling: 0 }; return f() + m.sibling; };\nconsole.log(read());`,
+  ],
+  [
+    "a function expression",
+    `const m = await import("./lib.js");\nconst read = function (f = () => m.used) { var m = { sibling: 0 }; return f() + m.sibling; };\nconsole.log(read());`,
+  ],
+  [
+    "a method",
+    `const m = await import("./lib.js");\nclass Reader { read(f = () => m.used) { var m = { sibling: 0 }; return f() + m.sibling; } }\nconsole.log(new Reader().read());`,
+  ],
+  [
+    "a constructor",
+    `const m = await import("./lib.js");\nclass Reader { constructor(f = () => m.used) { var m = { sibling: 0 }; console.log(f(), m.sibling); } }\nconsole.log(new Reader());`,
+  ],
+  [
+    "a var hoisted out of a nested body block",
+    `const m = await import("./lib.js");\nfunction read(f = () => m.used) { if (f) { var m = { sibling: 0 }; } return f() + m.sibling; }\nconsole.log(read());`,
+  ],
+  [
+    "a function declaration in the body",
+    `const m = await import("./lib.js");\nfunction read(f = () => m.used) { function m() { return 0; } return f() + m(); }\nconsole.log(read());`,
+  ],
+];
+
+const PARAMETER_SCOPE_SHADOWS: Array<[string, string]> = [
+  [
+    "a parameter that is read by a later default",
+    `const m = await import("./lib.js");\nconsole.log(m.used);\nfunction read(m: { sibling: number }, f = () => m.sibling) { return f(); }\nconsole.log(read({ sibling: 1 }));`,
+  ],
+  [
+    "a body var read in the body",
+    `const m = await import("./lib.js");\nconsole.log(m.used);\nfunction read() { var m = { sibling: 0 }; return m.sibling; }\nconsole.log(read());`,
+  ],
+];
+
+const SHADOWED_UNDEFINED: Array<[string, string]> = [
+  [
+    "case b1: a parameter named undefined",
+    `async function consume(undefined: (m: { used: number }) => void) { await import("./lib.js").then(undefined); }\nawait consume((m) => console.log(m.used));`,
+  ],
+  [
+    "a parameter named undefined as the first of two handlers",
+    `async function consume(undefined: (m: { used: number }) => void) { await import("./lib.js").then(undefined, (error: unknown) => { throw error; }); }\nawait consume((m) => console.log(m.used));`,
+  ],
+  [
+    "a local const named undefined",
+    `async function consume() { const undefined = (m: { used: number }) => console.log(m.used); await import("./lib.js").then(undefined); }\nawait consume();`,
+  ],
+  [
+    "a module level const named undefined",
+    `const undefined = (m: { used: number }) => console.log(m.used);\nawait import("./lib.js").then(undefined);`,
+  ],
+  [
+    "a catch variable named undefined",
+    `try { throw new Error("x"); } catch (undefined) { await import("./lib.js").then(undefined as never); }`,
+  ],
+  [
+    "an arrow parameter named undefined",
+    `const consume = async (undefined: (m: { used: number }) => void) => { await import("./lib.js").then(undefined); };\nawait consume((m) => console.log(m.used));`,
+  ],
+];
+
+const GLOBAL_UNDEFINED: Array<[string, string]> = [
+  ["a global undefined inside a function with other names", `async function load(other: number) { const { used } = await import("./lib.js").then(undefined); return used + other; }\nawait load(1);`],
+  ["a global undefined as the first of two handlers", `async function load(other: number) { const { used } = await import("./lib.js").then(undefined, (error: unknown) => { throw error; }); return used + other; }\nawait load(1);`],
+  ["void 0 when a local undefined exists", `async function load(undefined: number) { const { used } = await import("./lib.js").then(void 0); return used + undefined; }\nawait load(1);`],
+  ["null when a local undefined exists", `async function load(undefined: number) { const { used } = await import("./lib.js").then(null); return used + undefined; }\nawait load(1);`],
+];
+
+describe.each(MODES)("dynamic import scope edges (%s analysis)", (_mode, limit) => {
+  beforeEach(() => {
+    if (limit === undefined) delete process.env.CBI_FULL_PROGRAM_FILE_LIMIT;
+    else process.env.CBI_FULL_PROGRAM_FILE_LIMIT = limit;
+  });
+
+  it.each(LOOP_HEAD_NAMESPACES)("a namespace declared in a loop head is not shadowed by its own loop: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(LOOP_HEAD_SHADOWS)("an unrelated loop that declares the same name still shadows: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(PARAMETER_DEFAULTS)("a body declaration is not visible in parameter defaults: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(PARAMETER_SCOPE_SHADOWS)("parameters still shadow and body names still shadow the body: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+
+  it.each(SHADOWED_UNDEFINED)("a local undefined used as a then() handler consumes every export: %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]).toMatchObject({ isDynamic: true, consumesAllExports: true });
+    expect(dead(analysis, "lib.ts")).toEqual([]);
+  });
+
+  it.each(GLOBAL_UNDEFINED)("stays precise for %s", (_name, source) => {
+    const analysis = analyzePair(source);
+
+    expect(importsOf(analysis, "app.ts")[0]?.importedSymbols).toEqual(["used"]);
+    expect(importsOf(analysis, "app.ts")[0]?.consumesAllExports).toBeUndefined();
+    expect(dead(analysis, "lib.ts")).toEqual(["sibling"]);
+  });
+});

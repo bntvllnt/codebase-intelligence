@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { ParsedImport } from "../types/index.js";
-import { declarationScope, isReference, referencesTo } from "./binding-scope.js";
+import { declarationScope, isReference, isUnshadowedGlobal, referencesTo } from "./binding-scope.js";
 
 /** Which exports of the imported module one `import()` expression uses. */
 interface Consumption {
@@ -184,14 +184,17 @@ function consumeThenHandler(handler: ts.Expression): Consumption {
   return consumeEverything(createConsumption());
 }
 
-/** `then()` skips arguments that are not callable, so the module passes through to the next link of the chain. */
+/**
+ * `then()` skips arguments that are not callable, so the module passes through to the next link of the chain.
+ * The name `undefined` only counts when it is the global; a parameter or variable of that name is an unknown handler.
+ */
 function isIgnoredByThen(argument: ts.Expression): boolean {
   const value = unwrap(argument);
   return (
     value.kind === ts.SyntaxKind.NullKeyword ||
     ts.isLiteralExpression(value) ||
     ts.isVoidExpression(value) ||
-    (ts.isIdentifier(value) && value.text === "undefined")
+    (ts.isIdentifier(value) && value.text === "undefined" && isUnshadowedGlobal(value))
   );
 }
 

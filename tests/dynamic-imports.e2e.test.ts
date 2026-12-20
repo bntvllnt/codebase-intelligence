@@ -162,6 +162,14 @@ const ACCURACY_CASES: Array<{ id: string; name: string; source: string; dead: st
   { id: "c7", name: "finally() forwards the namespace", source: `const { used } = await import("./lib.js").finally(() => undefined); console.log(used);`, dead: ["sibling"] },
   { id: "c8", name: "then(undefined, onRejected) forwards the namespace", source: `const { used } = await import("./lib.js").then(undefined, (error: unknown) => { throw error; }); console.log(used);`, dead: ["sibling"] },
   { id: "c9", name: "a shadowing block const does not hide a dead export", source: `const m = await import("./lib.js"); console.log(m.used);\n{ const m = { sibling: 10 }; console.log(m.sibling); }`, dead: ["sibling"] },
+  { id: "c10", name: "case b0: a const in a for head is not shadowed by its own loop", source: `for (const m = await import("./lib.js");;) { console.log(m.used); break; }`, dead: ["sibling"] },
+  { id: "c11", name: "case b9: a let in a for head is not shadowed by its own loop", source: `let i = 0;\nfor (let ns = await import("./lib.js"); i < 1; ++i) { console.log(ns.used); }`, dead: ["sibling"] },
+  { id: "c12", name: "case b6: a body var is not visible in a parameter default", source: `const m = await import("./lib.js");\nfunction read(f = () => m.used) { var m = { sibling: 0 }; return f(); }\nconsole.log(read());`, dead: ["sibling"] },
+  { id: "c13", name: "case b1: a local undefined used as the then() handler consumes every export", source: `async function consume(undefined: (m: { used: number }) => void) { await import("./lib.js").then(undefined); }\nawait consume((m) => console.log(m.used));`, dead: [] },
+  { id: "c14", name: "case b5 (control): an unrelated for-of loop still shadows", source: `const m = await import("./lib.js");\nfor (const m of [{ sibling: 0 }]) { console.log(m.sibling); }\nconsole.log(m.used);`, dead: ["sibling"] },
+  { id: "c15", name: "case b7 (control): a body const still shadows in the body", source: `const m = await import("./lib.js"); console.log(m.used);\nfunction read() { const m = { sibling: 0 }; return m.sibling; }\nconsole.log(read());`, dead: ["sibling"] },
+  { id: "c16", name: "case b8 (control): a namespace passed to a function consumes every export", source: `const m = await import("./lib.js");\nfunction use(arg: { used: number }) { console.log(arg.used); }\nuse(m);`, dead: [] },
+  { id: "c17", name: "a global undefined as the rejection-only handler stays precise", source: `const { used } = await import("./lib.js").then(undefined, (error: unknown) => { throw error; }); console.log(used);`, dead: ["sibling"] },
 ];
 
 describe("dynamic import accuracy through the real CLI", () => {

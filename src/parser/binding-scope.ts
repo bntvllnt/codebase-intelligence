@@ -3,11 +3,27 @@ import ts from "typescript";
 /**
  * Syntactic scope resolution for one variable. It needs no type checker, so the answer is
  * the same in full-program and AST-only analysis. It models parameters, `var` hoisting,
- * block-scoped declarations, `for` heads, `catch` variables and the names of function and
- * class expressions. It does not model `eval` or `with`.
+ * block-scoped declarations, `for` heads, `catch` variables, module-level declarations and
+ * the names of function and class expressions. It does not model `eval` or `with`.
  */
 
-const namesDeclaredByScope = new WeakMap<ts.Node, ReadonlySet<string>>();
+type ForLoop = ts.ForStatement | ts.ForInStatement | ts.ForOfStatement;
+
+const scopeNamesCache = new WeakMap<ts.Node, ReadonlySet<string>>();
+const hoistedNamesCache = new WeakMap<ts.Node, ReadonlySet<string>>();
+
+function memoized(
+  cache: WeakMap<ts.Node, ReadonlySet<string>>,
+  node: ts.Node,
+  collect: (into: Set<string>) => void,
+): ReadonlySet<string> {
+  const cached = cache.get(node);
+  if (cached !== undefined) return cached;
+  const names = new Set<string>();
+  collect(names);
+  cache.set(node, names);
+  return names;
+}
 
 function collectBindingNames(name: ts.BindingName, into: Set<string>): void {
   if (ts.isIdentifier(name)) {
@@ -23,15 +39,37 @@ function isBlockScoped(list: ts.VariableDeclarationList): boolean {
   return (list.flags & ts.NodeFlags.BlockScoped) !== 0;
 }
 
+function isForLoop(node: ts.Node): node is ForLoop {
+  return ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node);
+}
+
 function collectLexicalNames(statements: readonly ts.Statement[], into: Set<string>): void {
   for (const statement of statements) {
     if (ts.isVariableStatement(statement) && isBlockScoped(statement.declarationList)) {
       for (const declaration of statement.declarationList.declarations) collectBindingNames(declaration.name, into);
     } else if (
-      (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) &&
-      statement.name !== undefined
+      (ts.isFunctionDeclaration(statement) ||
+        ts.isClassDeclaration(statement) ||
+        ts.isEnumDeclaration(statement) ||
+        ts.isModuleDeclaration(statement)) &&
+      statement.name !== undefined &&
+      ts.isIdentifier(statement.name)
     ) {
       into.add(statement.name.text);
+    }
+  }
+}
+
+function collectImportNames(statements: readonly ts.Statement[], into: Set<string>): void {
+  for (const statement of statements) {
+    if (ts.isImportEqualsDeclaration(statement)) {
+      into.add(statement.name.text);
+    } else if (ts.isImportDeclaration(statement) && statement.importClause !== undefined) {
+      const { name, namedBindings } = statement.importClause;
+      if (name !== undefined) into.add(name.text);
+      if (namedBindings === undefined) continue;
+      if (ts.isNamespaceImport(namedBindings)) into.add(namedBindings.name.text);
+      else for (const specifier of namedBindings.elements) into.add(specifier.name.text);
     }
   }
 }
@@ -50,41 +88,57 @@ function collectVarNames(root: ts.Node, into: Set<string>): void {
   });
 }
 
-function namesDeclaredIn(scope: ts.Node): ReadonlySet<string> {
-  const cached = namesDeclaredByScope.get(scope);
-  if (cached !== undefined) return cached;
-
-  const names = new Set<string>();
-  if (ts.isBlock(scope) || ts.isModuleBlock(scope)) {
-    collectLexicalNames(scope.statements, names);
-  } else if (ts.isCaseBlock(scope)) {
-    for (const clause of scope.clauses) collectLexicalNames(clause.statements, names);
-  } else if (ts.isFunctionLike(scope)) {
-    for (const parameter of scope.parameters) collectBindingNames(parameter.name, names);
-    if (ts.isFunctionExpression(scope) && scope.name !== undefined) names.add(scope.name.text);
-    collectVarNames(scope, names);
-  } else if (ts.isClassStaticBlockDeclaration(scope)) {
-    collectVarNames(scope, names);
-  } else if (ts.isClassExpression(scope) && scope.name !== undefined) {
-    names.add(scope.name.text);
-  } else if (ts.isCatchClause(scope) && scope.variableDeclaration !== undefined) {
-    collectBindingNames(scope.variableDeclaration.name, names);
-  } else if (
-    (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) &&
-    scope.initializer !== undefined &&
-    ts.isVariableDeclarationList(scope.initializer) &&
-    isBlockScoped(scope.initializer)
-  ) {
-    for (const declaration of scope.initializer.declarations) collectBindingNames(declaration.name, names);
-  }
-
-  namesDeclaredByScope.set(scope, names);
-  return names;
+/** Names a scope node declares for everything inside it. For a function this is its parameter scope. */
+function scopeNames(scope: ts.Node): ReadonlySet<string> {
+  return memoized(scopeNamesCache, scope, (names) => {
+    if (ts.isSourceFile(scope)) {
+      collectLexicalNames(scope.statements, names);
+      collectImportNames(scope.statements, names);
+      collectVarNames(scope, names);
+    } else if (ts.isBlock(scope) || ts.isModuleBlock(scope)) {
+      collectLexicalNames(scope.statements, names);
+    } else if (ts.isCaseBlock(scope)) {
+      for (const clause of scope.clauses) collectLexicalNames(clause.statements, names);
+    } else if (ts.isFunctionLike(scope)) {
+      for (const parameter of scope.parameters) collectBindingNames(parameter.name, names);
+      if (ts.isFunctionExpression(scope) && scope.name !== undefined) names.add(scope.name.text);
+    } else if (ts.isClassStaticBlockDeclaration(scope)) {
+      collectVarNames(scope, names);
+    } else if (ts.isClassExpression(scope) && scope.name !== undefined) {
+      names.add(scope.name.text);
+    } else if (ts.isCatchClause(scope) && scope.variableDeclaration !== undefined) {
+      collectBindingNames(scope.variableDeclaration.name, names);
+    } else if (
+      isForLoop(scope) &&
+      scope.initializer !== undefined &&
+      ts.isVariableDeclarationList(scope.initializer) &&
+      isBlockScoped(scope.initializer)
+    ) {
+      for (const declaration of scope.initializer.declarations) collectBindingNames(declaration.name, names);
+    }
+  });
 }
 
-function isShadowed(use: ts.Identifier, scope: ts.Node): boolean {
-  for (let node: ts.Node = use.parent; node !== scope && !ts.isSourceFile(node); node = node.parent) {
-    if (namesDeclaredIn(node).has(use.text)) return true;
+/** `var` names hoisted to a function body. Parameter defaults are evaluated in the parameter scope and do not see them. */
+function hoistedNames(fn: ts.Node): ReadonlySet<string> {
+  return memoized(hoistedNamesCache, fn, (names) => {
+    collectVarNames(fn, names);
+  });
+}
+
+function declares(scope: ts.Node, from: ts.Node, name: string): boolean {
+  if (scopeNames(scope).has(name)) return true;
+  return ts.isFunctionLike(scope) && !ts.isParameter(from) && hoistedNames(scope).has(name);
+}
+
+/** Whether some scope between `use` and `boundary` (exclusive; the whole chain when undefined) declares its name. */
+function isDeclaredInside(use: ts.Identifier, boundary: ts.Node | undefined): boolean {
+  let from: ts.Node = use;
+  let scope: ts.Node | undefined = use.parent;
+  while (scope !== undefined && scope !== boundary) {
+    if (declares(scope, from, use.text)) return true;
+    from = scope;
+    scope = ts.isSourceFile(scope) ? undefined : scope.parent;
   }
   return false;
 }
@@ -108,8 +162,19 @@ export function isReference(identifier: ts.Identifier): boolean {
 }
 
 /**
+ * Whether a read names an ambient global such as `undefined`: no enclosing scope up to
+ * the source file declares the name. A name that is declared, or cannot be resolved, is not the global.
+ *
+ * @param identifier A read of a variable.
+ * @returns True only when nothing in the file shadows the global of that name.
+ */
+export function isUnshadowedGlobal(identifier: ts.Identifier): boolean {
+  return !isDeclaredInside(identifier, undefined);
+}
+
+/**
  * The node that bounds a variable declaration: the nearest function or source file for `var`,
- * the nearest block for `let` and `const`.
+ * the nearest block for `let` and `const`, and the loop itself for a `for` head.
  *
  * @param declaration A variable declaration whose name is an identifier.
  * @returns The scope node in which the declared name is visible.
@@ -117,6 +182,9 @@ export function isReference(identifier: ts.Identifier): boolean {
 export function declarationScope(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
   const blockScoped = ts.isVariableDeclarationList(list) && isBlockScoped(list);
+  const loop = list.parent;
+  if (blockScoped && isForLoop(loop) && loop.initializer === list) return loop;
+
   let scope: ts.Node = list;
   while (!ts.isSourceFile(scope)) {
     scope = scope.parent;
@@ -143,7 +211,7 @@ export function referencesTo(binding: ts.Identifier, scope: ts.Node): ts.Identif
       node !== binding &&
       node.text === binding.text &&
       isReference(node) &&
-      !isShadowed(node, scope)
+      !isDeclaredInside(node, scope)
     ) {
       references.push(node);
     }
