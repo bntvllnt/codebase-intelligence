@@ -18,6 +18,7 @@ export function collectConsumedExports(
   const importedFiles = new Map<string, Set<string>>();
   const starReExports = new Map<string, Set<string>>();
   const explicitExports = new Map<string, Set<string>>();
+  const fullyConsumed = new Set<string>();
 
   for (const [file, parsed] of parsedFiles) {
     explicitExports.set(file, new Set(parsed.exports.filter((item) => !item.isReExportedByStar).map((item) => item.name)));
@@ -26,6 +27,7 @@ export function collectConsumedExports(
       if (!graph.hasEdge(file, target)) continue;
 
       addToSet(importedFiles, file, target);
+      if (entry.consumesAllExports) fullyConsumed.add(target);
       if (entry.isStarReExport) {
         addToSet(starReExports, file, target);
       } else {
@@ -56,7 +58,28 @@ export function collectConsumedExports(
     }
   }
 
+  for (const target of fullyConsumed) consumeAllExports(target, parsedFiles, starReExports, consumed);
+
   return consumed;
+}
+
+/** A namespace that escapes analysis consumes every export of its module and of whatever the module re-exports with `export *`. */
+function consumeAllExports(
+  target: string,
+  parsedFiles: ReadonlyMap<string, ParsedFile>,
+  starReExports: ReadonlyMap<string, ReadonlySet<string>>,
+  consumed: Map<string, Set<string>>,
+): void {
+  const visited = new Set([target]);
+  const pending = [target];
+  for (const file of pending) {
+    for (const exported of parsedFiles.get(file)?.exports ?? []) addToSet(consumed, file, exported.name);
+    for (const source of starReExports.get(file) ?? []) {
+      if (visited.has(source)) continue;
+      visited.add(source);
+      pending.push(source);
+    }
+  }
 }
 
 function propagateThroughStarExports(

@@ -64,10 +64,12 @@ export function buildGraph(files: ParsedFile[]): BuiltGraph {
       if (file.relativePath === target) continue;
 
       if (!graph.hasEdge(file.relativePath, target)) {
+        const dynamicFlag = imp.isDynamic === true ? { isDynamic: true } : {};
         graph.addEdge(file.relativePath, target, {
           symbols: imp.symbols,
           isTypeOnly: imp.isTypeOnly,
           weight: imp.symbols.length || 1,
+          ...dynamicFlag,
         });
 
         edges.push({
@@ -76,6 +78,7 @@ export function buildGraph(files: ParsedFile[]): BuiltGraph {
           symbols: imp.symbols,
           isTypeOnly: imp.isTypeOnly,
           weight: imp.symbols.length || 1,
+          ...dynamicFlag,
         });
       } else {
         // Merge symbols from duplicate import into existing edge
@@ -93,6 +96,10 @@ export function buildGraph(files: ParsedFile[]): BuiltGraph {
         graph.setEdgeAttribute(file.relativePath, target, "symbols", merged);
         graph.setEdgeAttribute(file.relativePath, target, "weight", mergedWeight);
         graph.setEdgeAttribute(file.relativePath, target, "isTypeOnly", mergedIsTypeOnly);
+        if (existing.isDynamic === true && imp.isDynamic !== true) {
+          delete existing.isDynamic;
+          graph.removeEdgeAttribute(file.relativePath, target, "isDynamic");
+        }
       }
     }
   }

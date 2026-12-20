@@ -23,6 +23,7 @@ import {
   getOverloadImplementation,
 } from "./symbols.js";
 import { getVariableFunction } from "./callable.js";
+import { extractDynamicImports } from "./dynamic-imports.js";
 
 interface PathAlias {
   pattern: string;
@@ -319,7 +320,10 @@ function parseFile(sourceFile: ts.SourceFile, checker: ts.TypeChecker | undefine
   const loc = sourceFile.getEnd() === 0 ? 0 : sourceFile.getLineAndCharacterOfPosition(sourceFile.getEnd() - 1).line + 1;
   const exports = checker ? extractExports(sourceFile, checker) : extractExportsSyntax(sourceFile);
   const symbols = checker ? extractSymbols(sourceFile, checker) : extractSymbolsSyntax(sourceFile);
-  const imports = extractImports(sourceFile, aliases);
+  const imports = [
+    ...extractImports(sourceFile, aliases),
+    ...extractDynamicImports(sourceFile, (specifier) => isImportableSpecifier(specifier, aliases)),
+  ];
   const callSites = checker ? extractCallSites(sourceFile, checker, rootDir) : [];
 
   return { path: filePath, relativePath, loc, exports, symbols, imports, callSites, churn: 0, isTestFile: false };
@@ -444,6 +448,10 @@ function extractExportsSyntax(sourceFile: ts.SourceFile): ParsedExport[] {
   return exports;
 }
 
+function isImportableSpecifier(from: string, aliases: PathAlias[]): boolean {
+  return from.startsWith(".") || from.startsWith("/") || findMatchingAlias(from, aliases) !== undefined;
+}
+
 function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): ParsedImport[] {
   const imports: ParsedImport[] = [];
 
@@ -453,9 +461,7 @@ function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): Parsed
       if (!ts.isStringLiteral(node.moduleSpecifier)) return;
 
       const from = node.moduleSpecifier.text;
-      const isRelative = from.startsWith(".") || from.startsWith("/");
-      const isAliased = findMatchingAlias(from, aliases) !== undefined;
-      if (!isRelative && !isAliased) return;
+      if (!isImportableSpecifier(from, aliases)) return;
 
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       const isTypeOnly = node.importClause?.isTypeOnly ?? false;
@@ -487,9 +493,7 @@ function extractImports(sourceFile: ts.SourceFile, aliases: PathAlias[]): Parsed
     // Handle re-export declarations: export { X } from './y' and export * from './y'
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
       const from = node.moduleSpecifier.text;
-      const isRelative = from.startsWith(".") || from.startsWith("/");
-      const isAliased = findMatchingAlias(from, aliases) !== undefined;
-      if (!isRelative && !isAliased) return;
+      if (!isImportableSpecifier(from, aliases)) return;
 
       const isTypeOnly = node.isTypeOnly;
       const symbols: string[] = [];
