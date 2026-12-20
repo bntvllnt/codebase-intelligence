@@ -504,7 +504,7 @@ export interface ShippedSkill {
   content: string;
 }
 
-export interface ShippedSkillInfo {
+interface ShippedSkillInfo {
   version: string;
   sha256: string;
   source: string;

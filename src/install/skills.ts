@@ -65,7 +65,7 @@ import type {
 // lock means "not managed": a lock that exists but cannot be read or parsed
 // might own the install, so writes are skipped and the problem is reported.
 
-export const SKILL_NAME = "codebase-intelligence";
+const SKILL_NAME = "codebase-intelligence";
 
 export const SKILL_AGENT_IDS: readonly SkillAgentId[] = ["agents", "claude"];
 
@@ -200,7 +200,7 @@ export function isSkillStamped(content: string, version: string): boolean {
   return stampSkill(content, version) === content.replace(/\r\n/g, "\n");
 }
 
-export interface SkillsOptions {
+interface SkillsOptions {
   scope: SkillScope;
   /** Directory the skill dirs live under: the repo root (project) or the home directory (user). */
   base: string;
@@ -446,7 +446,7 @@ function countActions(targets: readonly SkillTargetResult[]): Record<SkillAction
 
 // ── Recommended commands ────────────────────────────────────
 
-export interface SkillFixContext {
+interface SkillFixContext {
   scope: SkillScope;
   base: string;
   cwd?: string;
@@ -607,7 +607,7 @@ export function skillsStatus(shipped: ShippedSkill, options: SkillsOptions): Ski
   };
 }
 
-export interface SkillsApplyOptions extends SkillsOptions {
+interface SkillsApplyOptions extends SkillsOptions {
   /** Write targets that are missing. */
   create: boolean;
   /** Replace untouched older copies. */

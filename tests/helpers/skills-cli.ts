@@ -30,7 +30,7 @@ export interface RunResult {
   stderr: string;
 }
 
-export interface SkillEntryJson {
+interface SkillEntryJson {
   path: string;
   kind: string;
   detail: string | null;
