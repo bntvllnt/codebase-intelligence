@@ -16,7 +16,7 @@ All metrics are computed per-file and stored in `FileMetrics`. Module-level aggr
 | **churn** | number | 0-N | git log | Number of commits touching this file. 0 if not a git repo. |
 | **cyclomaticComplexity** | number | 1-N | AST | Avg cyclomatic complexity of exported functions. Counts: if, case, catch, for, while, do, &&, \|\|, ??. |
 | **blastRadius** | number | 0-N | BFS | Count of transitive dependents. If this file changes, N files are potentially affected. |
-| **deadExports** | string[] | - | cross-ref | Export names without a recorded consumer. Named references through `export *` barrels count as consumption. |
+| **deadExports** | string[] | - | cross-ref | Export names without a recorded consumer. Named references through `export *` barrels count as consumption. Literal dynamic `import()` consumes exactly the names it destructures or reads (`const { a } = await import(…)`, `(await import(…)).a`, `.then(({ a }) => …)`); a namespace that escapes analysis (passed, returned, spread, stored, exported) consumes every export of the target and of what it re-exports with `export *`. |
 | **hasTests** | boolean | - | filename match | Whether a matching `.test.ts`/`.spec.ts`/`__tests__/` file exists. |
 | **testFile** | string | - | filename match | Relative path to the test file, if found. |
 | **isTestFile** | boolean | - | parser | Whether this file IS a test file (`.test.`/`.spec.`/`__tests__/`). Used to filter test files from coverage and coupling hotspots. |

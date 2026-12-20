@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Literal dynamic imports now create dependency edges and consume exports.** `import("./x.js")`, `await import("./x.js")` and the template-literal form are resolved like static specifiers (aliases, `.js` → `.ts`, index files) and add a file edge marked `isDynamic` in `file` output. A module loaded only through `import()` is no longer isolated, appears in `dependents`, and no longer has its used exports reported by `dead-exports`.
+  - Destructuring (`const { a, b: c } = await import(…)`), member access (`(await import(…)).a`) and `.then` callbacks consume only the names they use; an unused export of the same module is still reported dead.
+  - A namespace that escapes analysis (passed, returned, spread, stored, exported, `Promise.all`) consumes every export of the target and of what it re-exports with `export *`, so no false dead export is possible.
+  - Edges, metrics and `file` output for code without `import()` are unchanged. The persisted-index schema version is bumped, so cached indexes built without dynamic edges are rebuilt.
+  - Not covered yet: non-literal `import(expr)`, `require()`, type-position `import("x").T`.
+
 ### Security
 
 - Upgrade all dependencies to the newest versions allowed by the 7-day minimum release age; `pnpm audit` and `pnpm audit --prod` report no known vulnerabilities.
