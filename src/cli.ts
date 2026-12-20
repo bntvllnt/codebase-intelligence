@@ -1286,7 +1286,11 @@ program
 
 interface SkillsCommandOptions extends CliCommandOptions {
   scope?: string;
-  agents?: string;
+  agents?: string[];
+}
+
+function collectRepeated(value: string, previous: string[] | undefined): string[] {
+  return [...(previous ?? []), value];
 }
 
 type SkillsAction = "status" | "install" | "upgrade";
@@ -1300,19 +1304,25 @@ function skillsUsageError(message: string): never {
   process.exit(2);
 }
 
-function parseSkillAgents(value: string | undefined): SkillAgentId[] {
-  if (value === undefined) return [...SKILL_AGENT_IDS];
-  const requested = value
-    .split(",")
-    .map((agent) => agent.trim())
-    .filter(Boolean);
+/**
+ * `--agents` may be repeated and each value may be a comma list; the result is
+ * their union. An occurrence with no agent in it is an error, never ignored.
+ */
+function parseSkillAgents(values: readonly string[] | undefined): SkillAgentId[] {
+  if (values === undefined) return [...SKILL_AGENT_IDS];
+  const requested = values.flatMap((value) => {
+    const ids = value
+      .split(",")
+      .map((agent) => agent.trim())
+      .filter(Boolean);
+    if (ids.length === 0) skillsUsageError(`--agents needs at least one of: ${SKILL_AGENT_IDS.join(", ")}`);
+    return ids;
+  });
   const unknown = requested.filter((agent) => !isSkillAgentId(agent));
   if (unknown.length > 0) {
     skillsUsageError(`Unknown agents: ${unknown.join(", ")}. Available: ${SKILL_AGENT_IDS.join(", ")}`);
   }
-  const agents = requested.filter(isSkillAgentId);
-  if (agents.length === 0) skillsUsageError(`--agents needs at least one of: ${SKILL_AGENT_IDS.join(", ")}`);
-  return agents;
+  return [...new Set(requested.filter(isSkillAgentId))];
 }
 
 /**
@@ -1397,7 +1407,11 @@ program
   .argument("<action>", "status, install, or upgrade")
   .argument("[path]", "A path inside the repo (default: current directory)", ".")
   .option("--scope <scope>", "project (default) or user")
-  .option("--agents <list>", `Comma-separated agents. Available: ${SKILL_AGENT_IDS.join(", ")} (default: all)`)
+  .option(
+    "--agents <list>",
+    `Comma-separated agents; repeat the flag to add more. Available: ${SKILL_AGENT_IDS.join(", ")} (default: all)`,
+    collectRepeated,
+  )
   .option("--force", "upgrade only: also replace locally edited skills and installs owned by the skills CLI")
   .option("--json", "Output as JSON")
   .addHelpText(

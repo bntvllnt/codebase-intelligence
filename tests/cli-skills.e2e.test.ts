@@ -148,11 +148,37 @@ describe("skills command (e2e)", () => {
       expect(json.targets[0].path).toBe(skillAt(home, ".claude"));
     });
 
+    it("collects a repeated --agents flag into one list, the same as a comma list", () => {
+      const repeated = runJson(["skills", "status", "--agents", "agents", "--agents", "claude"], project, home);
+      const commas = runJson(["skills", "status", "--agents", "agents,claude"], project, home);
+      expect(repeated.json.targets.map((t) => t.agent)).toEqual(["agents", "claude"]);
+      expect(repeated.json.targets).toEqual(commas.json.targets);
+    });
+
+    it("counts an agent once however often it is repeated, across and inside flags", () => {
+      const { json } = runJson(
+        ["skills", "status", "--agents", "claude", "--agents", "claude,agents", "--agents", "agents"],
+        project,
+        home,
+      );
+      expect(json.targets.map((t) => t.agent)).toEqual(["claude", "agents"]);
+    });
+
+    it("install writes every agent named by repeated --agents flags", () => {
+      const { status } = run(["skills", "install", "--agents", "agents", "--agents", "claude"], project, home);
+      expect(status).toBe(0);
+      for (const agent of [".agents", ".claude"] as const) {
+        expect(fs.readFileSync(projectSkill(agent), "utf-8")).toBe(shipped.content);
+      }
+    });
+
     it.each([
       [["skills", "bogus"], "skills action must be status, install, or upgrade"],
       [["skills", "status", "--scope", "both"], "--scope must be project or user"],
       [["skills", "status", "--agents", "claude,cursor"], "Unknown agents: cursor. Available: agents, claude"],
+      [["skills", "status", "--agents", "cursor", "--agents", "claude"], "Unknown agents: cursor. Available: agents, claude"],
       [["skills", "status", "--agents", ""], "--agents needs at least one of: agents, claude"],
+      [["skills", "status", "--agents", "", "--agents", "claude"], "--agents needs at least one of: agents, claude"],
       [["skills", "status", "--force"], "--force only applies to `skills upgrade`"],
       [["skills", "install", "--force"], "--force only applies to `skills upgrade`"],
       [["skills", "status", "does-not-exist-zzz"], "Path does not exist"],

@@ -423,7 +423,9 @@ explicit non-git directory is written to and reported as that directory, never a
 `--scope user` targets the home directory and only the two paths above. Cursor, Gemini CLI and
 Copilot use other user folders that this command does not manage; install there with
 `npx skills add -g`. A missing `[path]` exits `2`.
-`--agents` takes the ids `agents` and `claude` (default: both); a repeated id counts once, and
+`--agents` takes the ids `agents` and `claude` (default: both). It takes a comma list
+(`--agents agents,claude`) or repeats (`--agents agents --agents claude`); the result is the
+union, and a repeated id counts once. An unknown id, or a flag with no id in it, exits `2`, and
 the other `init` agents have no skill directory and are rejected.
 
 | Action | What it does |
