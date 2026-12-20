@@ -350,13 +350,21 @@ codebase-intelligence ci <path> [--base <ref>] [--new-only] [--all] [--fail-on e
 
 **Visibility:** in JSON, each gate that has a limit carries `threshold` and `thresholdSource` (`flag`, `config:ci.minScore`, `config:thresholds.health.minScore`, `config:ci.maxNew` or `default`). `health.minScore` and `health.minScoreSource` repeat the health limit, and `baseline.path` and `baseline.source` (`flag` or `config:baseline`) say which baseline was read. Compact, text and markdown output show the limit that was applied, and add the config key in parentheses when the config set it, for example `health 64.81/80 (config:thresholds.health.minScore)`. Annotations add `[config:...=80]` to a gate whose limit came from the config. A limit set by a flag or by the default prints exactly as before.
 
-**Config errors:** a config value that breaks the flag rules exits `2` with the field path and nothing on stdout: `ci.minScore` and `thresholds.health.minScore` must be numbers from 0 to 100, `ci.maxNew` a non-negative safe integer, `baseline` a non-empty path. `health` and the MCP `get_health_score` tool read the whole config, so a bad value anywhere in it (not only in the key they use) exits `2` or returns an error; `health` checks it before it loads the graph, so nothing is indexed.
+**Config errors:** a config value that breaks the flag rules is an error that names the key and what is allowed, and never repeats the value: `ci.minScore` and `thresholds.health.minScore` must be numbers from 0 to 100, `ci.maxNew` a non-negative integer, `baseline` a non-empty path. Every command that loads the config reads the whole file, so a bad value anywhere in it fails the command, not only a bad value in a key the command uses. The exit code depends on the command:
+
+| Command | On an invalid config |
+|---|---|
+| `ci`, `check`, `health` | exit `2`, nothing on stdout. The config is read before the graph is loaded, and `ci` also reads the selected baseline first, so nothing is indexed, reported or recorded. |
+| `boundaries`, `doctor` | exit `1`, as for any other failure of these commands |
+| MCP `check`, `check_boundaries`, `get_health_score` | the tool returns `isError`; `get_health_score` fails even when `minScore` is passed |
+
+Other analysis commands do not read the config and are unaffected.
 
 **Deprecated `ci.tolerance`:** still accepted, as in earlier releases (a number, `0` or more), and still ignored. A percent tolerance has never been enforced and has no single safe meaning next to a baseline, so nothing converts it. Each command prints one warning on stderr, once per process, that it has no effect and that `ci.maxNew` is an absolute count of new findings. JSON output, MCP framing and exit codes do not change. Use `ci.maxNew` for an allowance.
 
 **Usage errors (exit `2`):** `--comment` accepts only `markdown`, `--all` with `--new-only` is ambiguous, and `--baseline` (or a config `baseline`) must name a usable baseline file (see below). A baseline that cannot be used is an error and never an empty baseline.
 
-**Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings.
+**Baseline:** `--baseline <path>` drops known findings before the `check` gate is evaluated. `ci.failOn` and `ci.maxWarnings` from the config, and an explicit `--fail-on`, apply to the findings that remain. `baseline.ignoredFindings` counts the dropped findings. `baseline.path` and `baseline.source` (`flag` or `config:baseline`) name the file that was applied. The fingerprint ids themselves never appear in `ci` output; an in-process caller of `runCi` gets them on `result.appliedBaseline`.
 
 **Baseline file:** the path is read relative to the analyzed directory, and must be an existing regular file that holds JSON in one of three forms: an array of fingerprints, `{ "fingerprints": [...] }`, or `{ "findings": [{ "fingerprint": ... }] }` (the output of `check --format json` works as is, extra fields are ignored). A fingerprint is an opaque string with at least one non-blank character; its format is not checked. Every entry is validated, and one invalid entry (a number, `null`, a blank string, a finding with no `fingerprint`) rejects the whole file with exit `2` and the entry's location, so a typo cannot quietly shrink a baseline. An empty list is valid and matches nothing. An empty `baseline: ""` in the config is an error: remove the key or point it at a file.
 

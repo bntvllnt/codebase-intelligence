@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *Migration:* delete the key, or use `ci.maxNew` for an allowance. Nothing converts a percent.
   - A negative or non-numeric value is invalid, as `schema.json` always said (`minimum: 0`): the
     command exits 2 with `ci.tolerance`. Earlier code accepted a negative number and ignored it.
+    *Migration:* a negative `ci.tolerance` never did anything, so delete the key. Every command that
+    loads the config now rejects it, with the exit codes listed under Validation below.
 - **`health` and the MCP `get_health_score` tool validate the whole config.** Before, `health` never
   read the config, so a broken file went unnoticed. Now an invalid value anywhere in it (an unknown
   key, a bad rule, a bad `ci` value) makes `health` exit 2 with the field path, and
@@ -70,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Configured gates are honoured, or rejected, instead of being silently skipped.**
   `schema.json` documented gates that the config accepted and no code read, so a run
   reported PASS where the config said FAIL: this repository's own
-  `thresholds.health.minScore: 80` let `ci` pass at health 64.81, and
+  `thresholds.health.minScore: 80` let `ci` pass at a health score below 80, and
   `{"ci":{"minScore":99,"maxNew":0}}` passed with 169 warnings. Every setting now uses
   the first value that is set: the flag, then the command's own config key, then the
   shared key, then the default.
@@ -87,11 +89,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     config key when the config set a limit. Output for a flag or the default is unchanged.
   - **Breaking for configs that were being ignored:** a project that sets one of these keys now
     gets the gate it asked for. Projects with no settings keep the same scores, verdicts
-    and exit codes (`health` 70, `ci` 0).
+    and exit codes (`health` 70, `ci` 0). A value that 2.5.0 accepted and never read is now an
+    error on every command that loads the config, not only on the command that uses the key:
+    `thresholds.health.minScore` or `ci.minScore` outside 0 to 100, `ci.maxNew` that is negative
+    or not a whole number, `baseline: ""`, and a negative `ci.tolerance`. Those configs used to
+    load with exit 0. `ci`, `check` and `health` now exit 2, `boundaries` and `doctor` exit 1, and
+    the MCP tools `check`, `check_boundaries` and `get_health_score` return an error.
+    *Migration:* correct or delete the key the error names.
   - **Validation:** config values follow the flag rules: `minScore` is a number from 0 to
     100 (fractions allowed, as the flag already allowed; `schema.json` said integer),
-    `maxNew` a non-negative safe integer, `baseline` a non-empty path. A bad value exits 2
-    with the field path.
+    `maxNew` a non-negative integer, `baseline` a non-empty path. The message names the key and
+    says what is allowed ("expected a non-negative integer"); it never repeats the value. The
+    exit code depends on the command:
+    - `ci`, `check` and `health` exit 2 with nothing on stdout. They read the config before they
+      load the graph, and `ci` also reads the selected baseline first, so nothing is indexed,
+      reported or recorded.
+    - `boundaries` and `doctor` exit 1, as they do for other failures.
+    - MCP `check`, `check_boundaries` and `get_health_score` return `isError`. `get_health_score`
+      fails on a bad value anywhere in the config, even with an explicit `minScore` argument.
   - **`ci.tolerance` stays valid and is deprecated** (see Changed). It was documented as a
     percent growth allowance and never read; percent of what, and net or new growth, has no
     single safe meaning next to a baseline, so it still does nothing.
