@@ -71,6 +71,19 @@ const INVALID_INPUTS: readonly InvalidInput[] = [
     commands: CI_ONLY,
   },
   {
+    label: "an unreadable --baseline file",
+    args: (dir) => {
+      writeRaw(dir, "locked-baseline.json", JSON.stringify({ fingerprints: [] }));
+      const file = join(dir, "locked-baseline.json");
+      fs.chmodSync(file, 0o000);
+      // A user who can still read a mode-000 file (root) cannot build this case: fail loudly rather than skip.
+      expect(() => fs.readFileSync(file), "this case needs a user that mode 000 locks out (not root)").toThrow();
+      return ["--baseline", "locked-baseline.json"];
+    },
+    message: /--baseline: baseline file is not readable: locked-baseline\.json/,
+    commands: CI_ONLY,
+  },
+  {
     label: "a missing baseline file named by the config",
     config: { baseline: "missing-baseline.json" },
     message: /baseline \(config\): baseline file not found/,

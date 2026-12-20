@@ -113,6 +113,10 @@ describe("config loader", () => {
     ["ci.maxNew", { ci: { maxNew: 1.5 } }, COUNT_MESSAGE, "1.5"],
     ["ci.maxNew", { ci: { maxNew: -1 } }, COUNT_MESSAGE, "-1"],
     ["ci.maxNew", { ci: { maxNew: "three" } }, COUNT_MESSAGE, "three"],
+    ["baseline", { baseline: "" }, "expected a non-empty path", '""'],
+    ["baseline", { baseline: 42 }, "expected a non-empty path", "42"],
+    ["ci.tolerance", { ci: { tolerance: -1 } }, "expected a non-negative number", "-1"],
+    ["ci.tolerance", { ci: { tolerance: "5" } }, "expected a non-negative number", '"5"'],
   ])("says what %s may be, in words, and never repeats the value", (field, content, expected, rejected) => {
     write("codebase-intelligence.json", content);
     let message = "";

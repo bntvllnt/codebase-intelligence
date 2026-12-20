@@ -124,14 +124,14 @@ const configSchema = z
       })
       .strict()
       .optional(),
-    baseline: z.string().min(1).optional(),
+    baseline: z.string({ error: "expected a non-empty path" }).min(1, { error: "expected a non-empty path" }).optional(),
     ci: z
       .object({
         gate: z.enum(["all", "new-only"]).optional(),
         failOn: z.enum(["error", "warn", "never"]).optional(),
         maxWarnings: z.number().optional(),
         maxNew: maxNewSchema.optional(),
-        tolerance: z.number().min(0).optional(),
+        tolerance: z.number({ error: "expected a non-negative number" }).min(0, { error: "expected a non-negative number" }).optional(),
         base: z.string().optional(),
         minScore: minScoreSchema.optional(),
         production: z.boolean().optional(),

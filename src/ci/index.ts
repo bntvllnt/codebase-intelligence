@@ -165,9 +165,15 @@ function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): AppliedB
   if (!fs.existsSync(resolved)) throw new ConfigError(`${label}: baseline file not found: ${baseline.value}`);
   if (!fs.statSync(resolved).isFile()) throw new ConfigError(`${label}: baseline is not a file: ${baseline.value}`);
 
+  let text: string;
+  try {
+    text = fs.readFileSync(resolved, "utf-8");
+  } catch {
+    throw new ConfigError(`${label}: baseline file is not readable: ${baseline.value}`);
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+    parsed = JSON.parse(text);
   } catch {
     throw new ConfigError(`${label}: baseline file is not valid JSON: ${baseline.value}`);
   }
