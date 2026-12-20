@@ -5,8 +5,8 @@ TypeScript codebase analysis engine. Parses source, builds dependency graphs, co
 ## Setup
 
 ```bash
-npx codebase-intelligence@latest <path>     # One-shot (no install)
-npm install -g codebase-intelligence         # Global install
+npx codebase-intelligence@canary <path>    # One-shot (no install)
+npm install -g codebase-intelligence@canary # Global install
 ```
 
 ## Interfaces

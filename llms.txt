@@ -12,6 +12,8 @@
 
 ## Quick Start
 
+Install or run the 3.x CLI from the `canary` npm tag (`npx codebase-intelligence@canary <command>` or a global install of `codebase-intelligence@canary`). The unpinned package name resolves to the stable 2.x release, which has no `skills` command. The commands below assume the global install.
+
 MCP mode (AI agents):
 ```bash
 codebase-intelligence ./path/to/project

@@ -19,25 +19,25 @@ Parse your codebase, build a dependency graph, compute architectural metrics, an
 ### CLI (recommended)
 
 ```bash
-npx codebase-intelligence overview ./src
+npx codebase-intelligence@canary overview ./src
 ```
 
 Common workflows:
 
 ```bash
-npx codebase-intelligence hotspots ./src --metric complexity --limit 10
-npx codebase-intelligence opportunities ./src --limit 10
-npx codebase-intelligence duplicates ./src --mode mild --min-tokens 30
-npx codebase-intelligence impact ./src parseCodebase
-npx codebase-intelligence dead-exports ./src --limit 20
-npx codebase-intelligence changes ./src --json
-npx codebase-intelligence boundaries ./src --preset layered --list --json
+npx codebase-intelligence@canary hotspots ./src --metric complexity --limit 10
+npx codebase-intelligence@canary opportunities ./src --limit 10
+npx codebase-intelligence@canary duplicates ./src --mode mild --min-tokens 30
+npx codebase-intelligence@canary impact ./src parseCodebase
+npx codebase-intelligence@canary dead-exports ./src --limit 20
+npx codebase-intelligence@canary changes ./src --json
+npx codebase-intelligence@canary boundaries ./src --preset layered --list --json
 ```
 
 ### MCP (optional)
 
 ```bash
-claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelligence@latest .
+claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelligence@canary .
 ```
 
 ## Table of Contents
@@ -79,15 +79,18 @@ claude mcp add -s user -t stdio codebase-intelligence -- npx -y codebase-intelli
 Run directly with npx (no install):
 
 ```bash
-npx codebase-intelligence overview ./src
+npx codebase-intelligence@canary overview ./src
 ```
 
 Or install globally:
 
 ```bash
-npm install -g codebase-intelligence
+npm install -g codebase-intelligence@canary
 codebase-intelligence overview ./src
 ```
+
+3.0.0 is published on the `canary` npm tag. Keep `@canary` in every `npx` and install command: the
+unpinned name resolves to the stable 2.x release, which has no `skills` command.
 
 ## CLI Usage
 
@@ -257,7 +260,7 @@ command that `skills upgrade --force` prints.
 Running without a subcommand starts the MCP stdio server (backward compatible):
 
 ```bash
-npx codebase-intelligence ./src
+npx codebase-intelligence@canary ./src
 ```
 
 ### Claude Code (manual)
@@ -270,7 +273,7 @@ Add to `.mcp.json`:
     "codebase-intelligence": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "codebase-intelligence@latest", "./src"],
+      "args": ["-y", "codebase-intelligence@canary", "./src"],
       "env": {}
     }
   }
@@ -286,7 +289,7 @@ Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
   "servers": {
     "codebase-intelligence": {
       "command": "npx",
-      "args": ["-y", "codebase-intelligence@latest", "./src"]
+      "args": ["-y", "codebase-intelligence@canary", "./src"]
     }
   }
 }

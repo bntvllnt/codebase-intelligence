@@ -2,6 +2,8 @@
 
 36 commands for terminal and CI use. Graph-backed analysis commands have MCP parity and auto-cache the index to `.codebase-intelligence/`; workflow commands cover `check`, `ci`, `doctor`, local hooks/history, config migration, and agent adoption (`init`, `skills`).
 
+Run it as `npx codebase-intelligence@canary <command>`, or install `codebase-intelligence@canary` globally and call `codebase-intelligence <command>`. The unpinned package name resolves to the stable 2.x release, which has no `skills` command. The examples below use the global binary name.
+
 ## Commands
 
 ### overview
