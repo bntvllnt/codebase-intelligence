@@ -338,6 +338,13 @@
           "default": false,
           "description": "Exclude test/dev files from production-risk findings."
         },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "deprecated": true,
+          "description": "Deprecated: has no effect. A percent tolerance has never been enforced. Each command prints one stderr warning when it is set. Use ci.maxNew, an absolute count of new findings."
+        },
         "base": {
           "type": "string",
           "description": "Git ref to diff against for new-only gating (e.g. origin/main). Overridable with --base. Defaults to origin/main."

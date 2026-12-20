@@ -102,8 +102,33 @@ describe("config loader", () => {
     expect(() => loadConfig(dir)).toThrow(field);
   });
 
-  it("rejects ci.tolerance with a message that points at ci.maxNew", () => {
-    write("codebase-intelligence.json", { ci: { tolerance: 0 } });
-    expect(() => loadConfig(dir)).toThrow(/ci\.tolerance — not supported.*ci\.maxNew/);
+  it.each([0, 5])("accepts the deprecated ci.tolerance %s and keeps its value", (value) => {
+    write("codebase-intelligence.json", { ci: { tolerance: value } });
+    expect(loadConfig(dir).config.ci?.tolerance).toBe(value);
+  });
+
+  it.each([-1, "5"])("rejects ci.tolerance %j and names the field", (value) => {
+    write("codebase-intelligence.json", { ci: { tolerance: value } });
+    expect(() => loadConfig(dir)).toThrow(ConfigError);
+    expect(() => loadConfig(dir)).toThrow("ci.tolerance");
+  });
+
+  it("warns about ci.tolerance once per config file however often it is loaded", () => {
+    write("codebase-intelligence.json", { ci: { tolerance: 5 } });
+    const written: string[] = [];
+    const original = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk: string | Uint8Array): boolean => {
+      written.push(String(chunk));
+      return true;
+    };
+    try {
+      loadConfig(dir);
+      loadConfig(dir);
+      loadConfig(dir, { format: "json" });
+    } finally {
+      process.stderr.write = original;
+    }
+    expect(written).toHaveLength(1);
+    expect(written[0]).toContain("ci.tolerance in codebase-intelligence.json is deprecated and has no effect.");
   });
 });

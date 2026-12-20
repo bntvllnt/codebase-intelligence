@@ -5,12 +5,22 @@ import type { CodebaseIntelligenceConfig, OutputFormat } from "../types/index.js
 import { maxNewSchema, minScoreSchema } from "./gates.js";
 
 /**
- * `ci.tolerance` was documented as "percent growth in findings vs baseline" but no code read it.
- * Percent of what, and net or new growth, has no single safe answer next to `--baseline` and
- * `ci.maxNew`, so the key is rejected instead of being accepted and ignored.
+ * Config files that already warned in this process. `ci.tolerance` was documented as "percent growth
+ * in findings vs baseline" and accepted by earlier releases, but no code ever read it. It stays valid
+ * and does nothing, so each config file warns once per process however many times it is loaded.
  */
-const TOLERANCE_UNSUPPORTED =
-  "not supported: a percent growth allowance has no single safe meaning next to --baseline and ci.maxNew. Remove it and use ci.maxNew for an absolute allowance of new findings.";
+const warnedConfigFiles = new Set<string>();
+
+function warnDeprecatedKeys(config: z.infer<typeof configSchema>, configPath: string | null): void {
+  if (config.ci?.tolerance === undefined) return;
+  const key = configPath ?? "";
+  if (warnedConfigFiles.has(key)) return;
+  warnedConfigFiles.add(key);
+  const file = configPath ? path.basename(configPath) : "the config";
+  process.stderr.write(
+    `warning: ci.tolerance in ${file} is deprecated and has no effect. A percent tolerance has never been enforced; ci.maxNew is an absolute count of new findings.\n`,
+  );
+}
 
 /** Thrown on missing/invalid config. The CLI maps this to exit code 2. */
 export class ConfigError extends Error {
@@ -121,7 +131,7 @@ const configSchema = z
         failOn: z.enum(["error", "warn", "never"]).optional(),
         maxWarnings: z.number().optional(),
         maxNew: maxNewSchema.optional(),
-        tolerance: z.never({ error: TOLERANCE_UNSUPPORTED }).optional(),
+        tolerance: z.number().min(0).optional(),
         base: z.string().optional(),
         minScore: minScoreSchema.optional(),
         production: z.boolean().optional(),
@@ -225,5 +235,6 @@ export function loadConfig(
     throw new ConfigError(`Invalid config${label}: ${where} — ${issue.message}`, configPath ?? undefined);
   }
 
+  warnDeprecatedKeys(result.data, configPath);
   return { config: applyOverrides(result.data, overrides), configPath };
 }
