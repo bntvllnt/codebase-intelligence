@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import type { CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
+import type { CheckObservation, CheckResult, CodebaseGraph, OutputFormat, Verdict } from "../types/index.js";
 import { computeChanges } from "../core/index.js";
 import { computeHealth, type HealthResult } from "../health/index.js";
 import { runCheck } from "../rules/check.js";
@@ -16,6 +16,9 @@ import {
   formatTextFindings,
 } from "../rules/format.js";
 import { computeWorkspaces, type WorkspacesResult } from "../workspaces/index.js";
+
+/** The base a `new-only` run compares against when none is given. Public, so history can record it without hashing it. */
+export const DEFAULT_CI_BASE = "origin/main";
 
 export type CiFormat = OutputFormat;
 export type CiExitCode = 0 | 1;
@@ -35,6 +38,8 @@ export interface CiOptions {
   changedSince?: string;
   diffFile?: string;
   changedWorkspaces?: boolean;
+  /** Receives the effective config and applied scope of the check run, for local history. */
+  observe?: (observation: CheckObservation) => void;
 }
 
 export interface CiGate {
@@ -60,6 +65,7 @@ export interface CiResult {
   };
 }
 
+/** Fingerprints a baseline file lists; empty when no baseline is given or the file is missing. Read once per run, by `runCi`. */
 function baselineFingerprints(rootDir: string, baselinePath: string | undefined): Set<string> {
   if (!baselinePath) return new Set<string>();
   const resolved = path.resolve(rootDir, baselinePath);
@@ -103,7 +109,7 @@ function ciSummary(verdict: CiResult["verdict"], gates: readonly CiGate[], check
  * Numeric options must already be validated; a non-finite maxNew fails its gate.
  */
 export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions = {}): CiResult {
-  const base = options.base ?? "origin/main";
+  const base = options.base ?? DEFAULT_CI_BASE;
   const newOnly = options.newOnly !== false;
   const { baselineIgnored = 0, ...check } = runCheck(graph, rootDir, {
     configPath: options.configPath,
@@ -114,6 +120,7 @@ export function runCi(graph: CodebaseGraph, rootDir: string, options: CiOptions 
     changedSince: options.changedSince,
     diffFile: options.diffFile,
     baseline: baselineFingerprints(rootDir, options.baseline),
+    observe: options.observe,
   });
   const health = computeHealth(graph, { minScore: options.minScore ?? 0 }, { rootDir });
   const changes = computeChanges(graph, "all", rootDir);

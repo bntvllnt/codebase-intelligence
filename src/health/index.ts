@@ -1,5 +1,5 @@
-import type { CodebaseGraph, FileMetrics, GraphNode } from "../types/index.js";
-import { loadCoverage, type CoverageSource } from "./coverage.js";
+import type { CodebaseGraph, CoverageSource, FileMetrics, GraphNode } from "../types/index.js";
+import { loadCoverage } from "./coverage.js";
 import {
   averageHealth,
   componentHealth,

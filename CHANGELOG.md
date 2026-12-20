@@ -56,6 +56,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ci --history` records comparable v2 snapshots, and `history` compares them.**
+  New entries carry `schema: 2`, the CI, health and check verdicts under separate names
+  (legacy `verdict` stays the check verdict), the health score, floor, gap and coverage counts,
+  hashed line-insensitive finding identities (rule + file + message hash, with duplicate counts),
+  and the basis a run was measured against: tool version, analysis mode, coverage source,
+  effective config hashes, baseline, git shape, the effective scope (new-only base ref and any
+  fallback, `--changed-since`, `--diff-file`, `--production`) and gate thresholds. No finding
+  messages, source text or config contents are stored. `history [--json]` compares the latest
+  entry with the one before it: comparability per metric (health, findings, gates) with reasons,
+  verdict changes, a health delta only when comparable, and findings as `added`, `persisting`,
+  `noLongerSeen`, `outOfScope`, `newlyInScope` and `moved`. A finding whose file or evaluated
+  lines left the scope is never called fixed, a finding whose file or lines only entered the scope
+  is never called new, and `moved` needs an identical content hash on exactly one disappeared and
+  one appeared file (same rule and message alone prove nothing; content is never stored). Raw
+  fingerprint differences are reported only as `newlySeenFingerprints` and
+  `noLongerSeenFingerprints` observations. Legacy entries are kept untouched and compare as
+  `unknown`. History writing stays opt-in and `ci` output is unchanged without `--history`.
+- **History stores no ref names, branch names, commit ids or patches, and needs no key for the
+  default scope.** The scope of `--base` and `--changed-since` is stored as an identity:
+  `{kind: default}` for `origin/main`, `{kind: relative, form}` for `HEAD`, `HEAD~N` and `HEAD^N`
+  (normalized, so `HEAD^`, `HEAD~` and `@~1` are all `HEAD~1`; `HEAD^2` stays apart from
+  `HEAD~2`), `{kind: commit, hash}` for a commit id (a hash of the full id, so an abbreviation
+  and the full id are one scope) and `{kind: ref, hash}` for any other name, hashed (HMAC-SHA-256)
+  under a random per-history key kept beside the file in `history.json.key` (mode `0600`, created
+  atomically and only when a named ref is recorded, never inside `history.json`). A relative
+  selector is compared as the selector, so `--base HEAD~1` is the same scope as HEAD moves and
+  `HEAD~2` is a different one, and a history restored without its key stays comparable for the
+  default base, `HEAD~N` and commit ids. If the key is missing or damaged a new one is created,
+  `ci --history` prints a warning that names the cause, and that one run compares as a changed
+  scope; cache `history.json.key` together with `history.json` to avoid it. Whole identities
+  are compared; only the labels shown by `history` are shortened. `--diff-file` and
+  `--changed-since` runs record a hash of the normalized per-file line ranges, so the same
+  lines compare equal whatever the diff file is called.
+- **Health depends on the churn it was measured with, and nothing else about git.** Churn reads
+  `git log --all`, so `basis.offHead` is now a digest (`v1:` and 16 hex) of the per-file
+  TypeScript churn that commits beyond HEAD add under the analyzed directory, taken from the same
+  log with the same range and pathspec as churn itself (one shared definition,
+  `src/parser/git-churn.ts`; churn counts and health are unchanged). Health is `not-comparable`
+  when it changes: a TypeScript commit on another local branch, a fetch that advanced a remote
+  branch with one, or a stash with a staged TypeScript change can no longer produce a false
+  health trend. A remote-tracking or tag alias of HEAD (including the first tag or a release
+  tag), a note, a docs-only commit, a TypeScript commit in another package of a monorepo and a
+  stash with only non-TypeScript changes no longer invalidate comparability or the cached index.
+  Ordinary HEAD progress stays comparable; merging a side branch, even by fast-forward, may not
+  (conservative). The coarse ref buckets (`gitRefs`) are gone. If git changes between the digest
+  and the churn read, or churn cannot be read in a Git repository, the entry records no digest
+  with a reason (`gitProblem`) and health compares as `unknown`, never as a wrong score. Health
+  no longer depends on the scope: `--all`, `--production`, `--new-only` and the diff filters
+  give the same score and stay comparable.
+- **Gates are compared on what their verdict is computed from.** `metrics.gates` is
+  `not-comparable`, with a reason, when the baseline, effective scope, rule config, analysis
+  config, analysis mode, tool version or line ranges changed, as well as the thresholds
+  (`--fail-on`, max warnings, `--min-score`, `--max-new`). Health stays comparable where it was.
+  A baseline set that is reordered or lists an id twice stays equivalent; an extra id that matches
+  no finding still changes the baseline hash, so findings and gates are not comparable.
+- **The history baseline hash is the baseline `ci` applied.** It is taken from the set of
+  fingerprints `ci` held in memory (sorted, deduplicated, serialized as JSON), not from a second
+  read of the file, so editing or replacing the file between `ci` and the snapshot cannot change
+  it, `["a","b"]` and `["a\nb"]` differ, and order and duplicates do not matter. Raw baseline ids
+  are never stored.
+- **`ci --history` scores the churn it records.** A `--history` run reads the git state once
+  before churn and once after, around a single churn read, and a cached index carries the digest
+  it was built against; a cache hit with a different digest, or an index built without one (any
+  run without `--history`), is re-indexed before it scores, so a cache hit can no longer record a
+  health score of old refs next to the new ones. Runs without `--history` do no extra git work
+  (no extra git call on a cold build, none on a cache hit) and use the cache exactly as before.
+- **History locks are not judged by a pid from another pid namespace.** On Linux the lock records
+  the pid namespace with the host, so a container that shares the history directory is treated
+  like another host (taken over only after 10 minutes without a heartbeat) instead of being judged
+  by a pid that may name a different process there.
+
+- **Upgrading from earlier `history.json` files costs one run of "unknown" or "changed".** An
+  entry that stored `gitRefs` buckets or a 16-hex `offHead`, or no digest, compares as health
+  `unknown` once. An entry whose scope was stored as a keyed commit id, or as a hash of a named
+  ref written by an earlier version, compares as a changed scope once (`findings` and `gates`
+  not comparable). The first `ci --history` run on an index built without `--history`
+  re-indexes once (the message says so). A lock file written by an earlier version on Linux reads
+  as another host's lock, and a stale one is taken over after 10 minutes. Nothing is rewritten:
+  old entries are kept as they are.
+- **Finding buckets under a not-comparable run are labelled.** `comparison.findings.status` sits
+  next to `added`, `noLongerSeen` and the other buckets in JSON, and the text output marks them as
+  observations of two different runs, not a trend. `trend.delta` keeps its key and meaning (the raw
+  difference in finding fingerprint counts) and is documented as such.
+- **History writes are atomic and concurrency-safe.** Entries go through a temp file and rename
+  under a lock with retry and backoff, so parallel `ci --history` runs keep every entry and an
+  interrupted write cannot leave a partial file. The lock names its owner with a random token
+  and its process start time. A running holder on this host is never displaced, whatever the age
+  of its lock or however long it has been paused: the waiter gives up with its warning and the
+  gate result is unchanged. A lock is taken over only from a holder that is provably gone (its pid
+  is not running, is a zombie, or belongs to a different process now); another host's lock after
+  10 minutes without a heartbeat, an unreadable one after 10 seconds. The lock is re-checked just
+  before it is replaced, the temp file of a running writer is never cleaned up, and a writer that
+  lost its lock, or whose temp file vanished, retries instead of overwriting a newer entry.
+  An unreadable history file is moved aside to `history.json.corrupt-<timestamp>` with a warning
+  instead of being overwritten. History failures, including a lock still held after 15 seconds,
+  print a warning and never change `ci`'s exit code or output. Entries are compact JSON; there is
+  no retention or cap, and `docs/cli-reference.md` shows how to prune safely.
 - **MCP contract coverage now exercises the remaining explicit todo stories.**
   Search responses are verified as file-grouped with symbol locations and
   `nextSteps`; `symbol_context` is verified for `AuthService`; `detect_changes`
@@ -67,6 +164,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   picker is exercised through a pseudo-terminal.
 
 ### Fixed
+
+- **`history` no longer reports "no change" when findings were replaced.** It compared only
+  fingerprint counts, so swapping one unused dependency for another showed `previous 1 / current 1 /
+  delta 0` while both runs failed the same gates. Findings are now compared by identity, with
+  `added` and `noLongerSeen` counted separately, and each entry names its CI, health and check
+  verdicts instead of storing only the check verdict.
+- **`ci --history` no longer silently overwrites an unreadable history file or loses concurrent
+  entries.** The previous read-modify-write could drop entries when runs overlapped, an interrupted
+  write could leave truncated JSON, and a corrupt file was replaced without a message.
 
 - **`dead-exports --limit` reports true totals.** With `--limit 1` the summary said
   "117 unused exports across 1 files": the export count covered every file while

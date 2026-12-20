@@ -5,6 +5,8 @@ import { analyzeGraph } from "../analyzer/index.js";
 import { buildGraph } from "../graph/index.js";
 import { parseCodebase } from "../parser/index.js";
 import { getCacheKey } from "../persistence/cache-key.js";
+import { readGitChurn } from "../parser/git-churn.js";
+import { readGitBasis, readGitState, sameGitBasis, settleGitBasis } from "../persistence/git-basis.js";
 import {
   getCacheFacts,
   prepareIndexDirectory,
@@ -12,11 +14,12 @@ import {
 } from "../persistence/index-dir.js";
 import { exportGraph, importGraph } from "../persistence/index.js";
 import { setIndexedHead, setRoot } from "../server/graph-store.js";
-import type { CacheFacts, CodebaseGraph, ParsedFile } from "../types/index.js";
+import type { CacheFacts, CodebaseGraph, GitBasis, ParsedFile } from "../types/index.js";
 
 export type GraphLoadProgress =
   | { step: "migration"; message: string; resolution: IndexDirectoryResolution }
   | { step: "cache-hit"; message: string; headHash: string; indexDir: string }
+  | { step: "cache-stale"; message: string; indexDir: string }
   | { step: "parse-start"; message: string; targetPath: string }
   | { step: "parse-complete"; message: string; fileCount: number }
   | { step: "graph-built"; message: string; fileCount: number; functionCount: number; dependencyCount: number }
@@ -28,6 +31,13 @@ interface GraphLoadOptions {
   cliVersion: string;
   force?: boolean;
   persist?: boolean;
+  /**
+   * For runs that record the score (`ci --history`): reuse a cached index only if the git state its churn was
+   * measured against still holds, and record that state with a rebuilt one, read around the one churn read the
+   * build makes. Every other command skips it entirely and keeps the plain HEAD-and-key cache check, so an index
+   * they build carries no git state and a later `--history` run rebuilds it once.
+   */
+  verifyGitBasis?: boolean;
   onProgress?: (event: GraphLoadProgress) => void;
 }
 
@@ -38,6 +48,8 @@ interface GraphLoadResult {
   indexDir: string;
   cacheKey: string;
   fromCache: boolean;
+  /** The git state the returned graph's churn was measured against; null when the run did not ask for it (`verifyGitBasis`). */
+  gitBasis: GitBasis | null;
 }
 
 interface GraphCachePreparation {
@@ -107,9 +119,9 @@ export function prepareGraphCache(options: Pick<GraphLoadOptions, "targetPath" |
   };
 }
 
-function parseFiles(targetPath: string): ParsedFile[] {
+function parseFiles(targetPath: string, churn: ReadonlyMap<string, number> | undefined): ParsedFile[] {
   try {
-    return parseCodebase(targetPath);
+    return parseCodebase(targetPath, { churn });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new GraphLoadError(message);
@@ -136,17 +148,26 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
   const headHash = getHeadHash(options.targetPath);
   const cacheKey = getCacheKey(options.targetPath, { headHash, cliVersion: options.cliVersion });
 
+  let reading: ReturnType<typeof readGitBasis> | null = null;
   if (options.force !== true && headHash !== "unknown") {
     const cached = importGraph(indexDir);
     if (cached?.headHash === headHash && cached.cacheKey === cacheKey) {
+      reading = options.verifyGitBasis === true ? readGitBasis(resolved) : null;
+      if (reading === null || sameGitBasis(cached.gitBasis, reading.basis)) {
+        emit(options, {
+          step: "cache-hit",
+          message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
+          headHash,
+          indexDir,
+        });
+        setIndexedHead(cached.headHash);
+        return { graph: cached.graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: true, gitBasis: cached.gitBasis };
+      }
       emit(options, {
-        step: "cache-hit",
-        message: `Using cached index (HEAD: ${headHash.slice(0, 7)})`,
-        headHash,
+        step: "cache-stale",
+        message: "Cached index was built against different git history; re-indexing so the recorded score matches it",
         indexDir,
       });
-      setIndexedHead(cached.headHash);
-      return { graph: cached.graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: true };
     }
   }
 
@@ -155,7 +176,15 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
     message: `Parsing ${options.targetPath}...`,
     targetPath: options.targetPath,
   });
-  const files = parseFiles(options.targetPath);
+  let gitBasis: GitBasis | null = null;
+  let churn: ReadonlyMap<string, number> | undefined;
+  if (options.verifyGitBasis === true) {
+    const before = reading ?? readGitBasis(resolved);
+    const read = readGitChurn(resolved);
+    churn = read.counts;
+    gitBasis = settleGitBasis(before, read.ok, readGitState(resolved));
+  }
+  const files = parseFiles(options.targetPath, churn);
   emit(options, {
     step: "parse-complete",
     message: `Parsed ${files.length} files`,
@@ -188,7 +217,7 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
   setIndexedHead(headHash);
 
   if (options.persist === true) {
-    exportGraph(graph, indexDir, headHash, cacheKey);
+    exportGraph(graph, indexDir, headHash, cacheKey, gitBasis ?? undefined);
     emit(options, {
       step: "cache-saved",
       message: `Index saved to ${indexDir}`,
@@ -196,5 +225,5 @@ export function loadCodebaseGraph(options: GraphLoadOptions): GraphLoadResult {
     });
   }
 
-  return { graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: false };
+  return { graph, headHash, cacheFacts, indexDir, cacheKey, fromCache: false, gitBasis };
 }

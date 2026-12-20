@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import type { CodebaseGraph } from "../types/index.js";
+import type { CodebaseGraph, GitBasis } from "../types/index.js";
+import { parseGitBasis } from "./git-basis.js";
 
 const GRAPH_FILE = "graph.json";
 const META_FILE = "meta.json";
@@ -10,6 +11,8 @@ interface PersistedMeta {
   timestamp: string;
   version: number;
   cacheKey?: string;
+  /** The git state the graph's churn was measured against; absent in an index written before it was recorded. */
+  gitBasis?: unknown;
 }
 
 type PersistedStats = Omit<CodebaseGraph["stats"], "analysisMode" | "callGraphPrecision" | "fullProgramFileLimit"> &
@@ -34,10 +37,11 @@ interface ImportResult {
   graph: CodebaseGraph;
   headHash: string;
   cacheKey?: string;
+  gitBasis: GitBasis | null;
 }
 
-/** Export a CodebaseGraph to JSON files in the given directory. */
-export function exportGraph(graph: CodebaseGraph, dir: string, headHash: string, cacheKey?: string): void {
+/** Export a CodebaseGraph to JSON files in the given directory, with the git state its churn was measured against. */
+export function exportGraph(graph: CodebaseGraph, dir: string, headHash: string, cacheKey?: string, gitBasis?: GitBasis): void {
   fs.mkdirSync(dir, { recursive: true });
 
   const persisted: PersistedGraph = {
@@ -61,6 +65,7 @@ export function exportGraph(graph: CodebaseGraph, dir: string, headHash: string,
     version: 3,
   };
   if (cacheKey) meta.cacheKey = cacheKey;
+  if (gitBasis) meta.gitBasis = gitBasis;
 
   fs.writeFileSync(path.join(dir, GRAPH_FILE), JSON.stringify(persisted));
   fs.writeFileSync(path.join(dir, META_FILE), JSON.stringify(meta));
@@ -100,5 +105,5 @@ export function importGraph(dir: string): ImportResult | null {
     stats,
   };
 
-  return { graph, headHash: meta.headHash, cacheKey: meta.cacheKey };
+  return { graph, headHash: meta.headHash, cacheKey: meta.cacheKey, gitBasis: parseGitBasis(meta.gitBasis) };
 }
