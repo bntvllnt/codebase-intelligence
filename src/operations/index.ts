@@ -102,7 +102,7 @@ export interface Operation<TInput extends object, TResult> {
   cliCommand: string;
   mcpTool: string;
   description: string;
-  inputShape: z.ZodRawShape;
+  inputShape: Readonly<Record<string, z.ZodType>>;
   inputSchema: z.ZodType<TInput>;
   run: (graph: CodebaseGraph, input: TInput, context: OperationContext) => TResult;
   formatText: (result: TResult, input: TInput) => string;

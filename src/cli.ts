@@ -338,7 +338,10 @@ function forceOption(options: CliCommandOptions): boolean {
 program
   .name("codebase-intelligence")
   .description("Analyze TypeScript codebases — architecture, dependencies, metrics.")
-  .version(pkg.version);
+  .version(pkg.version)
+  // Commander 13 rejects extra positional arguments by default; earlier releases ignored
+  // them. Subcommands inherit this setting, so the CLI keeps accepting them.
+  .allowExcessArguments();
 
 // Commander auto-generates the command list; only the extras it can't express
 // (MCP mode, a starter hint) are appended after it. A second, hand-maintained

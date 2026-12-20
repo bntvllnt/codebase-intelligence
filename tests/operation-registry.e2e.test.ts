@@ -607,7 +607,7 @@ describe("operation registry chained parity", () => {
     const res = runCli(["hotspots", getFixtureSrcPath(), "--metric", "bad"], { force: false });
 
     expect(res.status).toBe(2);
-    expect(res.stderr).toContain("Error: metric: Invalid enum value");
+    expect(res.stderr).toContain("Error: metric: Invalid option: expected one of");
     expect(res.stderr).not.toContain("Parsing");
 
     const cliError = res.stderr.trim().replace(/^Error: /, "");

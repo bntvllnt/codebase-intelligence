@@ -57,12 +57,21 @@ function errorPayload(
   return nextSteps ? { ...payload, nextSteps } : payload;
 }
 
+/**
+ * Passes the raw argument through so the operation reports validation errors itself.
+ * zod 4 calls this without a context while it builds the tool's JSON Schema; returning
+ * undefined there keeps the field's own schema and adds no default.
+ */
+function keepRawInput(context: { input: unknown } | undefined): unknown {
+  return context?.input;
+}
+
 function mcpInputSchema<TInput extends object, TResult>(
   operation: Operation<TInput, TResult>,
 ): z.ZodType<Record<string, unknown>> {
-  const shape: z.ZodRawShape = {};
+  const shape: Record<string, z.ZodType> = {};
   for (const [key, schema] of Object.entries(operation.inputShape)) {
-    shape[key] = schema.catch((context: { input: unknown }) => context.input);
+    shape[key] = schema.catch(keepRawInput);
   }
   return z.object(shape).passthrough();
 }

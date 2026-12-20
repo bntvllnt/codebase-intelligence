@@ -601,6 +601,28 @@ describe("CLI core commands (integration)", () => {
   });
 
   describe("CLI option validation", () => {
+    it("rejects non-finite and unsafe numbers with a usage error", () => {
+      for (const args of [
+        ["forces", getFixtureSrcPath(), "--cohesion", "Infinity", "--json"],
+        ["hotspots", getFixtureSrcPath(), "--limit", "99999999999999999999", "--json"],
+      ]) {
+        const result = spawnSync("pnpm", ["exec", "tsx", "src/cli.ts", ...args], { cwd: process.cwd(), encoding: "utf-8" });
+        expect(result.status).toBe(2);
+        expect(result.stdout).toBe("");
+      }
+    });
+
+    it("keeps ignoring extra positional arguments", () => {
+      const result = spawnSync(
+        "pnpm",
+        ["exec", "tsx", "src/cli.ts", "overview", getFixtureSrcPath(), "extra-arg", "--json"],
+        { cwd: process.cwd(), encoding: "utf-8" },
+      );
+      expect(result.stderr).not.toContain("too many arguments");
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toHaveProperty("totalFiles");
+    });
+
     it("rejects unknown hotspot metrics before indexing", () => {
       const result = spawnSync(
         "pnpm",
@@ -609,7 +631,7 @@ describe("CLI core commands (integration)", () => {
       );
 
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain("Error: metric: Invalid enum value");
+      expect(result.stderr).toContain("Error: metric: Invalid option: expected one of");
       expect(result.stderr).not.toContain("Parsing");
     });
 
@@ -621,7 +643,7 @@ describe("CLI core commands (integration)", () => {
       );
 
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain("Error: scope: Invalid enum value");
+      expect(result.stderr).toContain("Error: scope: Invalid option: expected one of");
       expect(result.stderr).not.toContain("Parsing");
     });
   });
