@@ -36,6 +36,7 @@ src/
   types/index.ts       <- ALL interfaces (single source of truth)
   parser/index.ts      <- Parse orchestration + imports/exports/call sites + git churn/test detection
   parser/type-facts.ts <- Type signatures, parameters, consumed/produced shape facts
+  parser/git-churn.ts  <- The one `git log --all` definition: per-file churn counts and the digest of what commits beyond HEAD add to them
   parser/duplication.ts <- Function-body clone token extraction
   parser/symbols.ts    <- Symbol inventory + symbol complexity
   graph/index.ts       <- graphology graph + symbol/type graph + circular dep detection
@@ -61,7 +62,7 @@ src/
   watch/index.ts       <- Local watch readiness and debounced change events
   migration/index.ts   <- Config migration dry-run/write support
   hooks/index.ts       <- Local hook planning/install for the same CI gate
-  history/             <- Comparable run snapshots under .codebase-intelligence/ (snapshot, scope, changes, compare, store, format; index.ts composes them)
+  history/             <- Comparable run snapshots under .codebase-intelligence/ (snapshot, scope, refs, changes, compare, store, format; index.ts composes them)
   explain/index.ts     <- Rule explanation surface
   mcp/index.ts         <- 29 MCP tools for LLM integration
   mcp/hints.ts         <- Operation-keyed next-step hints for MCP tool responses
@@ -72,6 +73,7 @@ src/
   persistence/index.ts <- Graph export/import to .codebase-intelligence/
   persistence/index-dir.ts <- Canonical cache path + legacy .code-visualizer/ migration
   persistence/cache-key.ts <- Cache signature from HEAD, worktree content, CLI version, parser settings
+  persistence/git-basis.ts <- The git state churn was measured against (shape, off-HEAD digest, problem); read once around the churn read for `ci --history`
   install/index.ts     <- Agent adoption: managed-block engine + per-agent file targets + skill
   server/graph-store.ts <- Global graph state (shared by CLI + MCP)
   cli.ts               <- Entry point, CLI commands + MCP fallback
@@ -121,7 +123,7 @@ runOperation(operation, codebaseGraph, input, context)
 - **Depth + ecosystem surfaces**: `hotspots`/`file`/`health` expose cognitive complexity alongside cyclomatic complexity. `owners`, `architecture`, `lsp`, `workspaces`, `watch`, `migrate-config`, `hooks`, `history`, and `explain` are read-only/advisory surfaces for 2.5.0 ergonomics and hardening.
 - **Shared graph-load pipeline**: CLI commands and MCP stdio startup both use `src/graph-loader/` for path checks, legacy cache migration, cache reuse, parse/build/analyze, optional persistence, and stderr progress events.
 - **graphology**: In-memory graph with O(1) neighbor lookup. PageRank and betweenness computed via graphology-metrics.
-- **Batch git churn**: Single `git log --all --name-only` call, parsed for all files. Avoids O(n) subprocess spawning.
+- **Batch git churn**: Single `git log --all --name-only` call, parsed for all files. Avoids O(n) subprocess spawning. `ci --history` records a digest of the same log restricted to commits beyond HEAD (`parser/git-churn.ts` owns both), so health comparability follows exactly what churn read.
 - **Monorepo import resolution**: Root `tsconfig.json` path aliases and local `package.json` package names resolve to source files before graph construction.
 - **Large repo fallback**: Above 1500 TypeScript files, the parser uses AST-only extraction to keep file/import/export analysis available without TypeScript program OOM.
 - **Dead export detection**: Cross-references parsed exports against edge symbol lists. May miss `import *` or re-exports (known limitation).

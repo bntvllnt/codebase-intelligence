@@ -41,30 +41,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fingerprint differences are reported only as `newlySeenFingerprints` and
   `noLongerSeenFingerprints` observations. Legacy entries are kept untouched and compare as
   `unknown`. History writing stays opt-in and `ci` output is unchanged without `--history`.
-- **History stores no ref names, branch names, commit ids or patches.** `--base` and
-  `--changed-since` refs are stored as `{kind: sha|ref, hash}`, where `hash` is a keyed hash
-  (HMAC-SHA-256) under a random per-history key kept beside the file in
-  `history.json.key` (mode `0600`, never inside `history.json`), so the history alone cannot be
-  used to guess a branch name and the same ref still compares equal; a changed ref is still a
-  changed scope. `--diff-file` and `--changed-since` runs record a hash of the normalized
-  per-file line ranges, so the same lines compare equal whatever the diff file is called. Git
-  ref coverage is stored as coarse buckets (remote branches none/one/many, tags none/some)
-  plus a digest of the commits `git log --all` sees but HEAD does not reach (`basis.offHead`),
-  and health is `not-comparable` when either changes, since churn reads `git log --all`: a
-  commit on another local branch, a fetch that advanced a remote branch, or a stash can no
-  longer produce a false health trend. Ordinary HEAD progress stays comparable; merging a side
-  branch may not. Health no longer depends on the scope: `--all`, `--production`, `--new-only`
-  and the diff filters give the same score and stay comparable.
+- **History stores no ref names, branch names, commit ids or patches, and needs no key for the
+  default scope.** The scope of `--base` and `--changed-since` is stored as an identity:
+  `{kind: default}` for `origin/main`, `{kind: relative, form}` for `HEAD`, `HEAD~N` and `HEAD^N`
+  (normalized, so `HEAD^`, `HEAD~` and `@~1` are all `HEAD~1`; `HEAD^2` stays apart from
+  `HEAD~2`), `{kind: commit, hash}` for a commit id (a hash of the full id, so an abbreviation
+  and the full id are one scope) and `{kind: ref, hash}` for any other name, hashed (HMAC-SHA-256)
+  under a random per-history key kept beside the file in `history.json.key` (mode `0600`, created
+  atomically and only when a named ref is recorded, never inside `history.json`). A relative
+  selector is compared as the selector, so `--base HEAD~1` is the same scope as HEAD moves and
+  `HEAD~2` is a different one, and a history restored without its key stays comparable for the
+  default base, `HEAD~N` and commit ids. If the key is missing or damaged a new one is created,
+  `ci --history` prints a warning that names the cause, and that one run compares as a changed
+  scope; cache `history.json.key` together with `history.json` to avoid it. Whole identities
+  are compared; only the labels shown by `history` are shortened. `--diff-file` and
+  `--changed-since` runs record a hash of the normalized per-file line ranges, so the same
+  lines compare equal whatever the diff file is called.
+- **Health depends on the churn it was measured with, and nothing else about git.** Churn reads
+  `git log --all`, so `basis.offHead` is now a digest (`v1:` and 16 hex) of the per-file
+  TypeScript churn that commits beyond HEAD add under the analyzed directory, taken from the same
+  log with the same range and pathspec as churn itself (one shared definition,
+  `src/parser/git-churn.ts`; churn counts and health are unchanged). Health is `not-comparable`
+  when it changes: a TypeScript commit on another local branch, a fetch that advanced a remote
+  branch with one, or a stash with a staged TypeScript change can no longer produce a false
+  health trend. A remote-tracking or tag alias of HEAD (including the first tag or a release
+  tag), a note, a docs-only commit, a TypeScript commit in another package of a monorepo and a
+  stash with only non-TypeScript changes no longer invalidate comparability or the cached index.
+  Ordinary HEAD progress stays comparable; merging a side branch, even by fast-forward, may not
+  (conservative). The coarse ref buckets (`gitRefs`) are gone. If git changes between the digest
+  and the churn read, or churn cannot be read in a Git repository, the entry records no digest
+  with a reason (`gitProblem`) and health compares as `unknown`, never as a wrong score. Health
+  no longer depends on the scope: `--all`, `--production`, `--new-only` and the diff filters
+  give the same score and stay comparable.
+- **Gates are compared on what their verdict is computed from.** `metrics.gates` is
+  `not-comparable`, with a reason, when the baseline, effective scope, rule config, analysis
+  config, analysis mode, tool version or line ranges changed, as well as the thresholds
+  (`--fail-on`, max warnings, `--min-score`, `--max-new`). Health stays comparable where it was.
+  A baseline set that is reordered or lists an id twice stays equivalent; an extra id that matches
+  no finding still changes the baseline hash, so findings and gates are not comparable.
 - **The history baseline hash is the baseline `ci` applied.** It is taken from the set of
   fingerprints `ci` held in memory (sorted, deduplicated, serialized as JSON), not from a second
   read of the file, so editing or replacing the file between `ci` and the snapshot cannot change
   it, `["a","b"]` and `["a\nb"]` differ, and order and duplicates do not matter. Raw baseline ids
   are never stored.
-- **`ci --history` scores the refs it records.** A cached index now carries the git state
-  (ref buckets and the off-HEAD digest) it was built against, and a `--history` run that finds
-  different refs, or an index from before this was recorded, re-indexes before it scores, so a
-  cache hit can no longer record a health score of old refs next to the new ones. Other commands
-  use the cache exactly as before.
+- **`ci --history` scores the churn it records.** A `--history` run reads the git state once
+  before churn and once after, around a single churn read, and a cached index carries the digest
+  it was built against; a cache hit with a different digest, or an index built without one (any
+  run without `--history`), is re-indexed before it scores, so a cache hit can no longer record a
+  health score of old refs next to the new ones. Runs without `--history` do no extra git work
+  (no extra git call on a cold build, none on a cache hit) and use the cache exactly as before.
+- **History locks are not judged by a pid from another pid namespace.** On Linux the lock records
+  the pid namespace with the host, so a container that shares the history directory is treated
+  like another host (taken over only after 10 minutes without a heartbeat) instead of being judged
+  by a pid that may name a different process there.
+
+- **Upgrading from earlier `history.json` files costs one run of "unknown" or "changed".** An
+  entry that stored `gitRefs` buckets or a 16-hex `offHead`, or no digest, compares as health
+  `unknown` once. An entry whose scope was stored as a keyed commit id, or as a hash of a named
+  ref written by an earlier version, compares as a changed scope once (`findings` and `gates`
+  not comparable). The first `ci --history` run on an index built without `--history`
+  re-indexes once (the message says so). A lock file written by an earlier version on Linux reads
+  as another host's lock, and a stale one is taken over after 10 minutes. Nothing is rewritten:
+  old entries are kept as they are.
 - **Finding buckets under a not-comparable run are labelled.** `comparison.findings.status` sits
   next to `added`, `noLongerSeen` and the other buckets in JSON, and the text output marks them as
   observations of two different runs, not a trend. `trend.delta` keeps its key and meaning (the raw
