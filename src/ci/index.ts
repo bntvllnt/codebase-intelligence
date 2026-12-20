@@ -86,23 +86,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const stringItems = z.array(z.unknown()).transform((items) => items.filter((item): item is string => typeof item === "string"));
-const findingFingerprints = z
-  .array(z.unknown())
-  .transform((items) => items.flatMap((item) => (isRecord(item) && typeof item.fingerprint === "string" ? [item.fingerprint] : [])));
+const BASELINE_FORMS = `(expected an array of fingerprints, {"fingerprints": [...]} or {"findings": [{"fingerprint": ...}]})`;
 
-/** A baseline is a list of fingerprints, `{ "fingerprints": [...] }`, or `{ "findings": [{ "fingerprint": ... }] }`. */
-const baselineSchema = z.union([
-  stringItems,
-  z.object({ findings: findingFingerprints }).transform((value) => value.findings),
-  z.object({ fingerprints: stringItems }).transform((value) => value.fingerprints),
-]);
+/** A fingerprint is an opaque id, so any string with a visible character is valid. */
+const fingerprintSchema = z
+  .string({ error: "expected a non-blank string" })
+  .refine((value) => value.trim().length > 0, { error: "expected a non-blank string" });
+const fingerprintList = z.array(fingerprintSchema);
+
+/** The two object forms. Extra fields are ignored, so real `check --format json` output is accepted. */
+const baselineObjectSchema = z.object({
+  fingerprints: fingerprintList.optional(),
+  findings: z.array(z.object({ fingerprint: fingerprintSchema })).optional(),
+});
+
+type BaselineRead = { ok: true; fingerprints: string[] } | { ok: false; problem: string };
+
+function entryPath(path: readonly PropertyKey[]): string {
+  return path.reduce<string>((label, key) => {
+    if (typeof key === "number") return `${label}[${String(key)}]`;
+    return label === "" ? String(key) : `${label}.${String(key)}`;
+  }, "");
+}
+
+function invalidEntry(issue: z.core.$ZodIssue): BaselineRead {
+  return { ok: false, problem: `has an invalid entry at ${entryPath(issue.path)} (${issue.message})` };
+}
+
+/**
+ * The fingerprints in a parsed baseline file: a list of fingerprints, `{ "fingerprints": [...] }`, or
+ * `{ "findings": [{ "fingerprint": ... }] }`. Every entry must be valid. One bad entry rejects the
+ * whole file, because dropping it would silently turn a typo into a smaller baseline.
+ */
+function readFingerprints(parsed: unknown): BaselineRead {
+  if (Array.isArray(parsed)) {
+    const list = fingerprintList.safeParse(parsed);
+    return list.success ? { ok: true, fingerprints: list.data } : invalidEntry(list.error.issues[0]);
+  }
+  const noList: BaselineRead = { ok: false, problem: "has no fingerprint list" };
+  if (!isRecord(parsed)) return noList;
+  const object = baselineObjectSchema.safeParse(parsed);
+  if (!object.success) return invalidEntry(object.error.issues[0]);
+  const { fingerprints, findings } = object.data;
+  if (fingerprints === undefined && findings === undefined) return noList;
+  return { ok: true, fingerprints: [...(fingerprints ?? []), ...(findings ?? []).map((finding) => finding.fingerprint)] };
+}
 
 /**
  * Read the baseline file named by a flag or the config. A baseline that cannot be used is an error,
  * never an empty baseline: an empty one would let every known finding fail the gate again, or hide
- * that the file was never read.
- * @throws {ConfigError} when the file is missing, is not a file, is not JSON, or has no fingerprint list.
+ * that the file was never read. An empty list is valid and matches nothing.
+ * @throws {ConfigError} when the file is missing, is not a file, is not JSON, has no fingerprint list, or has any invalid entry.
  */
 function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): Set<string> {
   const label = baseline.source === "flag" ? "--baseline" : "baseline (config)";
@@ -116,13 +150,9 @@ function loadBaseline(rootDir: string, baseline: ResolvedGate<string>): Set<stri
   } catch {
     throw new ConfigError(`${label}: baseline file is not valid JSON: ${baseline.value}`);
   }
-  const result = baselineSchema.safeParse(parsed);
-  if (!result.success) {
-    throw new ConfigError(
-      `${label}: baseline file has no fingerprint list: ${baseline.value} (expected an array of fingerprints, {"fingerprints": [...]} or {"findings": [{"fingerprint": ...}]})`,
-    );
-  }
-  return new Set(result.data);
+  const read = readFingerprints(parsed);
+  if (!read.ok) throw new ConfigError(`${label}: baseline file ${read.problem}: ${baseline.value} ${BASELINE_FORMS}`);
+  return new Set(read.fingerprints);
 }
 
 /**
